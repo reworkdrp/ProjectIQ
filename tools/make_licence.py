@@ -14,7 +14,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 def make(private_b64: str, name: str, plan: str = "owner", days: int | None = None) -> str:
-    k = Ed25519PrivateKey.from_private_bytes(base64.b64decode(private_b64.strip()))
+    raw = base64.b64decode(private_b64.strip())
+    if len(raw) == 32:
+        k = Ed25519PrivateKey.from_private_bytes(raw)
+    else:  # the PKCS8 form used by the licence service
+        from cryptography.hazmat.primitives.serialization import load_der_private_key
+        k = load_der_private_key(raw, password=None)
     payload = {"plan": plan, "name": name, "iat": int(time.time())}
     if days:
         payload["exp"] = int(time.time() + days * 86400)
