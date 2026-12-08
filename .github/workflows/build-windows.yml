@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -126,6 +129,25 @@ jobs:
           Start-Sleep 5
           if (Test-Path "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe") { throw "Uninstall left the app behind" }
           "Uninstalled cleanly"
+
+      - name: Publish tested installer to the 'release' branch
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force publish | Out-Null
+          Copy-Item dist\ProjectIQ_Setup.exe publish\
+          Copy-Item screenshot-windows.png publish\
+          Copy-Item "$env:RUNNER_TEMP\analysis.json" publish\
+          Copy-Item "$env:RUNNER_TEMP\optimise.json" publish\
+          $hash = (Get-FileHash publish\ProjectIQ_Setup.exe -Algorithm SHA256).Hash
+          "ProjectIQ_Setup.exe built and tested by run $env:GITHUB_RUN_ID from commit $env:GITHUB_SHA`nSHA256: $hash" | Out-File publish\BUILD_INFO.txt -Encoding utf8
+          cd publish
+          git init -q -b release
+          git config user.name "ProjectIQ CI"
+          git config user.email "ci@projectiq.local"
+          git add -A
+          git commit -q -m "Tested installer from $env:GITHUB_SHA"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" release
 
       - name: Upload installer
         if: always()

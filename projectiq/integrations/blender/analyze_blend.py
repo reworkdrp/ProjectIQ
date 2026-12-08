@@ -41,6 +41,37 @@ def mesh_stats(obj, depsgraph):
     return base, evaluated
 
 
+def mesh_signature(me):
+    """Exact content fingerprint of a mesh (coordinates rounded to 0.01 mm)."""
+    import array
+    import hashlib
+    try:
+        h = hashlib.sha1()
+        h.update(f"{len(me.vertices)}/{len(me.edges)}/{len(me.polygons)}/{len(me.loops)}".encode())
+        co = array.array("f", [0.0]) * (len(me.vertices) * 3)
+        me.vertices.foreach_get("co", co)
+        h.update(array.array("l", (int(round(c * 100000)) for c in co)).tobytes())
+        lv = array.array("i", [0]) * len(me.loops)
+        me.loops.foreach_get("vertex_index", lv)
+        h.update(lv.tobytes())
+        ps = array.array("i", [0]) * len(me.polygons)
+        me.polygons.foreach_get("loop_start", ps)
+        h.update(ps.tobytes())
+        mi = array.array("i", [0]) * len(me.polygons)
+        me.polygons.foreach_get("material_index", mi)
+        h.update(mi.tobytes())
+        h.update("|".join(m.name if m else "-" for m in me.materials).encode())
+        for uv in me.uv_layers:
+            uvd = array.array("f", [0.0]) * (len(me.loops) * 2)
+            uv.data.foreach_get("uv", uvd)
+            h.update(uv.name.encode())
+            h.update(array.array("l", (int(round(c * 100000)) for c in uvd)).tobytes())
+        h.update(",".join(sorted(a.name for a in me.attributes)).encode())
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
 def analyse():
     depsgraph = bpy.context.evaluated_depsgraph_get()
     scene = bpy.context.scene
@@ -95,15 +126,16 @@ def analyse():
                               "shadow_soft_size": _safe(lambda: L.shadow_soft_size, 0)}
         objects.append(entry)
 
-    # Duplicate geometry: distinct mesh datablocks with identical topology (not instanced)
+    # Duplicate geometry: separate mesh data-blocks that are EXACT copies (positions, topology, UVs,
+    # materials). Only these can be safely linked without changing the look.
     sig = {}
     for me in bpy.data.meshes:
-        if me.users == 0:
+        if me.users == 0 or not me.polygons or me.shape_keys is not None or me.library is not None:
             continue
-        key = (len(me.vertices), len(me.edges), len(me.polygons),
-               round(sum(v.co.x + v.co.y * 3 + v.co.z * 7 for v in me.vertices[:200]), 4))
-        sig.setdefault(key, []).append(me.name)
-    duplicate_meshes = [names for k, names in sig.items() if len(names) > 1 and k[2] > 0]
+        key = mesh_signature(me)
+        if key:
+            sig.setdefault(key, []).append(me.name)
+    duplicate_meshes = [names for names in sig.values() if len(names) > 1]
 
     data["objects"] = objects
     data["object_types"] = type_counts

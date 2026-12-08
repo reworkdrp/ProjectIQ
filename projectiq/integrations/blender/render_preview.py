@@ -13,7 +13,13 @@ r.resolution_percentage = max(10, int(100 * min(1.0, 640 / max(1, r.resolution_x
 r.image_settings.file_format = "PNG"
 r.filepath = out
 if r.engine == "CYCLES":
-    scene.cycles.samples = min(scene.cycles.samples, 16)
+    scene.cycles.samples = min(scene.cycles.samples, 32)
+    scene.cycles.seed = 0                      # identical noise pattern for before/after comparisons
+    try:
+        scene.cycles.use_animated_seed = False
+        scene.cycles.use_adaptive_sampling = False
+    except Exception:
+        pass
     try:
         scene.cycles.use_denoising = True
     except Exception:

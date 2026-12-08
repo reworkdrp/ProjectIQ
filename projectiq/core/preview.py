@@ -55,14 +55,20 @@ def image_stats(path: str | Path) -> dict:
 
 
 def compare(before: str | Path, after: str | Path) -> dict:
-    """Perceptual-ish similarity between two renders (1.0 = identical)."""
-    a = Image.open(before).convert("RGB")
-    b = Image.open(after).convert("RGB").resize(a.size)
-    a.thumbnail((640, 640))
-    b = b.resize(a.size)
+    """Visual similarity between two renders (1.0 = identical), robust to sampling noise.
+
+    Both images are reduced to 256 px and softened slightly before comparison so that per-pixel render
+    noise doesn't register as a change; real changes in shape, light or colour still do.
+    """
+    def prep(p):
+        im = Image.open(p).convert("RGB")
+        im.thumbnail((256, 256))
+        return im.filter(ImageFilter.GaussianBlur(1.2))
+    a = prep(before)
+    b = prep(after).resize(a.size)
     diff = ImageChops.difference(a, b).convert("L")
     mean_diff = ImageStat.Stat(diff).mean[0] / 255
     hist = diff.histogram()
     n = sum(hist) or 1
-    changed = sum(hist[16:]) / n
+    changed = sum(hist[20:]) / n
     return {"similarity": round(1 - mean_diff, 4), "changed_pixels": round(changed, 4)}

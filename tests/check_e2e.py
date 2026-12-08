@@ -23,6 +23,10 @@ elif mode == "optimise":
     kinds = {c["action"] for c in r["changes"]}
     assert {"downscale_texture", "cap_subdivision", "render_setting"} <= kinds, kinds
     assert not [c for c in r["changes"] if c.get("error")], r["changes"]
-    if r.get("visual"):
-        print("visual similarity", r["visual"])
+    linked = {c["target"] for c in r["changes"] if c["action"] == "instance_duplicate"}
+    assert linked and all(t.startswith("Icosphere") for t in linked), f"wrong meshes linked: {linked}"
+    assert r.get("visual"), "no visual comparison produced"
+    print("visual similarity", r["visual"])
+    assert r["visual"]["similarity"] >= 0.97, f"optimised copy looks different: {r['visual']}"
+    assert r["visual"]["changed_pixels"] <= 0.05, f"too many pixels changed: {r['visual']}"
     print(f"E2E optimise OK — health {r['before_health']} -> {r['after_health']}, {len(r['changes'])} changes")
