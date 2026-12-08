@@ -1,23 +1,26 @@
 """Analyse: import a project, run a safe background scan, browse the detailed report."""
 from __future__ import annotations
 
-import html
-import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QProgressBar,
-                               QPushButton, QVBoxLayout, QWidget, QStackedWidget, QGridLayout)
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
+                               QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+                               QStackedWidget, QGridLayout, QAbstractItemView)
 
 from ...core.db import get_db
-from ...core.findings import fmt_bytes, fmt_num
+from ...core.findings import LEVEL_LABELS, LEVELS, finding_level, fmt_bytes, fmt_num, level_counts
+from ...core.coverage import coverage
+from ...core.inventory import inventory
 from ...core.paths import reports_dir
+from ...core.reporting import report_html
 from ...core.analysis import analyse_file, analyse_resolve_live
 from .. import icons
 from ..state import state
-from ..theme import APP_COLORS, APP_LABELS, C, SEV_COLORS, health_color
+from ..theme import APP_COLORS, C, LEVEL_COLORS, SEV_COLORS, health_color
 from ..widgets import (BarList, Card, HealthRing, IconBadge, IconLabel, Pill, StackBar, StatTile, button,
-                       card_header, clear_layout, hbox, label, page_scaffold, run_bg, severity_pill, vbox, ago)
+                       card_header, clear_layout, hbox, label, level_pill, page_scaffold, run_bg, vbox, ago)
 from ..widgets import ClickCard
 
 FILE_FILTER = "Creative projects (*.blend *.drp *.aep *.aepx *.projectiq.json);;Blender (*.blend);;" \
@@ -90,7 +93,7 @@ class FindingCard(QFrame):
         self.chev = IconLabel("chevron-right", C["text3"], 16)
         top = hbox(IconLabel(sev if sev in ("critical", "good", "info") else "alert", SEV_COLORS.get(sev), 18),
                    label(f["title"], "H3"), None, *[Pill(i, C["text3"], False) for i in f.get("impact", [])[:3]],
-                   Pill(f["category"], C["text2"], False), severity_pill(sev), self.chev, spacing=10)
+                   Pill(f["category"], C["text2"], False), level_pill(finding_level(f)), self.chev, spacing=10)
         l.addLayout(top)
         self.summary = label(f["detail"], "Muted", wrap=True, sel=True)
         l.addWidget(self.summary)
@@ -139,12 +142,12 @@ class ReportView(QWidget):
         ring = HealthRing(92, 8)
         ring.setHealth(r["health"])
         name = Path(r["path"].replace("resolve://", "")).name
-        c = r["counts"]
+        lc = level_counts(r["findings"])
+        pills = [Pill(f"{lc[lv]} {LEVEL_LABELS[lv].lower()}", LEVEL_COLORS[lv]) for lv in LEVELS if lc[lv]]
+        if not pills:
+            pills = [Pill("No issues found", C["good"])]
         info = vbox(hbox(IconLabel(r["app"], APP_COLORS.get(r["app"]), 18), label(name, "H1"), None, spacing=10),
-                    label(r["path"], "Mono", sel=True),
-                    hbox(Pill(f"{c.get('critical', 0)} critical", C["critical"]),
-                         Pill(f"{c.get('warning', 0)} warnings", C["warning"]),
-                         Pill(f"{c.get('info', 0)} suggestions", C["info"]), None, spacing=6), spacing=6)
+                    label(r["path"], "Mono", sel=True), hbox(*pills, None, spacing=6), spacing=6)
         actions = vbox(spacing=8)
         if self.show_actions:
             actions.addWidget(button("Optimise in Fix", "Primary", "fix",
@@ -164,14 +167,18 @@ class ReportView(QWidget):
 
         # bottleneck
         self.v.addWidget(self._bottleneck(r))
+        self.v.addWidget(CoverageCard(r.get("coverage") or coverage(r["app"], r.get("stats") or {})))
         if r["app"] == "blender":
             self.v.addWidget(self._blender_breakdown(r["stats"]))
+        secs = inventory(r["app"], r.get("stats") or {})
+        if secs:
+            self.v.addWidget(InventoryCard(secs))
 
         # findings
         fc = Card(padding=18)
         self.filter_group = QButtonGroup(self)
         chips = hbox(spacing=6)
-        for key, text in (("all", "All"), ("critical", "Critical"), ("warning", "Warnings"), ("info", "Suggestions")):
+        for key, text in (("all", "All"),) + tuple((lv, LEVEL_LABELS[lv]) for lv in LEVELS if lc[lv]):
             b = QPushButton(text)
             b.setObjectName("Chip")
             b.setCheckable(True)
@@ -198,13 +205,14 @@ class ReportView(QWidget):
         self.v.addWidget(label(f"Analysed against: {hw.get('cpu', '?')} · "
                                f"{', '.join(g['name'] for g in hw.get('gpus') or []) or 'no GPU detected'} · "
                                f"{hw.get('ram_gb', '?')} GB RAM", "Faint", wrap=True))
+        self.v.addStretch(1)
 
     def _filter(self, sev: str):
         self._sev = sev
         clear_layout(self.findings_box)
         cat = self.cat_combo.currentText()
         items = [f for f in self.report["findings"]
-                 if (sev == "all" or f["severity"] == sev) and (cat == "All categories" or f["category"] == cat)]
+                 if (sev == "all" or finding_level(f) == sev) and (cat == "All categories" or f["category"] == cat)]
         if not items:
             self.findings_box.addWidget(label("Nothing in this filter.", "Faint"))
         for f in items:
@@ -218,6 +226,7 @@ class ReportView(QWidget):
                   "compute": ("Compute-bound", C["info"], "cpu"),
                   "decode": ("Limited by media decoding", C["warning"], "film"),
                   "effects": ("Limited by effects processing", C["warning"], "sparkle"),
+                  "storage": ("Limited by storage speed", C["warning"], "disk"),
                   "balanced": ("No hard bottleneck", C["good"], "good")}
         t, color, ic = titles.get(b.get("primary", "balanced"), titles["balanced"])
         card.lay.addLayout(hbox(IconBadge(ic, color, 36, 19),
@@ -284,36 +293,126 @@ class ReportView(QWidget):
         state.toast.emit(f"Report exported to {Path(f).name}", "good")
 
 
-def report_html(r: dict) -> str:
-    e = html.escape
-    sev_col = {"critical": "#E5484D", "warning": "#E0A64B", "info": "#5AA6E8", "good": "#46A758"}
-    rows = "".join(
-        f"<div class='f'><div class='t'><span class='s' style='background:{sev_col.get(f['severity'])}'></span>"
-        f"<b>{e(f['title'])}</b> <span class='c'>{e(f['category'])} · {e(f['severity'])}</span></div>"
-        f"<p>{e(f['detail'])}</p>" + (f"<p><i>Why it matters:</i> {e(f['why'])}</p>" if f.get('why') else "")
-        + (f"<p><i>What to do:</i> {e(f['recommendation'])}</p>" if f.get('recommendation') else "") + "</div>"
-        for f in r["findings"])
-    tiles = "".join(f"<div class='tile'><div class='l'>{e(s['label'])}</div><div class='v'>{e(s['value'])}</div></div>"
-                    for s in r.get("summary", []))
-    verdicts = "".join(f"<li>{e(v)}</li>" for v in r.get("bottleneck", {}).get("verdicts", []))
-    enh = "".join(f"<div class='f'><b>{e(f['title'])}</b> <span class='c'>{e(f['category'])}</span>"
-                  f"<p>{e(f['detail'])}</p><p>{e(f['recommendation'])}</p></div>" for f in r.get("enhance", []))
-    return f"""<!doctype html><meta charset="utf-8"><title>ProjectIQ report</title>
-<style>body{{font:14px 'Segoe UI',sans-serif;background:#0E0F11;color:#E8E8EC;max-width:980px;margin:40px auto;padding:0 24px}}
-h1{{font-weight:600;margin-bottom:4px}} .m{{color:#6E7079;font-family:Consolas,monospace;font-size:12px}}
-.tiles{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:20px 0}}
-.tile{{background:#16171A;border:1px solid #25262C;border-radius:10px;padding:12px}}
-.l{{color:#6E7079;font-size:11px;text-transform:uppercase;letter-spacing:.4px}} .v{{font-size:20px;font-weight:600}}
-.f{{background:#16171A;border:1px solid #25262C;border-radius:10px;padding:12px 16px;margin:8px 0}}
-.f p{{color:#A3A4AD;margin:6px 0}} .c{{color:#6E7079;font-size:12px}}
-.s{{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:8px}}
-.h{{font-size:44px;font-weight:600}}</style>
-<h1>{e(Path(r['path'].replace('resolve://', '')).name)}</h1><div class="m">{e(r['path'])}</div>
-<p>{e(APP_LABELS.get(r['app'], r['app']))} · Generated {time.strftime('%d %b %Y %H:%M')} by ProjectIQ</p>
-<div class="h" style="color:{health_color(r['health'])}">{r['health']}<span style="font-size:16px;color:#6E7079"> / 100 health</span></div>
-<div class="tiles">{tiles}</div><h2>Hardware-aware assessment</h2><ul>{verdicts}</ul>
-<p class="c">{e(r.get('bottleneck', {}).get('note', ''))}</p><h2>Findings</h2>{rows}
-{'<h2>Creative recommendations</h2>' + enh if enh else ''}"""
+class CoverageCard(Card):
+    """Inspected / estimated / not accessible: never imply that unavailable data was read."""
+
+    def __init__(self, cov: dict):
+        super().__init__(padding=18)
+        self.lay.addLayout(card_header("What this report is based on"))
+        if cov.get("method"):
+            self.lay.addWidget(label(cov["method"], "Muted", wrap=True))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for key, title, ic, col in (("inspected", "Inspected", "good", C["good"]),
+                                    ("estimated", "Estimated", "info", C["warning"]),
+                                    ("unavailable", "Not accessible", "alert", C["text3"])):
+            items = cov.get(key) or []
+            box = QFrame()
+            box.setObjectName("Inset")
+            bl = vbox(spacing=7, margins=(14, 12, 14, 12))
+            bl.addLayout(hbox(IconLabel(ic, col, 15), label(title, "H3"), None,
+                              Pill(str(len(items)), col), spacing=7))
+            for it in items:
+                bl.addWidget(label(it, "Faint", wrap=True))
+            if not items:
+                bl.addWidget(label("Nothing in this group.", "Faint"))
+            bl.addStretch(1)
+            box.setLayout(bl)
+            row.addWidget(box, 1)
+        self.lay.addLayout(row)
+
+
+STATUS_COLORS = {"Missing": C["critical"], "Unused": C["text3"], "Packed": C["info"], "Very high": C["critical"],
+                 "High": C["warning"]}
+
+
+class InventoryCard(Card):
+    """Tabbed, searchable tables of everything the analysis inspected."""
+
+    ROW_H = 34
+
+    def __init__(self, sections: list[dict]):
+        super().__init__(padding=18)
+        self.sections = sections
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter rows…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(220)
+        self.search.textChanged.connect(lambda _: self._fill())
+        self.lay.addLayout(card_header("Project inventory", "Everything ProjectIQ read from the project",
+                                       self.search))
+        chips = hbox(spacing=6)
+        self.group = QButtonGroup(self)
+        for i, sec in enumerate(sections):
+            b = QPushButton(f"{sec['title'].replace('&', '&&')}  {sec['total']:,}")
+            b.setObjectName("Chip")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(i == 0)
+            b.clicked.connect(lambda _=False, k=i: self.show_section(k))
+            self.group.addButton(b, i)
+            chips.addWidget(b)
+        chips.addStretch(1)
+        self.lay.addLayout(chips)
+        self.sub = label("", "Faint")
+        self.lay.addWidget(self.sub)
+        self.table = QTableWidget(0, 1)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(self.ROW_H)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.setSortingEnabled(False)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.lay.addWidget(self.table)
+        self.note = label("", "Faint")
+        self.lay.addWidget(self.note)
+        self.current = 0
+        self.show_section(0)
+
+    def show_section(self, i: int):
+        self.current = i
+        b = self.group.button(i)
+        if b and not b.isChecked():
+            b.setChecked(True)
+        self.sub.setText(self.sections[i]["subtitle"])
+        self._fill()
+
+    def _fill(self):
+        sec = self.sections[self.current]
+        q = self.search.text().strip().lower()
+        rows = [r for r in sec["rows"] if not q or any(q in c.lower() for c in r)]
+        t = self.table
+        t.clear()
+        t.setColumnCount(len(sec["headers"]))
+        t.setHorizontalHeaderLabels(sec["headers"])
+        t.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, val in enumerate(row):
+                it = QTableWidgetItem(val)
+                it.setToolTip(val if len(val) > 40 else "")
+                col = STATUS_COLORS.get(val)
+                if col:
+                    it.setForeground(QColor(col))
+                t.setItem(i, j, it)
+        hh = t.horizontalHeader()
+        hh.setStretchLastSection(False)
+        for j in range(len(sec["headers"])):
+            hh.setSectionResizeMode(j, QHeaderView.ResizeToContents)
+        wide = max(range(len(sec["headers"])), key=lambda j: max([len(r[j]) for r in rows] or [0]))
+        hh.setSectionResizeMode(wide, QHeaderView.Stretch)
+        visible = max(1, min(len(rows), 12))
+        t.setFixedHeight(hh.sizeHint().height() + visible * self.ROW_H + 4)
+        shown = len(rows)
+        if not rows:
+            self.note.setText("No rows match this filter." if q else "Nothing of this kind in the project.")
+        elif sec["total"] > len(sec["rows"]) and not q:
+            self.note.setText(f"Showing the first {len(sec['rows'])} of {sec['total']:,}.")
+        else:
+            self.note.setText(f"{shown:,} row{'s' if shown != 1 else ''}")
 
 
 class AnalysePage(QWidget):

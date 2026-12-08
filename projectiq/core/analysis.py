@@ -8,6 +8,7 @@ from typing import Callable
 from . import rules_blender, rules_video
 from .apps import app_for_file, detect_apps
 from .db import get_db
+from .coverage import coverage
 from .findings import build_report
 from .hardware import detect_hardware
 from .paths import integration_script
@@ -83,6 +84,7 @@ def analyse_file(path: str, progress: Progress | None = None,
         raise RunError("Cancelled.")
     p(92, "Saving report")
     report = build_report(app, path, data, findings, hw, bottleneck, summary, enh)
+    report["coverage"] = coverage(app, data)
     pid = db.upsert_project(path, app)
     rid = db.save_report(pid, report, hardware_id=hw_id)
     p(100, "Done")
@@ -103,6 +105,7 @@ def analyse_resolve_live(progress: Progress | None = None) -> tuple[int, int, di
     findings, bottleneck, summary = rules_video.analyse_resolve(data, hw)
     report = build_report("resolve", f"resolve://{data['file']}", data, findings, hw, bottleneck, summary,
                           rules_video.enhance_resolve(data))
+    report["coverage"] = coverage("resolve", data)
     db = get_db()
     pid = db.upsert_project(f"resolve://{data['file']}", "resolve")
     rid = db.save_report(pid, report, hardware_id=hw_id)

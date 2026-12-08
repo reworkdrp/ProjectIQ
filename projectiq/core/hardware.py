@@ -107,10 +107,38 @@ def _gpus() -> list[dict]:
     return gpus
 
 
+_PS_DISKS = (
+    "$ErrorActionPreference='SilentlyContinue';"
+    "$d=@{}; Get-PhysicalDisk | ForEach-Object { $d[[string]$_.DeviceId]=@{m=[string]$_.MediaType;b=[string]$_.BusType} };"
+    "Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object {"
+    " $x=$d[[string]$_.DiskNumber]; [pscustomobject]@{l=[string]$_.DriveLetter;m=$x.m;b=$x.b} } | ConvertTo-Json -Compress"
+)
+
+
+def _disk_kinds() -> dict:
+    """Windows only: drive letter -> {"media_type": SSD|HDD|..., "bus": NVMe|SATA|USB|...}."""
+    if sys.platform != "win32":
+        return {}
+    out = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_DISKS], timeout=12)
+    try:
+        rows = json.loads(out) if out.strip() else []
+    except ValueError:
+        return {}
+    if isinstance(rows, dict):
+        rows = [rows]
+    kinds = {}
+    for r in rows:
+        letter = str(r.get("l") or "").strip().upper()
+        if letter:
+            kinds[letter] = {"media_type": str(r.get("m") or "Unknown"), "bus": str(r.get("b") or "Unknown")}
+    return kinds
+
+
 def _storage() -> list[dict]:
     drives = []
     if psutil is None:
         return drives
+    kinds = _disk_kinds()
     for part in psutil.disk_partitions(all=False):
         if "cdrom" in part.opts or not part.fstype:
             continue
@@ -118,11 +146,29 @@ def _storage() -> list[dict]:
             u = psutil.disk_usage(part.mountpoint)
         except (PermissionError, OSError):
             continue
-        drives.append({
-            "mount": part.mountpoint, "fs": part.fstype,
-            "total_gb": round(u.total / GB, 1), "free_gb": round(u.free / GB, 1),
-        })
+        entry = {"mount": part.mountpoint, "fs": part.fstype,
+                 "total_gb": round(u.total / GB, 1), "free_gb": round(u.free / GB, 1)}
+        k = kinds.get(part.mountpoint[:1].upper()) if sys.platform == "win32" else None
+        if k:
+            entry.update(k)
+        drives.append(entry)
     return drives[:8]
+
+
+def drive_for(profile: dict, path: str) -> dict | None:
+    """The storage entry whose mount point contains path (case-insensitive on Windows-style paths)."""
+    p = str(path).replace("\\", "/").lower()
+    best = None
+    for d in profile.get("storage") or []:
+        m = str(d.get("mount", "")).replace("\\", "/").lower()
+        if m and p.startswith(m) and (best is None or len(m) > len(best["mount"])):
+            best = d
+    return best
+
+
+def is_slow_drive(d: dict | None) -> bool:
+    """Hard disks and USB drives are too slow for smooth playback of high-bitrate media."""
+    return bool(d) and (str(d.get("media_type", "")).upper() == "HDD" or str(d.get("bus", "")).upper() == "USB")
 
 
 def detect_hardware() -> dict:

@@ -72,6 +72,17 @@ def mesh_signature(me):
         return None
 
 
+def count_instances(depsgraph, cap=5_000_000):
+    """Instances generated at render time (collection instances, particles, Geometry Nodes)."""
+    n = 0
+    for inst in depsgraph.object_instances:
+        if inst.is_instance:
+            n += 1
+            if n >= cap:
+                break
+    return n
+
+
 def analyse():
     depsgraph = bpy.context.evaluated_depsgraph_get()
     scene = bpy.context.scene
@@ -123,7 +134,11 @@ def analyse():
             L = obj.data
             entry["light"] = {"type": L.type, "energy": L.energy,
                               "shadow": _safe(lambda: L.use_shadow, True),
-                              "shadow_soft_size": _safe(lambda: L.shadow_soft_size, 0)}
+                              "shadow_soft_size": _safe(lambda: L.shadow_soft_size, 0),
+                              "color": _safe(lambda: [round(c, 3) for c in L.color]),
+                              "size": _safe(lambda: L.size) if L.type == "AREA" else None,
+                              "spot_size_deg": _safe(lambda: round(L.spot_size * 57.2958, 1))
+                              if L.type == "SPOT" else None}
         objects.append(entry)
 
     # Duplicate geometry: separate mesh data-blocks that are EXACT copies (positions, topology, UVs,
@@ -145,6 +160,7 @@ def analyse():
         "materials": len(bpy.data.materials), "images": len(bpy.data.images),
         "node_groups": len(bpy.data.node_groups), "collections": len(bpy.data.collections),
         "instanced_meshes": sum(1 for u in mesh_users.values() if len(u) > 1),
+        "instances": _safe(lambda: count_instances(depsgraph), 0),
     }
     data["duplicate_meshes"] = duplicate_meshes[:50]
 
@@ -154,10 +170,17 @@ def analyse():
         if mat.users == 0:
             continue
         m = {"name": mat.name, "users": mat.users, "use_nodes": mat.use_nodes, "nodes": 0,
-             "node_types": {}, "volume": False, "transmission": False, "displacement": False}
+             "node_types": {}, "volume": False, "transmission": False, "displacement": False,
+             "images": [], "groups": 0}
         if mat.use_nodes and mat.node_tree:
             for n in mat.node_tree.nodes:
                 m["nodes"] += 1
+                if n.bl_idname == "ShaderNodeTexImage" and getattr(n, "image", None) is not None:
+                    if n.image.name not in m["images"]:
+                        m["images"].append(n.image.name)
+                if n.bl_idname == "ShaderNodeGroup" and getattr(n, "node_tree", None) is not None:
+                    m["groups"] += 1
+                    m["nodes"] += len(n.node_tree.nodes)
                 m["node_types"][n.bl_idname] = m["node_types"].get(n.bl_idname, 0) + 1
                 if n.bl_idname in ("ShaderNodeVolumePrincipled", "ShaderNodeVolumeScatter",
                                    "ShaderNodeVolumeAbsorption"):
@@ -197,11 +220,16 @@ def analyse():
 
     # ---------------- world ----------------
     world = scene.world
-    wd = {"name": world.name if world else None, "volume": False, "hdri": None}
+    wd = {"name": world.name if world else None, "volume": False, "hdri": None, "strength": None,
+          "hdri_res": None, "nodes": 0}
     if world and world.use_nodes and world.node_tree:
+        wd["nodes"] = len(world.node_tree.nodes)
         for n in world.node_tree.nodes:
             if n.bl_idname == "ShaderNodeTexEnvironment" and n.image:
                 wd["hdri"] = n.image.name
+                wd["hdri_res"] = _safe(lambda: [n.image.size[0], n.image.size[1]])
+            if n.bl_idname == "ShaderNodeBackground" and wd["strength"] is None:
+                wd["strength"] = _safe(lambda: round(float(n.inputs["Strength"].default_value), 3))
         out = next((n for n in world.node_tree.nodes if n.bl_idname == "ShaderNodeOutputWorld"), None)
         if out and out.inputs.get("Volume") and out.inputs["Volume"].is_linked:
             wd["volume"] = True

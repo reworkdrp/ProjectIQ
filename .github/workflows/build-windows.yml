@@ -72,6 +72,16 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\ver.json"
           if ($p.ExitCode -ne 0) { throw "version check failed" }
 
+      - name: Installed app profiles this PC's hardware (CPU, GPU, RAM, drive types)
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\hardware.json"
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--hardware-cli','--out',$out -Wait -PassThru
+          Get-Content $out
+          if ($p.ExitCode -ne 0) { throw "hardware profiling failed" }
+          $hw = (Get-Content $out -Raw | ConvertFrom-Json).hardware
+          if (!$hw.cpu -or $hw.ram_gb -le 0 -or $hw.storage.Count -lt 1) { throw "incomplete hardware profile" }
+
       - name: Launch the installed GUI and visit every workspace
         shell: pwsh
         run: |
@@ -104,10 +114,11 @@ jobs:
         shell: pwsh
         run: |
           $out = "$env:RUNNER_TEMP\analysis.json"
-          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--analyse-cli',"$env:RUNNER_TEMP\heavy_scene.blend",'--blender',$env:BLENDER_EXE,'--out',$out -Wait -PassThru
+          $html = "$env:RUNNER_TEMP\analysis_report.html"
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--analyse-cli',"$env:RUNNER_TEMP\heavy_scene.blend",'--blender',$env:BLENDER_EXE,'--out',$out,'--html',$html -Wait -PassThru
           Get-Content $out
           if ($p.ExitCode -ne 0) { throw "analysis failed" }
-          python tests\check_e2e.py analyse $out
+          python tests\check_e2e.py analyse $out $html
 
       - name: Installed app creates an optimised copy (original untouched)
         shell: pwsh
@@ -139,6 +150,8 @@ jobs:
           Copy-Item screenshot-windows.png publish\
           Copy-Item "$env:RUNNER_TEMP\analysis.json" publish\
           Copy-Item "$env:RUNNER_TEMP\optimise.json" publish\
+          Copy-Item "$env:RUNNER_TEMP\analysis_report.html" publish\
+          Copy-Item "$env:RUNNER_TEMP\hardware.json" publish\
           $hash = (Get-FileHash publish\ProjectIQ_Setup.exe -Algorithm SHA256).Hash
           "ProjectIQ_Setup.exe built and tested by run $env:GITHUB_RUN_ID from commit $env:GITHUB_SHA`nSHA256: $hash" | Out-File publish\BUILD_INFO.txt -Encoding utf8
           cd publish
@@ -166,5 +179,7 @@ jobs:
             screenshot-windows.png
             ${{ runner.temp }}/analysis.json
             ${{ runner.temp }}/optimise.json
+            ${{ runner.temp }}/analysis_report.html
+            ${{ runner.temp }}/hardware.json
             install.log
           if-no-files-found: ignore

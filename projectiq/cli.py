@@ -3,6 +3,7 @@
 ProjectIQ.exe --analyse-cli <project> --out <report.json> [--blender <blender.exe>]
 ProjectIQ.exe --optimise-cli <project> --out <result.json> [--blender <blender.exe>]
 ProjectIQ.exe --version-cli --out <file>
+ProjectIQ.exe --hardware-cli --out <file>
 """
 from __future__ import annotations
 
@@ -26,12 +27,29 @@ def run(argv: list[str]) -> int:
             set_app_path("blender", blender)
         if "--version-cli" in argv:
             result = {"ok": True, "version": __version__}
+        elif "--hardware-cli" in argv:
+            from .core.hardware import detect_hardware
+            result = {"ok": True, "hardware": detect_hardware()}
         elif "--analyse-cli" in argv:
             from .core.analysis import analyse_file
+            from .core.inventory import inventory
+            from .core.reporting import report_html
             pid, rid, report = analyse_file(_arg(argv, "--analyse-cli"))
+            st = report["stats"]
+            html_out = _arg(argv, "--html")
+            if html_out:
+                with open(html_out, "w", encoding="utf-8") as fh:
+                    fh.write(report_html(report))
             result = {"ok": True, "report_id": rid, "health": report["health"], "counts": report["counts"],
+                      "levels": report["levels"],
+                      "finding_levels": {f["id"]: f["level"] for f in report["findings"]},
                       "finding_ids": [f["id"] for f in report["findings"]],
-                      "bottleneck": report["bottleneck"]["primary"], "summary": report["summary"]}
+                      "bottleneck": report["bottleneck"]["primary"], "summary": report["summary"],
+                      "coverage": report.get("coverage"),
+                      "inventory": {s["key"]: s["total"] for s in inventory(report["app"], st)},
+                      "totals": st.get("totals"), "world": st.get("world"),
+                      "materials": [{k: m.get(k) for k in ("name", "nodes", "images", "groups")}
+                                    for m in st.get("materials") or []]}
         elif "--optimise-cli" in argv:
             from .core.analysis import analyse_file
             from .core.optimizer import optimise
@@ -55,7 +73,7 @@ def run(argv: list[str]) -> int:
 
 
 def wants_cli(argv: list[str]) -> bool:
-    return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--version-cli"))
+    return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--version-cli", "--hardware-cli"))
 
 
 if __name__ == "__main__":

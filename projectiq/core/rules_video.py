@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .findings import Finding, fmt_bytes, fmt_num
-from .hardware import primary_gpu
+from .hardware import drive_for, is_slow_drive, primary_gpu
 
 GB = 1024 ** 3
 LONG_GOP = ("Long-GOP H.264", "Long-GOP H.265/HEVC", "AV1", "VP9")
@@ -19,6 +19,27 @@ def _max_res(resolutions: dict) -> tuple[int, int]:
         if w * h > best[0] * best[1]:
             best = (w, h)
     return best
+
+
+def storage_check(paths: list[str], missing: list[str], hw: dict, fid: str, what: str) -> Finding | None:
+    """Flags media that lives on a hard disk or USB drive (only when the drive type is known)."""
+    miss = set(missing or [])
+    present = [p for p in paths or [] if p not in miss]
+    if not present:
+        return None
+    slow = [p for p in present if is_slow_drive(drive_for(hw, p))]
+    if len(slow) < max(1, len(present) * 0.3):
+        return None
+    drives = sorted({drive_for(hw, p)["mount"] for p in slow})
+    kinds = sorted({"USB drive" if str(drive_for(hw, p).get("bus", "")).upper() == "USB" else "hard disk"
+                    for p in slow})
+    return Finding(fid, "Storage", "warning", f"{what} on a slow drive",
+                   f"{len(slow)} of {len(present)} {what.lower()} file(s) are on {' and '.join(kinds)} "
+                   f"{', '.join(drives)}.",
+                   "Hard disks and USB drives read far slower than SSDs. With several streams or high-bitrate "
+                   "media, playback waits for the disk rather than the CPU or GPU.",
+                   "Move active media to an SSD, or generate proxies/optimised media on an SSD and link them.",
+                   ["playback"], len(slow))
 
 
 # =========================================================== DaVinci Resolve
@@ -112,6 +133,9 @@ def analyse_resolve(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]
                               "params": {"items": ["smart_cache"]}, "preserves": "No visual change.",
                               "default": True}))
     missing = d.get("missing_media") or []
+    slow = storage_check(d.get("media_files") or [], missing, hw, "rv.storage", "Media")
+    if slow:
+        F.append(slow)
     if missing:
         F.append(Finding("rv.missing", "Dependencies", "critical", f"{len(missing)} media file(s) offline",
                          "Offline: " + ", ".join(m.replace("\\", "/").split("/")[-1] for m in missing[:6]) + ".",
@@ -124,8 +148,11 @@ def analyse_resolve(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]
 
     primary = ("decode" if heavy_codecs and not has_proxy else
                "vram" if (w >= 3840 and vram and vram < 8 and (nr or fus)) else
-               "effects" if (nr or fus > 5 or ofx > 20) else "balanced")
+               "effects" if (nr or fus > 5 or ofx > 20) else
+               "storage" if slow else "balanced")
     verdicts = {
+        "storage": ["Playback is likely limited by storage speed: much of the media is on a hard disk or USB "
+                    "drive. Moving it, or its proxies, to an SSD is the most effective fix."],
         "decode": ["Playback is likely limited by decoding compressed Long-GOP footage, not by your GPU's "
                    "grading power. Proxies typically restore real-time playback."],
         "vram": [f"High-resolution grading with heavy effects is likely to exceed your {vram:.0f} GB VRAM."],
@@ -134,7 +161,7 @@ def analyse_resolve(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]
         "balanced": ["No dominant bottleneck detected."],
     }[primary]
     bottleneck = {"primary": primary, "verdicts": verdicts, "gpu": (gpu or {}).get("name"), "vram_gb": vram,
-                  "ram_gb": hw.get("ram_gb"), "cost_level": {"decode": "High", "vram": "High",
+                  "ram_gb": hw.get("ram_gb"), "cost_level": {"decode": "High", "vram": "High", "storage": "Moderate",
                                                               "effects": "Moderate", "balanced": "Low"}[primary],
                   "note": "Estimates from project structure and your hardware profile — not a benchmark."}
     summary = [
@@ -241,6 +268,9 @@ def analyse_ae(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
                          "Turn off the comp motion-blur switch while previewing; enable for final render.",
                          ["playback"], d["motion_blur_comps"]))
     missing = d.get("missing_footage") or []
+    slow = storage_check(d.get("footage") or [], missing, hw, "ae.storage", "Footage")
+    if slow:
+        F.append(slow)
     if missing:
         F.append(Finding("ae.missing", "Dependencies", "critical", f"{len(missing)} missing footage file(s)",
                          "Missing: " + ", ".join(m.replace("\\", "/").split("/")[-1] for m in missing[:6]) + ".",
@@ -254,10 +284,12 @@ def analyse_ae(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
     if not [f for f in F if f.severity in ("critical", "warning")]:
         F.append(Finding("ok", "Summary", "good", "No major performance problems found",
                          "Effects, compositions and footage look reasonable.", "", "", []))
-    primary = "effects" if exp else ("ram" if bpc == 32 else "balanced")
+    primary = "effects" if exp else ("ram" if bpc == 32 else "storage" if slow else "balanced")
     bottleneck = {"primary": primary, "gpu": (gpu or {}).get("name"), "ram_gb": ram,
                   "verdicts": {"effects": ["Preview and render time are likely dominated by a few expensive effects."],
                                "ram": ["Memory per frame (32 bpc) is likely the limiting factor for previews."],
+                               "storage": ["Footage is mostly on a hard disk or USB drive; previews are likely "
+                                           "limited by read speed."],
                                "balanced": ["No dominant bottleneck detected."]}[primary],
                   "cost_level": "High" if exp and exp[0]["cost"] >= 4 else "Moderate" if exp else "Low",
                   "note": "Estimates from project structure and your hardware profile — not a benchmark."}

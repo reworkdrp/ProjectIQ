@@ -46,8 +46,14 @@ class Worker(QRunnable):
             self.signals.failed.emit(msg)
 
 
+_LIVE_WORKERS: set = set()  # keeps workers (and their signal objects) alive until they report back
+
+
 def run_bg(fn: Callable, on_done=None, on_fail=None, on_progress=None, *args, **kwargs) -> Worker:
     w = Worker(fn, *args, **kwargs)
+    _LIVE_WORKERS.add(w)
+    w.signals.done.connect(lambda *_: _LIVE_WORKERS.discard(w))
+    w.signals.failed.connect(lambda *_: _LIVE_WORKERS.discard(w))
     if on_done:
         w.signals.done.connect(on_done)
     if on_fail:
@@ -204,6 +210,12 @@ class Pill(QLabel):
         self.setStyleSheet(f"QLabel{{background:{bg};color:{color};border:1px solid {rgba(color, 0.28)};"
                            f"border-radius:9px;padding:1px 8px;font-size:11px;font-weight:600;}}")
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+
+def level_pill(level: str) -> Pill:
+    from ..core.findings import LEVEL_LABELS
+    from .theme import LEVEL_COLORS
+    return Pill(LEVEL_LABELS.get(level, level.title()), LEVEL_COLORS.get(level, C["text2"]))
 
 
 def severity_pill(sev: str) -> Pill:

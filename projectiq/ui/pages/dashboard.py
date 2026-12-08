@@ -11,12 +11,13 @@ from PySide6.QtWidgets import QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLa
 from ...core.analysis import hardware
 from ...core.apps import detect_apps
 from ...core.db import get_db
+from ...core.findings import LEVEL_ORDER, finding_level
 from ...core.hardware import primary_gpu
 from ...core import library as lib
 from ..state import state
 from ..theme import APP_COLORS, APP_LABELS, C, health_color
 from ..widgets import (Card, ClickCard, HealthRing, IconBadge, IconLabel, LineChart, Pill, StatTile, ThumbLabel,
-                       ago, button, card_header, clear_layout, hbox, label, page_scaffold, run_bg, vbox)
+                       ago, button, card_header, clear_layout, hbox, label, level_pill, page_scaffold, run_bg, vbox)
 
 
 class DashboardPage(QWidget):
@@ -76,6 +77,7 @@ class DashboardPage(QWidget):
                                                    button("View all", "Ghost", on_click=lambda: state.navigate.emit("insights"))))
         self.recent_box = vbox(spacing=2)
         self.recent_card.lay.addLayout(self.recent_box)
+        self.recent_card.lay.addStretch(1)
         grid.addWidget(self.recent_card, 0, 0, 2, 1)
 
         self.apps_card = Card()
@@ -91,17 +93,33 @@ class DashboardPage(QWidget):
         self.hw_card.lay.addLayout(self.hw_box)
         grid.addWidget(self.hw_card, 1, 1)
 
+        self.attention_card = Card()
+        self.attention_card.lay.addLayout(card_header("Needs attention",
+                                                      "Critical and high issues from each project's latest analysis"))
+        self.attention_box = vbox(spacing=2)
+        self.attention_card.lay.addLayout(self.attention_box)
+        self.attention_card.lay.addStretch(1)
+        grid.addWidget(self.attention_card, 2, 0)
+
+        self.opt_card = Card()
+        self.opt_card.lay.addLayout(card_header("Optimisation activity", "Safe copies made by the Smart Optimizer",
+                                                button("Open Fix", "Ghost", on_click=lambda: state.navigate.emit("fix"))))
+        self.opt_box = vbox(spacing=2)
+        self.opt_card.lay.addLayout(self.opt_box)
+        self.opt_card.lay.addStretch(1)
+        grid.addWidget(self.opt_card, 2, 1)
+
         self.trend_card = Card()
         self.trend_card.lay.addLayout(card_header("Project health over time", "Every analysis, all projects"))
         self.trend = LineChart(170)
         self.trend_card.lay.addWidget(self.trend, 1)
-        grid.addWidget(self.trend_card, 2, 0)
+        grid.addWidget(self.trend_card, 3, 0)
 
         self.analyses_card = Card()
         self.analyses_card.lay.addLayout(card_header("Recent analyses"))
         self.analyses_box = vbox(spacing=2)
         self.analyses_card.lay.addLayout(self.analyses_box)
-        grid.addWidget(self.analyses_card, 2, 1)
+        grid.addWidget(self.analyses_card, 3, 1)
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
         self.body.addLayout(grid)
@@ -168,6 +186,9 @@ class DashboardPage(QWidget):
             row.clicked.connect(lambda rid=r["id"]: state.open_report.emit(rid))
             self.analyses_box.addWidget(row)
 
+        self._attention(db, latest)
+        self._optimisations(db)
+
         hist = list(reversed(db.query("SELECT created_at, health FROM reports WHERE kind='analysis' "
                                       "ORDER BY created_at DESC LIMIT 40")))
         self.trend.setData([("Health", C["accent"], [h["health"] for h in hist])],
@@ -191,6 +212,65 @@ class DashboardPage(QWidget):
         self.assets_row.addStretch(1)
         self._apps()
         self._hw()
+
+    def _attention(self, db, latest):
+        clear_layout(self.attention_box)
+        items = []
+        for r in latest:
+            try:
+                data = json.loads(r["data"])
+            except (TypeError, ValueError):
+                continue
+            name = db.one("SELECT name FROM projects WHERE id=?", (r["project_id"],))
+            for f in data.get("findings", []):
+                lv = finding_level(f)
+                if lv in ("critical", "high"):
+                    items.append((LEVEL_ORDER[lv], -r["created_at"], lv, f["title"],
+                                  name["name"] if name else "", r["id"]))
+        items.sort()
+        for _, _, lv, title, pname, rid in items[:5]:
+            row = ClickCard(padding=10, spacing=0)
+            row.setObjectName("Inset")
+            row.lay.addLayout(hbox(IconLabel("critical" if lv == "critical" else "alert",
+                                             C["critical"] if lv == "critical" else C["warning"], 16),
+                                   vbox(label(_elide(title, 60), "H3"), label(pname, "Faint"), spacing=1),
+                                   None, level_pill(lv), spacing=10))
+            row.clicked.connect(lambda rid=rid: state.open_report.emit(rid))
+            self.attention_box.addWidget(row)
+        if len(items) > 5:
+            self.attention_box.addWidget(label(f"+ {len(items) - 5} more in Analyse", "Faint"))
+        if not items:
+            msg = ("No critical or high issues in your latest analyses." if latest
+                   else "Analyse a project and anything urgent will be listed here.")
+            self.attention_box.addLayout(hbox(IconLabel("good", C["good"], 16), label(msg, "Muted", wrap=True),
+                                              None, spacing=10, margins=(4, 6, 4, 6)))
+
+    def _optimisations(self, db):
+        clear_layout(self.opt_box)
+        rows = db.optimisations(5)
+        for o in rows:
+            before = db.one("SELECT health FROM reports WHERE id=?", (o["before_report"],)) if o["before_report"] else None
+            after = db.one("SELECT health FROM reports WHERE id=?", (o["after_report"],)) if o["after_report"] else None
+            try:
+                n = len(json.loads(o["changes"]))
+            except (TypeError, ValueError):
+                n = 0
+            delta = None
+            if before and after and before["health"] is not None and after["health"] is not None:
+                delta = (before["health"], after["health"])
+            row = ClickCard(padding=10, spacing=0)
+            row.setObjectName("Inset")
+            row.lay.addLayout(hbox(IconLabel("bolt", C["good"], 16),
+                                   vbox(label(o["project_name"], "H3"),
+                                        label(f"{ago(o['created_at'])} · {n} change{'s' if n != 1 else ''}", "Faint"),
+                                        spacing=1), None,
+                                   Pill(f"{delta[0]} → {delta[1]}", C["good"] if delta[1] >= delta[0] else C["critical"])
+                                   if delta else Pill("Copy saved", C["text2"]), spacing=10))
+            row.clicked.connect(lambda: state.navigate.emit("insights"))
+            self.opt_box.addWidget(row)
+        if not rows:
+            self.opt_box.addWidget(label("Optimised copies you create in Fix appear here, with their health "
+                                         "before and after. Originals are never modified.", "Muted", wrap=True))
 
     def _apps(self):
         clear_layout(self.apps_box)
@@ -218,7 +298,7 @@ class DashboardPage(QWidget):
                  f"{gpu['vram_gb']:.0f} GB VRAM" if gpu and gpu.get("vram_gb") else "VRAM unknown"),
                 ("memory", f"{hw.get('ram_gb', 0):.0f} GB system memory",
                  f"{hw.get('ram_available_gb', 0):.0f} GB available now"),
-            ):
+            ) + _storage_rows(hw):
                 self.hw_box.addLayout(hbox(IconLabel(ic, C["text3"], 17),
                                            vbox(label(_elide(title, 40), "H3"), label(sub, "Faint"), spacing=1),
                                            None, spacing=10))
@@ -235,6 +315,18 @@ class DashboardPage(QWidget):
             rid = lib.add_root(d)
             state.navigate.emit("library")
             QWidget.window(self).pages["library"].scan(rid)
+
+
+def _storage_rows(hw: dict) -> tuple:
+    """Up to two real drives (largest first), with type when Windows reports it."""
+    drives = [d for d in hw.get("storage") or [] if (d.get("total_gb") or 0) >= 16]
+    rows = []
+    for d in sorted(drives, key=lambda d: -(d.get("total_gb") or 0))[:2]:
+        kind = " · ".join(x for x in (d.get("media_type"), d.get("bus"))
+                          if x and x not in ("Unknown", "Unspecified"))
+        rows.append(("disk", f"{d['mount']}  {d['free_gb']:.0f} GB free of {d['total_gb']:.0f} GB",
+                     kind or "Drive type not reported"))
+    return tuple(rows)
 
 
 def _project_row(p) -> QWidget:

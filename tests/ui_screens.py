@@ -30,6 +30,7 @@ for i, (samples, tris) in enumerate([(4096, 51e6), (2048, 40e6), (1024, 30e6), (
     d = blend_data()
     d["render"]["samples"] = samples
     d["totals"]["tris_evaluated"] = int(tris)
+    d["objects"][0]["evaluated"]["tris"] = int(tris) - 2000  # keep the hero object consistent with the total
     F, b, s = rules_blender.analyse(d, HW_SMALL)
     rep = build_report("blender", "D:/Projects/Nebula Station/nebula_station_v12.blend", d, F, HW_SMALL, b, s,
                        rules_blender.enhance(d))
@@ -93,7 +94,7 @@ from projectiq.ui.main_window import MainWindow  # noqa: E402
 from projectiq.ui.state import state  # noqa: E402
 
 win = MainWindow(uiapp.app_icon())
-win.resize(1480, 940)
+win.resize(1480, int(os.environ.get("SHOT_H", "940")))
 win.show()
 first_blend = db.one("SELECT id FROM reports WHERE kind='analysis' ORDER BY id DESC LIMIT 1 OFFSET 2")["id"]
 steps = [

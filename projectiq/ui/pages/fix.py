@@ -13,13 +13,13 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QMessa
 
 from ...core.apps import detect_apps
 from ...core.db import get_db
-from ...core.findings import fmt_num
+from ...core.findings import finding_level, fmt_num
 from ...core.licensing import get_license
 from ...core.optimizer import optimise
 from ..state import state
 from ..theme import APP_COLORS, C, SEV_COLORS, health_color
 from ..widgets import (Card, IconBadge, IconLabel, Pill, StatTile, button, card_header, clear_layout, hbox,
-                       label, page_scaffold, run_bg, severity_pill, vbox)
+                       label, level_pill, page_scaffold, run_bg, vbox)
 
 
 class CompareSlider(QWidget):
@@ -186,7 +186,7 @@ class FixPage(QWidget):
             cb.setChecked(bool(fx.get("default")))
             cb.toggled.connect(self._update_run)
             rl.addWidget(cb, 0, Qt.AlignTop)
-            rl.addLayout(vbox(hbox(label(fx["label"], "H3"), None, severity_pill(f["severity"]), spacing=8),
+            rl.addLayout(vbox(hbox(label(fx["label"], "H3"), None, level_pill(finding_level(f)), spacing=8),
                               label(f["title"] + " — " + f["detail"], "Faint", wrap=True),
                               hbox(IconLabel("shield", C["good"], 13),
                                    label("Preserves: " + fx.get("preserves", ""), "Faint", wrap=True), spacing=6),

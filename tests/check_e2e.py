@@ -14,6 +14,23 @@ if mode == "analyse":
     missing = expected - ids
     assert not missing, f"analysis missed: {missing}"
     assert r["health"] < 60, r["health"]
+    # five-level scale
+    assert set(r["levels"]) == {"critical", "high", "medium", "low", "info"}, r["levels"]
+    assert r["finding_levels"]["dep.missing"] == "critical", r["finding_levels"]
+    assert r["finding_levels"]["sec.scripts"] == "info", r["finding_levels"]
+    # inventory tables built from real Blender data
+    inv = r["inventory"]
+    for key in ("objects", "modifiers", "materials", "textures", "lights", "render", "dependencies"):
+        assert inv.get(key, 0) > 0, f"empty inventory section {key}: {inv}"
+    assert isinstance(r["totals"].get("instances"), int), r["totals"]
+    assert any(m["images"] for m in r["materials"]), f"no image textures linked to materials: {r['materials']}"
+    assert r["world"] is not None and "strength" in r["world"], r["world"]
+    cov = r["coverage"]
+    assert cov["inspected"] and cov["estimated"] and cov["unavailable"] and "Blender" in cov["method"], cov
+    assert not any("predates" in x for x in cov["unavailable"]), cov
+    if len(sys.argv) > 3:
+        html = open(sys.argv[3], encoding="utf-8").read()
+        assert "Project inventory" in html and "What this report is based on" in html, "HTML report incomplete"
     print(f"E2E analysis OK — health {r['health']}, {len(ids)} findings, bottleneck {r['bottleneck']}")
 
 elif mode == "optimise":

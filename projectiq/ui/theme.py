@@ -31,6 +31,8 @@ C = {
 APP_COLORS = {"blender": "#E87D0D", "resolve": "#5AA6E8", "aftereffects": "#9999FF"}
 APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects"}
 SEV_COLORS = {"critical": C["critical"], "warning": C["warning"], "info": C["info"], "good": C["good"]}
+LEVEL_COLORS = {"critical": C["critical"], "high": "#E8804A", "medium": C["warning"], "low": C["info"],
+                "info": C["text2"]}
 
 FONT = "Segoe UI Variable Text" if sys.platform == "win32" else "Inter"
 FONT_FALLBACK = "Segoe UI"
