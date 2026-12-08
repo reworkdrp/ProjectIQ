@@ -120,3 +120,30 @@ def test_scene_doctor_compare_flow(app, fresh_db, mocked_ai, tmp_path, monkeypat
     page.compare_with(res)
     labels = [l.text() for l in page.findChildren(QLabel)]
     assert "Before and after" in labels and "Brightness" in labels
+
+
+def test_assistant_creates_and_sees_images(app, fresh_db, mocked_ai, tmp_path, monkeypatch):
+    from PIL import Image
+    from projectiq.core import ai
+    from projectiq.core.credentials import set_secret
+    from projectiq.ui.pages.assistant import AssistantPage, ImageTile
+    set_secret(fresh_db, "ai.openai_key", "sk-img")
+    out = tmp_path / "made.png"
+    Image.new("RGB", (64, 64), (20, 120, 200)).save(out)
+    calls = []
+    monkeypatch.setattr(ai, "generate_image", lambda prompt, size="1024x1024", reference=None, quality="auto":
+                        calls.append((prompt, size, reference)) or {"path": str(out), "prompt": prompt, "model": "m"})
+    page = AssistantPage()
+    page.on_show()
+    page.size.setCurrentIndex(1)                                    # Landscape
+    page._ask("/image a blue glass sphere")
+    assert _wait(app, lambda: page.worker is None and calls, 5)
+    assert calls[0] == ("a blue glass sphere", "1536x1024", None)
+    assert page.messages[-1]["images"] == [str(out)] and page.findChildren(ImageTile)
+    # attach that image and ask about it: it goes to the chat model with the question
+    page.attach(str(out))
+    page._ask("What colour is this?")
+    assert _wait(app, lambda: page.worker is None and len(page.messages) >= 4, 5)
+    sent = mocked_ai[-1]["messages"][-1]["content"]
+    assert any(p.get("type") == "image" for p in sent)
+    assert page.attached == []                                       # attachments clear after sending

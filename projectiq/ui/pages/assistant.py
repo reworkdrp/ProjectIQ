@@ -22,6 +22,7 @@ from ..widgets import (Card, ProLockedCard, button, card_header, clear_layout, h
 
 SUGGESTIONS = [
     "What should I fix first in this project?",
+    "/image a seamless 4K mossy rock texture, top-down, even lighting",
     "Why is my Blender render slow, and how do I speed it up without losing quality?",
     "How do I set up proxies and Smart Cache in DaVinci Resolve?",
     "How can I make RAM previews faster in After Effects?",
@@ -31,7 +32,7 @@ SUGGESTIONS = [
 
 
 class Bubble(QFrame):
-    def __init__(self, role: str, text: str):
+    def __init__(self, role: str, text: str, images: list[str] | None = None):
         super().__init__()
         self.setObjectName("Inset" if role == "assistant" else "UserBubble")
         if role == "user":
@@ -48,8 +49,58 @@ class Bubble(QFrame):
         body.setWordWrap(True)
         body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
         body.setOpenExternalLinks(True)
-        l.addWidget(body)
+        if text:
+            l.addWidget(body)
+        for path in images or []:
+            l.addWidget(ImageTile(path, big=role == "assistant"))
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+
+
+class ImageTile(QWidget):
+    """An image in the chat: preview plus Open / Save as… / Use as reference."""
+
+    def __init__(self, path: str, big: bool = True):
+        super().__init__()
+        from pathlib import Path
+        from PySide6.QtGui import QPixmap
+        self.path = path
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 4, 0, 0)
+        v.setSpacing(6)
+        pic = QLabel()
+        pm = QPixmap(path)
+        if pm.isNull():
+            pic.setText(f"(image not found: {Path(path).name})")
+        else:
+            side = 420 if big else 180
+            pic.setPixmap(pm.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            pic.setCursor(Qt.PointingHandCursor)
+            pic.mousePressEvent = lambda e: self._open()
+        v.addWidget(pic)
+        if big and not pm.isNull():
+            v.addLayout(hbox(button("Open", "Ghost", "external", on_click=self._open),
+                             button("Save as…", "Ghost", "download", on_click=self._save),
+                             button("Use as reference", "Ghost", "image", on_click=self._reference), None, spacing=6))
+
+    def _open(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+
+    def _save(self):
+        import shutil
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        dest, _ = QFileDialog.getSaveFileName(self, "Save image", str(Path.home() / "Pictures" / Path(self.path).name),
+                                              "PNG image (*.png)")
+        if dest:
+            shutil.copyfile(self.path, dest)
+            state.toast.emit("Image saved", "good")
+
+    def _reference(self):
+        page = self.window().findChild(AssistantPage) if self.window() else None
+        if page:
+            page.attach(self.path)
 
 
 class AssistantPage(QWidget):
@@ -57,6 +108,7 @@ class AssistantPage(QWidget):
         super().__init__()
         self.conv_id: int | None = None
         self.messages: list[dict] = []
+        self.attached: list[str] = []
         self.worker = None
         outer, self.body, right = page_scaffold(
             "Workflow Assistant", "Ask about your projects and get help with Blender, DaVinci Resolve and After Effects",
@@ -139,7 +191,23 @@ class AssistantPage(QWidget):
         self.input.setFixedHeight(76)
         self.input.installEventFilter(self)
         self.send_btn = button("Send", "Primary", "sparkle", on_click=lambda: self._ask(self.input.toPlainText()))
-        chat.lay.addLayout(hbox(self.input, self.send_btn, spacing=10))
+        self.attach_btn = button("Attach image", icon_name="image", on_click=self.pick_attachment,
+                                 tip="Add a render, screenshot or reference — the assistant can see it")
+        self.image_btn = button("Create image", icon_name="sparkle", on_click=self.create_image_clicked,
+                                tip="Create a new image (or edit the attached one) from your description")
+        self.size = QComboBox()
+        for k, v_ in ai.IMAGE_SIZES.items():
+            self.size.addItem(k, v_)
+        self.size.setToolTip("Size of created images")
+        self.attach_row = hbox(spacing=8)
+        self.attach_holder = QWidget()
+        self.attach_holder.setLayout(self.attach_row)
+        self.attach_holder.setVisible(False)
+        chat.lay.addWidget(self.attach_holder)
+        chat.lay.addLayout(hbox(self.input, vbox(self.send_btn, self.image_btn, spacing=6), spacing=10))
+        chat.lay.addLayout(hbox(self.attach_btn, self.size, label("Tip: start a message with /image to create an "
+                                                                  "image; attach one to edit it.", "Faint"), None,
+                                spacing=8))
         row.addWidget(chat, 1)
         self.content.addLayout(row, 1)
         self.send_btn.setEnabled(ai.provider().available())
@@ -225,11 +293,11 @@ class AssistantPage(QWidget):
             if it.widget():
                 it.widget().deleteLater()
         for m in self.messages:
-            self._add_bubble(m["role"], m["content"], animate=False)
+            self._add_bubble(m["role"], m["content"], animate=False, images=m.get("images"))
         self.chips.setVisible(not self.messages)
 
-    def _add_bubble(self, role: str, text: str, animate: bool = True):
-        b = Bubble(role, text)
+    def _add_bubble(self, role: str, text: str, animate: bool = True, images: list[str] | None = None):
+        b = Bubble(role, text, images)
         row = hbox(spacing=0)
         if role == "user":
             row.addStretch(1)
@@ -258,10 +326,105 @@ class AssistantPage(QWidget):
                        (now, pid, json.dumps(self.messages), self.conv_id))
         self._fill_convs()
 
-    def _ask(self, text: str):
+    # ------------------------------------------------------------------ attachments & images
+    def pick_attachment(self):
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        files, _ = QFileDialog.getOpenFileNames(self, "Attach images", str(Path.home()),
+                                                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)")
+        for f in files[:4]:
+            self.attach(f)
+
+    def attach(self, path: str):
+        if path in self.attached or len(self.attached) >= 4:
+            return
+        self.attached.append(path)
+        self._show_attachments()
+
+    def _show_attachments(self):
+        clear_layout(self.attach_row)
+        from pathlib import Path
+        from PySide6.QtGui import QPixmap
+        for p_ in self.attached:
+            pic = QLabel()
+            pic.setPixmap(QPixmap(p_).scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            pic.setToolTip(Path(p_).name)
+            rm = QPushButton()
+            from .. import icons
+            rm.setIcon(icons.icon("x", C["text2"], C["text"]))
+            rm.setIconSize(icons.qsize(12))
+            rm.setFixedSize(24, 24)
+            rm.setToolTip("Remove")
+            rm.setStyleSheet(f"QPushButton{{background:{C['surface3']};border:none;border-radius:12px;}}"
+                             f"QPushButton:hover{{background:{C['border2']};}}")
+            rm.setCursor(Qt.PointingHandCursor)
+            rm.clicked.connect(lambda _=False, x=p_: (self.attached.remove(x), self._show_attachments()))
+            self.attach_row.addWidget(pic)
+            self.attach_row.addWidget(rm)
+        self.attach_row.addStretch(1)
+        self.attach_holder.setVisible(bool(self.attached))
+
+    def create_image_clicked(self):
+        text = self.input.toPlainText().strip()
+        if not text:
+            self.input.setPlaceholderText("Describe the image to create… (then press Create image)")
+            self.input.setFocus()
+            return
+        self._ask(text, force_image=True)
+
+    def _image(self, text: str):
+        prompt = ai.clean_image_prompt(text)
+        ref = self.attached[0] if self.attached else None
+        if not ai.image_key():
+            QMessageBox.information(self, "Create image", "Creating images uses OpenAI's image model. Add an OpenAI "
+                                    "API key in Settings › AI — you can keep Claude for the chat.")
+            return
+        if not ask_consent(self, "The assistant will send your description" + (" and the attached image" if ref
+                                                                               else "") + " to OpenAI to create an "
+                           "image.", ai.payload_preview({"prompt": prompt, "size": self.size.currentData()},
+                                                        [ref] if ref else None)):
+            return
+        self.messages.append({"role": "user", "content": text, "images": list(self.attached)})
+        self._add_bubble("user", text, images=list(self.attached))
+        self.input.clear()
+        self.attached = []
+        self._show_attachments()
+        self.chips.setVisible(False)
+        self._save()
+        self.thinking.setText("Creating your image…")
+        self.thinking.setVisible(True)
+        self.send_btn.setEnabled(False)
+        self.image_btn.setEnabled(False)
+        size = self.size.currentData()
+
+        def done(res):
+            self.worker = None
+            self._idle()
+            note = f"Here's your image{' (edited from your reference)' if ref else ''}."
+            self.messages.append({"role": "assistant", "content": note, "images": [res["path"]]})
+            self._add_bubble("assistant", note, images=[res["path"]])
+            self._save()
+            from ..motion import burst
+            burst(self.scroll, "")
+
+        def failed(msg):
+            self.worker = None
+            self._idle()
+            QMessageBox.warning(self, "Create image", msg.split("\n")[0])
+        self.worker = run_bg(lambda progress, cancel: ai.generate_image(prompt, size, ref), done, failed)
+
+    def _idle(self):
+        self.thinking.setVisible(False)
+        self.thinking.setText("The assistant is thinking…")
+        self.send_btn.setEnabled(True)
+        self.image_btn.setEnabled(True)
+
+    def _ask(self, text: str, force_image: bool = False):
         text = (text or "").strip()
         if not text or self.worker or not require_pro("assistant", self):
             return
+        if force_image or ai.wants_image(text):
+            return self._image(text)
         prov = ai.provider()
         if not prov.available():
             QMessageBox.information(self, "Workflow Assistant", prov.unavailable_reason())
@@ -273,34 +436,37 @@ class AssistantPage(QWidget):
             if rep:
                 context = {"selected_project": ai.summarise_for_ai(rep)}
         history = self.messages + [{"role": "user", "content": text}]
+        imgs = list(self.attached)
         preview = ai.payload_preview({"question": text, "earlier_messages": len(self.messages),
-                                      **ai.workspace_context(), **(context or {})})
+                                      **ai.workspace_context(), **(context or {})}, imgs or None)
         if not ask_consent(self, "The assistant will send your question, your PC's specs and the names of your "
                            "analysed projects" + (", plus the selected project's analysis summary." if context
                                                   else "."), preview):
             return
+        if imgs:
+            history[-1]["images"] = imgs
         self.messages = history
         self.input.clear()
+        self.attached = []
+        self._show_attachments()
         self.chips.setVisible(False)
-        self._add_bubble("user", text)
+        self._add_bubble("user", text, images=imgs)
         self._save()
         self.thinking.setVisible(True)
         self.send_btn.setEnabled(False)
 
         def done(reply):
             self.worker = None
-            self.thinking.setVisible(False)
-            self.send_btn.setEnabled(True)
+            self._idle()
             self.messages.append({"role": "assistant", "content": reply})
             self._add_bubble("assistant", reply)
             self._save()
 
         def failed(msg):
             self.worker = None
-            self.thinking.setVisible(False)
-            self.send_btn.setEnabled(True)
+            self._idle()
             QMessageBox.warning(self, "Workflow Assistant", msg.split("\n")[0])
-        self.worker = run_bg(lambda progress, cancel: ai.assistant_reply(history, context), done, failed)
+        self.worker = run_bg(lambda progress, cancel: ai.assistant_reply(history, context, imgs), done, failed)
 
 
 def _short(s: str, n: int) -> str:

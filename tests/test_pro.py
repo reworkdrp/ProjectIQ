@@ -341,3 +341,58 @@ def test_assistant_knows_hardware_and_projects(fresh_db, monkeypatch):
     assert ai.assistant_reply([{"role": "user", "content": "why so slow?"}], None) == "ok"
     first = sent["msgs"][-1]["content"]
     assert "hero" in first and "ram_gb" in first and first.endswith("why so slow?")
+
+
+def test_image_intent_detection():
+    from projectiq.core import ai
+    for t in ("/image a mossy rock texture", "Generate an image of a neon city", "make a seamless wood texture",
+              "Create a poster for my short film", "please draw a concept sketch of a robot", "/img sunset hdri"):
+        assert ai.wants_image(t), t
+    for t in ("why is my render slow?", "generate proxies for my timeline", "how do I make textures load faster?",
+              "create a new timeline in Resolve"):
+        assert not ai.wants_image(t), t
+    assert ai.clean_image_prompt("/image  a red cube") == "a red cube"
+
+
+def test_generate_and_edit_image(fresh_db, monkeypatch, tmp_path):
+    import base64 as _b
+    from projectiq.core import ai
+    from projectiq.core.credentials import set_secret
+    sent = []
+    png = _b.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
+
+    def fake(url, key, body=None, files=None, timeout=240):
+        sent.append((url, dict(body), files))
+        return {"data": [{"b64_json": png, "revised_prompt": "a red cube, studio light"}]}
+    monkeypatch.setattr(ai, "_image_request", fake)
+    with pytest.raises(ai.AIError, match="OpenAI API key"):
+        ai.generate_image("a red cube")
+    set_secret(fresh_db, "ai.openai_key", "sk-x")
+    fresh_db.set_setting("ai.provider", "anthropic")           # chat stays on Claude; images use OpenAI
+    res = ai.generate_image("/image a red cube", "1536x1024")
+    assert Path(res["path"]).read_bytes().startswith(b"\x89PNG") and res["prompt"] == "a red cube, studio light"
+    assert sent[-1][0].endswith("/images/generations") and sent[-1][1]["model"] == ai.IMAGE_MODEL
+    assert sent[-1][1]["size"] == "1536x1024" and sent[-1][1]["prompt"] == "a red cube"
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(b"\x89PNG\r\n\x1a\nref")
+    ai.generate_image("make it blue", reference=str(ref))
+    assert sent[-1][0].endswith("/images/edits") and sent[-1][2] == [("image[]", str(ref))]
+    body, ctype = ai._multipart({"model": "m", "prompt": "p"}, [("image[]", str(ref))])
+    assert b'name="prompt"' in body and b'filename="ref.png"' in body and ctype.startswith("multipart/form-data")
+
+
+def test_assistant_sends_attached_images(fresh_db, monkeypatch, tmp_path):
+    from projectiq.core import ai
+    from projectiq.core.credentials import set_secret
+    set_secret(fresh_db, "ai.anthropic_key", "k")
+    fresh_db.set_setting("ai.provider", "anthropic")
+    img = tmp_path / "render.png"
+    from PIL import Image
+    Image.new("RGB", (8, 8), (200, 10, 10)).save(img)
+    cap = {}
+    monkeypatch.setattr(ai, "_post", lambda url, h, body, timeout=180: cap.update(body=body) or
+                        {"content": [{"type": "text", "text": "It's red."}]})
+    hist = [{"role": "user", "content": "what colour is this?", "images": [str(img)]}]
+    assert ai.assistant_reply(hist, None, [str(img)]) == "It's red."
+    parts = cap["body"]["messages"][-1]["content"]
+    assert parts[0]["type"] == "image" and parts[0]["source"]["media_type"] == "image/png"

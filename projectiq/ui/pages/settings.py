@@ -600,6 +600,23 @@ class SettingsPage(QWidget):
                                "test sends a one-line message and no project data.", "Faint", wrap=True))
         self.body.addWidget(c2)
 
+        img = Card(padding=20)
+        img.lay.addLayout(card_header("Image creation (Assistant)",
+                                      "The Assistant creates and edits images with OpenAI's image model — Claude "
+                                      "can't create images. One OpenAI key covers it, even if you chat with Claude."))
+        okey = QLineEdit(get_secret(db, ai.PROVIDERS["openai"]["key_setting"]))
+        okey.setEchoMode(QLineEdit.Password)
+        okey.setPlaceholderText("OpenAI API key (sk-…)")
+        okey.editingFinished.connect(lambda: set_secret(db, ai.PROVIDERS["openai"]["key_setting"], okey.text()))
+        imodel = QLineEdit(db.get_setting("ai.image_model") or ai.IMAGE_MODEL)
+        imodel.editingFinished.connect(lambda: db.set_setting("ai.image_model", imodel.text().strip() or None))
+        if cur != "openai":
+            img.lay.addLayout(hbox(label("OpenAI key"), okey, button("Get an OpenAI key", icon_name="external",
+                                   on_click=lambda: QDesktopServices.openUrl(QUrl(
+                                       "https://platform.openai.com/api-keys"))), spacing=10))
+        img.lay.addLayout(hbox(label("Image model"), imodel, spacing=10))
+        self.body.addWidget(img)
+
         c3 = Card(padding=20)
         c3.lay.addLayout(card_header("Privacy"))
         ask = QCheckBox("Show me exactly what will be sent and ask before every AI request")

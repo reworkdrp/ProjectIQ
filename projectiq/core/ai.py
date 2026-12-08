@@ -14,6 +14,7 @@ import base64
 import json
 import mimetypes
 import ssl
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -378,8 +379,9 @@ def scene_compare(before: dict, after: dict, before_img: str, after_img: str) ->
                            max_tokens=1600)
 
 
-def assistant_reply(history: list[dict], context: dict | None) -> str:
-    """history: alternating user/assistant messages ending with a user message."""
+def assistant_reply(history: list[dict], context: dict | None, images: list[str] | None = None) -> str:
+    """history: alternating user/assistant messages ending with a user message. `images` (files the user attached
+    to this message) are sent with the last message so the model can see them."""
     require("assistant")
     msgs = [dict(m) for m in history[-16:] if m.get("content")]
     while msgs and msgs[0]["role"] != "user":       # conversations must start with the user
@@ -389,7 +391,9 @@ def assistant_reply(history: list[dict], context: dict | None) -> str:
     context = {**(workspace_context()), **(context or {})}
     msgs[-1]["content"] = ("Context (JSON):\n" + fit(context, MAX_JSON // 2) + "\n\nQuestion:\n"
                            + msgs[-1]["content"])
-    return provider().chat(ASSISTANT, msgs, max_tokens=1800)
+    imgs = [i for i in (images or []) if i and Path(i).exists()][:4] or None
+    return provider().chat(ASSISTANT, [{"role": m["role"], "content": m["content"]} for m in msgs], images=imgs,
+                           max_tokens=1800)
 
 
 def workspace_context() -> dict:
@@ -409,3 +413,130 @@ def workspace_context() -> dict:
     except Exception:
         pass
     return out
+
+
+# ------------------------------------------------------------------ images (Assistant)
+IMAGE_MODEL = "gpt-image-2"
+IMAGE_FALLBACK_MODEL = "chatgpt-image-latest"
+IMAGE_SIZES = {"Square": "1024x1024", "Landscape": "1536x1024", "Portrait": "1024x1536"}
+_IMAGE_WORDS = ("image", "picture", "photo", "texture", "hdri", "concept", "logo", "illustration", "poster",
+                "thumbnail", "wallpaper", "render of", "artwork", "icon", "background", "mockup", "sketch", "drawing")
+
+
+def wants_image(text: str) -> bool:
+    """True when a message asks to create or edit an image ('/image …', 'generate an image of …', 'make a texture…')."""
+    t = (text or "").strip().lower()
+    if t.startswith("/image") or t.startswith("/img"):
+        return True
+    import re
+    return bool(re.match(r"^(please\s+)?(can you\s+)?(generate|create|make|draw|paint|design|render|produce|edit|"
+                         r"change|turn)\b", t)) and any(w in t for w in _IMAGE_WORDS)
+
+
+def clean_image_prompt(text: str) -> str:
+    t = (text or "").strip()
+    for p in ("/image", "/img"):
+        if t.lower().startswith(p):
+            t = t[len(p):].strip()
+    return t
+
+
+def image_key() -> str:
+    from .credentials import get_secret
+    return get_secret(get_db(), PROVIDERS["openai"]["key_setting"])
+
+
+def _multipart(fields: dict, files: list[tuple[str, str]]) -> tuple[bytes, str]:
+    import mimetypes as _m
+    import uuid as _u
+    boundary = "----ProjectIQ" + _u.uuid4().hex
+    out = bytearray()
+    for k, v in fields.items():
+        out += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
+    for name, path in files:
+        mime = _m.guess_type(path)[0] or "image/png"
+        data = Path(path).read_bytes()
+        if mime not in ("image/png", "image/jpeg", "image/webp"):
+            from PIL import Image
+            import io
+            buf = io.BytesIO()
+            Image.open(path).convert("RGBA").save(buf, "PNG")
+            data, mime = buf.getvalue(), "image/png"
+        out += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{Path(path).name}\""
+                f"\r\nContent-Type: {mime}\r\n\r\n").encode() + data + b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return bytes(out), f"multipart/form-data; boundary={boundary}"
+
+
+def _image_request(url: str, key: str, body: dict | None = None, files: list | None = None, timeout: int = 240) -> dict:
+    import time as _t
+    for attempt in range(3):
+        try:
+            if files:
+                data, ctype = _multipart({k: str(v) for k, v in body.items()}, files)
+                req = urllib.request.Request(url, data=data, method="POST",
+                                             headers={"authorization": f"Bearer {key}", "content-type": ctype})
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as resp:
+                        return json.loads(resp.read())
+                except urllib.error.HTTPError as e:
+                    detail = e.read().decode(errors="ignore")
+                    if e.code in RETRY_CODES:
+                        raise _Retryable(f"The image service is busy ({e.code}). Try again shortly.") from e
+                    if e.code in (401, 403):
+                        raise AIError("OpenAI rejected the API key. Check it in Settings › AI.") from e
+                    raise AIError(f"The image service returned an error ({e.code}): {detail[:300]}") from e
+                except TimeoutError as e:
+                    raise _Retryable("The image service took too long. Try again.") from e
+            return _post_once(url, {"authorization": f"Bearer {key}"}, body, timeout)
+        except _Retryable as e:
+            if attempt == 2:
+                raise AIError(str(e)) from e
+            _t.sleep(2.0 * (attempt + 1) ** 2)
+    raise AIError("The image service didn't answer.")
+
+
+def generate_image(prompt: str, size: str = "1024x1024", reference: str | None = None,
+                   quality: str = "auto") -> dict:
+    """Create an image (or edit `reference`) with OpenAI's image model. Returns {"path", "prompt", "model"}.
+    Image creation needs an OpenAI key even when Claude answers the chat (Claude doesn't create images)."""
+    require("assistant")
+    prompt = clean_image_prompt(prompt)
+    if not prompt:
+        raise AIError("Describe the image you want, e.g. “/image a seamless 4K moss texture”.")
+    key = image_key()
+    if not key:
+        raise AIError("Creating images uses OpenAI's image model. Add an OpenAI API key in Settings › AI — you can "
+                      "keep Claude for the chat.")
+    model = get_db().get_setting("ai.image_model") or IMAGE_MODEL
+    body = {"model": model, "prompt": prompt, "size": size, "quality": quality, "n": 1}
+    try:
+        if reference:
+            j = _image_request("https://api.openai.com/v1/images/edits", key, body, files=[("image[]", reference)])
+        else:
+            j = _image_request("https://api.openai.com/v1/images/generations", key, body)
+    except AIError as e:
+        if "model" in str(e).lower() and model != IMAGE_FALLBACK_MODEL:
+            body["model"] = model = IMAGE_FALLBACK_MODEL
+            j = (_image_request("https://api.openai.com/v1/images/edits", key, body, files=[("image[]", reference)])
+                 if reference else _image_request("https://api.openai.com/v1/images/generations", key, body))
+        else:
+            raise
+    try:
+        item = j["data"][0]
+    except (KeyError, IndexError, TypeError):
+        raise AIError("The image service returned no image.")
+    from .paths import data_dir
+    import re as _re
+    folder = data_dir() / "generated"
+    folder.mkdir(parents=True, exist_ok=True)
+    slug = _re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "image"
+    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}.png"
+    if item.get("b64_json"):
+        path.write_bytes(base64.b64decode(item["b64_json"]))
+    elif item.get("url"):
+        with urllib.request.urlopen(item["url"], timeout=120, context=_ctx()) as r:
+            path.write_bytes(r.read())
+    else:
+        raise AIError("The image service returned no image.")
+    return {"path": str(path), "prompt": item.get("revised_prompt") or prompt, "model": model}
