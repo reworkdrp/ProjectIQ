@@ -346,33 +346,113 @@ class SettingsPage(QWidget):
             return
         db = get_db()
         for t in ("collection_assets", "collections", "assets", "library_roots", "optimisations", "reports",
-                  "projects", "hardware_profiles"):
+                  "projects", "hardware_profiles", "conversations", "smart_collections", "work_sessions",
+                  "notifications"):
             db.execute(f"DELETE FROM {t}")
+        mon = getattr(self.window(), "activity", None)
+        if mon is not None:
+            mon.tracker.live.clear()
         keep = {"trial_started", "license_key"}
         for r in db.query("SELECT key FROM settings"):
             if r["key"] not in keep:
                 db.execute("DELETE FROM settings WHERE key=?", (r["key"],))
         state.reports_changed.emit()
         state.library_changed.emit()
+        state.activity_changed.emit()
         state.toast.emit("ProjectIQ data reset", "good")
         self.show_section("storage")
 
     # ------------------------------------------------------------------ notifications
     def _s_notifications(self):
+        from ...core import activity, autostart
         db = get_db()
-        self._title("Notifications", "Long analyses, scans and optimisations can notify you when they finish")
-        c = Card(padding=18)
-        for key, text, default in (("notifications.enabled", "Show a Windows notification when background work "
-                                                              "finishes while ProjectIQ is in the background", True),
+        self._title("Notifications", "Live project timers, statistic pop-ups and background alerts")
+
+        def mon():
+            return getattr(self.window(), "activity", None)
+
+        def toggle(key):
+            def f(v):
+                db.set_setting(key, v)
+                if mon():
+                    mon().apply_settings()
+            return f
+
+        c = Card(padding=18, spacing=10)
+        c.lay.addLayout(card_header("Project time & stat pop-ups",
+                                    "ProjectIQ spots open Blender, Resolve and After Effects projects from their "
+                                    "window titles and times them — it never opens or changes the project."))
+        for key, text in (("activity.tracking", "Track how long each project is open"),
+                          ("notify.session_start", "Pop up when a project opens — time spent so far and its last "
+                                                   "health score"),
+                          ("notify.session_end", "Pop up a session summary when a project closes"),
+                          ("notify.memory", "Warn when the application is using most of your RAM"),
+                          ("notify.growth", "Warn when a project file grows sharply in one session"),
+                          ("notify.disk", "Warn when the project's drive is nearly full"),
+                          ("notify.dnd", "Do not disturb — keep timing, but hide every pop-up")):
+            cb = QCheckBox(text)
+            cb.setChecked(bool(activity.setting(db, key)))
+            cb.toggled.connect(toggle(key))
+            c.lay.addWidget(cb)
+
+        def combo(key, options):
+            cb = QComboBox()
+            for text, val in options:
+                cb.addItem(text, val)
+            cur = int(activity.setting(db, key) or 0)
+            idx = next((i for i, (_, v) in enumerate(options) if v == cur), 0)
+            cb.setCurrentIndex(idx)
+            cb.currentIndexChanged.connect(lambda i: db.set_setting(key, cb.itemData(i)))
+            return cb
+        c.lay.addLayout(hbox(label("Pop up a time milestone every"),
+                             combo("notify.milestone_minutes", [("Off", 0), ("30 minutes", 30), ("1 hour", 60),
+                                                                ("2 hours", 120)]), None, spacing=10))
+        c.lay.addLayout(hbox(label("Remind me to save after"),
+                             combo("notify.save_reminder_minutes", [("Off", 0), ("15 minutes", 15),
+                                                                    ("30 minutes", 30), ("45 minutes", 45),
+                                                                    ("1 hour", 60)]),
+                             label("of active work without saving", "Muted"), None, spacing=10))
+
+        def sample():
+            win = self.window()
+            n = activity.Notice("milestone", "scene.blend — 2h 00m and counting",
+                                "Open for 2h 00m · 1h 34m active\nToday overall 3h 12m · all-time on this project "
+                                "14h 05m", "blender", "sample", None, "activity", "info")
+            if hasattr(win, "popups"):
+                win.popups.push(n, win._notice_action)
+        c.lay.addLayout(hbox(button("Show a sample pop-up", icon_name="sparkle", on_click=sample), None))
+        self.body.addWidget(c)
+
+        c2 = Card(padding=18, spacing=10)
+        c2.lay.addLayout(card_header("Background", "Pop-ups reach you as Windows notifications while you work in "
+                                                   "another app"))
+        for key, text, default in (("app.close_to_tray", "Keep running in the notification area when the window is "
+                                                         "closed (needed for pop-ups while it's closed)", True),
+                                   ("notifications.enabled", "Show Windows notifications while ProjectIQ is in the "
+                                                             "background", True),
                                    ("notifications.toasts", "Show in-app confirmations", True)):
             cb = QCheckBox(text)
-            cb.setChecked(db.get_setting(key, default))
+            cb.setChecked(bool(db.get_setting(key, default)))
             cb.toggled.connect(lambda v, k=key: db.set_setting(k, v))
-            c.lay.addWidget(cb)
-        c.lay.addLayout(hbox(button("Send a test notification", icon_name="bell",
-                                    on_click=lambda: self.window().tray and self.window().tray.showMessage(
-                                        "ProjectIQ", "Notifications are working.")), None))
-        self.body.addWidget(c)
+            c2.lay.addWidget(cb)
+        auto = QCheckBox("Start ProjectIQ in the background when Windows starts")
+        auto.setChecked(autostart.enabled())
+        auto.setEnabled(autostart.supported())
+        if not autostart.supported():
+            auto.setToolTip("Available in the installed Windows app")
+
+        def set_auto(v):
+            if not autostart.set_enabled(v):
+                state.toast.emit("Couldn't change the Windows start-up setting", "critical")
+                auto.blockSignals(True)
+                auto.setChecked(autostart.enabled())
+                auto.blockSignals(False)
+        auto.toggled.connect(set_auto)
+        c2.lay.addWidget(auto)
+        c2.lay.addLayout(hbox(button("Send a test Windows notification", icon_name="bell",
+                                     on_click=lambda: self.window().tray and self.window().tray.showMessage(
+                                         "ProjectIQ", "Notifications are working.")), None))
+        self.body.addWidget(c2)
 
     # ------------------------------------------------------------------ updates
     def _s_updates(self):

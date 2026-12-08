@@ -17,6 +17,8 @@ class AppState(QObject):
     analyse_path = Signal(str)             # start analysing a file
     toast = Signal(str, str)               # text, kind
     notify = Signal(str, str)              # title, body (system notification)
+    activity_changed = Signal()            # work sessions / notification history changed
+    open_project = Signal(str)             # show a tracked project on the Activity page
 
 
 state = AppState()

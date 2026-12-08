@@ -272,19 +272,27 @@ def gradient_tile(w: int, h: int, radius: float, palette: str | None = None, hig
     return img
 
 
-def logo_image(size: int, palette: str = DEFAULT_PALETTE) -> QImage:
-    """ProjectIQ logo: a vibrant gradient tile with a clear liquid-glass lens (a drop with a merging handle)."""
-    s = int(size)
-    tile = gradient_tile(s, s, s * 0.26, palette)
-    balls = [(s * 0.43, s * 0.43, s * 0.235), (s * 0.66, s * 0.66, s * 0.10), (s * 0.75, s * 0.75, s * 0.085)]
-    glass = LiquidRenderer(palette).render_glass(tile, balls, t=2.4, refraction=1.4, dispersion=1.4,
-                                                 shadow=True, light_ui=False)
-    out = tile.copy()
-    p = QPainter(out)
-    p.setCompositionMode(QPainter.CompositionMode_SourceAtop)   # keep everything inside the tile
-    p.drawImage(0, 0, glass)
-    p.end()
-    return out
+_LOGO_CACHE: dict = {}
+
+
+def logo_image(size: int, palette: str = DEFAULT_PALETTE, small: bool | None = None) -> QImage:
+    """ProjectIQ logo: the glass "IQ" emblem with its orbit ring and star, on a night-violet tile.
+    `small` uses the zoomed-in artwork that stays readable at 16–48 px (default: when size <= 48)."""
+    from ..core.paths import resource_root
+    small = size <= 48 if small is None else small
+    name = "logo_small.png" if small else "logo.png"
+    src = _LOGO_CACHE.get(name)
+    if src is None:
+        src = QImage(str(resource_root() / "assets" / name))
+        if src.isNull():  # fall back to the installer icon artwork
+            src = QImage(str(resource_root() / "assets" / "projectiq.png"))
+        src = src.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        _LOGO_CACHE[name] = src
+    if src.isNull():
+        img = QImage(int(size), int(size), QImage.Format_ARGB32_Premultiplied)
+        img.fill(QColor("#140C28"))
+        return img
+    return src.scaled(int(size), int(size), Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
 
 # ======================================================================= liquid cursor

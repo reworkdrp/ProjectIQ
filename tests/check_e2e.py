@@ -47,3 +47,16 @@ elif mode == "optimise":
     assert r["visual"]["similarity"] >= 0.97, f"optimised copy looks different: {r['visual']}"
     assert r["visual"]["changed_pixels"] <= 0.05, f"too many pixels changed: {r['visual']}"
     print(f"E2E optimise OK — health {r['before_health']} -> {r['after_health']}, {len(r['changes'])} changes")
+
+elif mode == "activity":
+    scene = os.path.normcase(os.path.normpath(sys.argv[3]))
+    blender_windows = [w for w in r["windows"] if w["app"] == "blender"]
+    print("Blender windows:", json.dumps(blender_windows, indent=1))
+    titled = [t for w in blender_windows for t in w["titles"] if t.strip()]
+    assert titled, "Blender showed no window on this runner (UI could not start) — title parsing not exercised"
+    parsed = [p for w in blender_windows for p in w["parsed"] if p]
+    assert parsed, f"no Blender title was recognised: {titled}"
+    assert any(p["name"].lower() == "heavy_scene.blend" for p in parsed), parsed
+    items = [i for i in r["snapshot"]["items"] if i["app"] == "blender"]
+    assert items and items[0]["path"] and os.path.normcase(os.path.normpath(items[0]["path"])) == scene, items
+    print("E2E activity OK — real Blender title:", titled[0])

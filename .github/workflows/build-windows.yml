@@ -142,6 +142,34 @@ jobs:
           if ($before -ne $after) { throw "ORIGINAL FILE WAS MODIFIED" }
           python tests\check_e2e.py optimise $out
 
+      - name: Second launch hands over to the running app (single instance, start-with-Windows mode)
+        shell: pwsh
+        run: |
+          $exe = "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe"
+          $first = Start-Process $exe -ArgumentList '--background' -PassThru
+          Start-Sleep 12
+          if ($first.HasExited) { throw "background instance exited (code $($first.ExitCode))" }
+          $second = Start-Process $exe -PassThru
+          if (!$second.WaitForExit(30000)) { $second.Kill(); throw "second launch did not hand over to the running app" }
+          if ($second.ExitCode -ne 0) { throw "second launch failed with $($second.ExitCode)" }
+          Start-Sleep 2
+          if ($first.HasExited) { throw "running app quit when the second launch handed over" }
+          $first.Kill()
+          $first.WaitForExit(10000) | Out-Null
+          "single instance ok"
+
+      - name: Activity tracking reads a real Blender window title
+        continue-on-error: true   # needs Blender's UI to open on the runner's virtual display
+        shell: pwsh
+        run: |
+          $b = Start-Process $env:BLENDER_EXE -ArgumentList '--factory-startup',"$env:RUNNER_TEMP\heavy_scene.blend" -PassThru
+          Start-Sleep 30
+          $out = "$env:RUNNER_TEMP\activity.json"
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--activity-cli','--out',$out -Wait -PassThru
+          if (!$b.HasExited) { $b.Kill() }
+          Get-Content $out
+          python tests\check_e2e.py activity $out "$env:RUNNER_TEMP\heavy_scene.blend"
+
       - name: Silent uninstall
         shell: pwsh
         run: |

@@ -74,6 +74,59 @@ def _hold_app_mutex() -> None:
         pass
 
 
+INSTANCE_SERVER = "ProjectIQ-single-instance"
+
+
+def _instance_name() -> str:
+    user = os.environ.get("USERNAME") or os.environ.get("USER") or "user"
+    return f"{INSTANCE_SERVER}-{user}"
+
+
+def _forward_to_running(argv: list[str]) -> bool:
+    """If ProjectIQ is already running (perhaps hidden in the notification area), hand it our files and ask it
+    to come to the front. Returns True when another instance took over."""
+    from PySide6.QtNetwork import QLocalSocket
+    sock = QLocalSocket()
+    sock.connectToServer(_instance_name())
+    if not sock.waitForConnected(400):
+        return False
+    files = [a for a in argv[1:] if not a.startswith("-")]
+    msg = "\n".join(["show" if "--background" not in argv else "noop"] + files)
+    sock.write(msg.encode("utf-8"))
+    sock.flush()
+    sock.waitForBytesWritten(1000)
+    sock.disconnectFromServer()
+    return True
+
+
+def _listen(win, state) -> object:
+    from PySide6.QtNetwork import QLocalServer
+    server = QLocalServer(win)
+    QLocalServer.removeServer(_instance_name())  # clears a stale socket left by a crash
+    server.listen(_instance_name())
+
+    def on_conn():
+        conn = server.nextPendingConnection()
+        if conn is None:
+            return
+
+        def read():
+            lines = bytes(conn.readAll()).decode("utf-8", "ignore").splitlines()
+            if not lines:
+                return
+            if lines[0] == "show":
+                win.bring_to_front()
+            for f in lines[1:]:
+                if Path(f).suffix.lower() in (".blend", ".drp", ".aep", ".aepx"):
+                    win.bring_to_front()
+                    state.analyse_path.emit(f)
+                    break
+        conn.readyRead.connect(read)
+        conn.disconnected.connect(conn.deleteLater)
+    server.newConnection.connect(on_conn)
+    return server
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv
     if sys.platform == "win32":
@@ -90,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
     _setup_logging()
+    smoke = "--smoke-test" in argv
+    if not smoke and _forward_to_running(argv):
+        return 0
     QPixmapCache.setCacheLimit(200 * 1024)
 
     fam = theme.FONT if theme.FONT in QFontDatabase.families() else (
@@ -105,9 +161,10 @@ def main(argv: list[str] | None = None) -> int:
     icon = app_icon()
     app.setWindowIcon(icon)
 
+    background = "--background" in argv and not smoke
     splash = None
     sp = resource_root() / "assets" / "splash.png"
-    if sp.exists():
+    if sp.exists() and not background:
         splash = QSplashScreen(QPixmap(str(sp)))
         splash.show()
         app.processEvents()
@@ -117,7 +174,12 @@ def main(argv: list[str] | None = None) -> int:
     win = MainWindow(icon)
     start = (db.get_setting("appearance.start_page", "Dashboard") or "Dashboard").lower()
     win.go(start if start in win.pages else "dashboard", animate=False)
-    win.show()
+    if not smoke:
+        win._instance_server = _listen(win, state)
+    if background and win.tray:
+        pass  # started with Windows: stay in the notification area, keep timing projects
+    else:
+        win.show()
     if splash:
         splash.finish(win)
 

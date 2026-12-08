@@ -48,9 +48,15 @@ def verify_key(key: str) -> dict | None:
 
 class License:
     def __init__(self):
-        self.db = get_db()
         if self.db.get_setting("trial_started") is None:
             self.db.set_setting("trial_started", time.time())
+
+    @property
+    def db(self):
+        db = get_db()  # always the current database (it can be swapped, e.g. by tests)
+        if db.get_setting("trial_started") is None:
+            db.set_setting("trial_started", time.time())
+        return db
 
     @property
     def key_data(self) -> dict | None:

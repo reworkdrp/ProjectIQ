@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QScrollArea, QWidget,
-                               QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout)
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+                               QScrollArea, QWidget, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout)
 
 from ..core.db import get_db
 from ..core.licensing import get_license
@@ -20,6 +21,7 @@ NAV = [
     ("enhance", "Enhance", "enhance"),
     ("library", "Library", "library"),
     ("insights", "Insights", "insights"),
+    ("activity", "Activity", "clock"),
 ]
 # (key, label, icon, licence feature, fully locked on Free?)
 PRO_NAV = [
@@ -64,9 +66,11 @@ class MainWindow(QMainWindow):
         from .pages.insights_pro import InsightsProPage
         from .pages.library_pro import LibraryProPage
         from .pages.assistant import AssistantPage
+        from .pages.activity import ActivityPage
         self.pages = {
             "dashboard": DashboardPage(), "analyse": AnalysePage(), "fix": FixPage(),
             "enhance": EnhancePage(), "library": LibraryPage(), "insights": InsightsPage(),
+            "activity": ActivityPage(),
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
             "insights_pro": InsightsProPage(), "compare": ComparePage(), "library_pro": LibraryProPage(),
             "assistant": AssistantPage(),
@@ -93,10 +97,25 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self._ripples)
         self._apply_effects()
 
+        self._quitting = False
         self.tray = QSystemTrayIcon(app_icon or QIcon(), self) if QSystemTrayIcon.isSystemTrayAvailable() else None
         if self.tray:
             self.tray.setToolTip("ProjectIQ")
+            self._build_tray_menu()
+            self.tray.activated.connect(self._tray_activated)
+            self.tray.messageClicked.connect(lambda: (self.bring_to_front(), self.go("activity")))
             self.tray.show()
+            QApplication.instance().setQuitOnLastWindowClosed(False)
+
+        # live project timers and statistic pop-ups
+        from .notify import ActivityMonitor, NotificationStack
+        self.popups = NotificationStack(root)
+        self.activity = ActivityMonitor(self)
+        self.activity.notice.connect(self._on_notice)
+        state.activity_changed.connect(self._update_bell)
+        state.settings_changed.connect(self.activity.apply_settings)
+        QApplication.instance().aboutToQuit.connect(self.activity.stop)
+        self._update_bell()
 
         for i, (key, *_r) in enumerate(NAV):
             QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, activated=lambda k=key: self.go(k))
@@ -127,6 +146,24 @@ class MainWindow(QMainWindow):
         col.addWidget(label("CREATIVE COMPANION", "BrandSub"))
         brand.addLayout(col)
         brand.addStretch(1)
+        self.bell = QPushButton(sb)  # floats top-right so it never squeezes the brand text
+        self.bell.setObjectName("BellButton")
+        self.bell.setIcon(icons.icon("bell", C["text2"], C["text"]))
+        self.bell.setIconSize(icons.qsize(17))
+        self.bell.setFixedSize(32, 32)
+        self.bell.setCursor(Qt.PointingHandCursor)
+        self.bell.setToolTip("Activity and pop-ups")
+        self.bell.setStyleSheet("QPushButton#BellButton{background:transparent;border:none;border-radius:16px;}"
+                                f"QPushButton#BellButton:hover{{background:{C['surface3']};}}")
+        self.bell.clicked.connect(lambda: self.go("activity"))
+        self.bell_badge = QLabel(self.bell)
+        self.bell_badge.setAlignment(Qt.AlignCenter)
+        self.bell_badge.setStyleSheet(f"background:{C['accent']};color:white;border-radius:8px;font-size:10px;"
+                                      f"font-weight:700;padding:0 4px;")
+        self.bell_badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.bell_badge.hide()
+        self.bell.move(244 - 14 - 32 + 6, 22)
+        self.bell.raise_()
         v.addLayout(brand)
         v.addSpacing(20)
         # navigation scrolls if the window is short; plan card and Settings stay pinned at the bottom
@@ -248,7 +285,105 @@ class MainWindow(QMainWindow):
         if self.tray and get_db().get_setting("notifications.enabled", True) and not self.isActiveWindow():
             self.tray.showMessage(title, body, QSystemTrayIcon.Information, 5000)
 
+    # ------------------------------------------------------------------ statistic pop-ups
+    def _on_notice(self, n):
+        db = get_db()
+        if self.isVisible() and not self.isMinimized() and self.isActiveWindow():
+            self.popups.push(n, self._notice_action)
+        elif self.tray and db.get_setting("notifications.enabled", True):
+            ic = {"warning": QSystemTrayIcon.Warning, "critical": QSystemTrayIcon.Critical}.get(
+                n.level, QSystemTrayIcon.Information)
+            self.tray.showMessage(n.title, n.body, ic, 9000)
+        elif self.isVisible():
+            self.popups.push(n, self._notice_action)
+        self._update_bell()
+
+    def _notice_action(self, action: str, n):
+        self.bring_to_front()
+        if action == "analyse" and n.path:
+            state.analyse_path.emit(n.path)
+        else:
+            self.go("activity")
+
+    def _update_bell(self):
+        from ..core.activity import unread_count
+        n = unread_count(get_db())
+        self.bell_badge.setVisible(n > 0)
+        self.bell_badge.setText(str(n) if n < 100 else "99+")
+        self.bell_badge.adjustSize()
+        w = max(16, self.bell_badge.width())
+        self.bell_badge.setGeometry(32 - w + 2, 0, w, 16)
+        self.bell.setToolTip(f"Activity · {n} new pop-up{'s' if n != 1 else ''}" if n else "Activity and pop-ups")
+        if self.tray:
+            self.tray.setToolTip(self._tray_tip())
+
+    def _tray_tip(self) -> str:
+        live = list(self.activity.tracker.live.values()) if hasattr(self, "activity") else []
+        if not live:
+            return "ProjectIQ"
+        import time as _t
+        from ..core.activity import fmt_dur
+        return "ProjectIQ — " + ", ".join(f"{s['name']} {fmt_dur(_t.time() - s['started'])}" for s in live[:3])
+
+    # ------------------------------------------------------------------ tray
+    def _build_tray_menu(self):
+        m = QMenu(self)
+        m.addAction("Open ProjectIQ", self.bring_to_front)
+        m.addAction("Activity", lambda: (self.bring_to_front(), self.go("activity")))
+        m.addSeparator()
+        self.act_dnd = QAction("Do not disturb", m, checkable=True)
+        self.act_dnd.toggled.connect(lambda v: (get_db().set_setting("notify.dnd", v), state.settings_changed.emit()))
+        m.addAction(self.act_dnd)
+        self.act_track = QAction("Track project time", m, checkable=True)
+        self.act_track.toggled.connect(self._set_tracking)
+        m.addAction(self.act_track)
+        m.addSeparator()
+        m.addAction("Quit ProjectIQ", self.quit_app)
+        m.aboutToShow.connect(self._sync_tray_menu)
+        self.tray.setContextMenu(m)
+        self._tray_menu = m
+
+    def _sync_tray_menu(self):
+        from ..core.activity import setting
+        db = get_db()
+        for act, key in ((self.act_dnd, "notify.dnd"), (self.act_track, "activity.tracking")):
+            act.blockSignals(True)
+            act.setChecked(bool(setting(db, key)))
+            act.blockSignals(False)
+
+    def _set_tracking(self, v: bool):
+        get_db().set_setting("activity.tracking", v)
+        self.activity.apply_settings()
+        state.settings_changed.emit()
+
+    def _tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.bring_to_front()
+
+    def bring_to_front(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_app(self):
+        self._quitting = True
+        if self.tray:
+            self.tray.hide()
+        QApplication.instance().quit()
+
     def closeEvent(self, e):
+        db = get_db()
+        if self.tray and not self._quitting and db.get_setting("app.close_to_tray", True):
+            e.ignore()
+            self.hide()
+            if not db.get_setting("app.tray_hint_shown", False):
+                db.set_setting("app.tray_hint_shown", True)
+                self.tray.showMessage("ProjectIQ is still running",
+                                      "It keeps timing your projects and popping up stats from the notification "
+                                      "area. Right-click the icon to quit.", QSystemTrayIcon.Information, 8000)
+            return
         if self.tray:
             self.tray.hide()
         super().closeEvent(e)
@@ -257,7 +392,7 @@ class MainWindow(QMainWindow):
 def _logo_pixmap(size: int):
     from PySide6.QtGui import QPixmap
     from .liquid import logo_image
-    img = logo_image(size * 3)
+    img = logo_image(size * 3, small=size <= 48)
     pm = QPixmap.fromImage(img)
     pm.setDevicePixelRatio(3)
     return pm

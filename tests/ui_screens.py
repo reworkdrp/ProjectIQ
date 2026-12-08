@@ -85,6 +85,23 @@ lib.scan_root(lib.add_root(str(lr)))
 for a in lib.search()[:3]:
     lib.set_favourite(a["id"], True)
 
+# a week of tracked work sessions
+import random  # noqa: E402
+random.seed(4)
+now = time.time()
+for day in range(7, 0, -1):
+    for proj, app_id, path in (("nebula_station_v12.blend", "blender", "D:/Projects/Nebula Station/nebula_station_v12.blend"),
+                                ("Travel Film", "resolve", None),
+                                ("headphones_hero.blend", "blender", "D:/Projects/Product Shots/headphones_hero.blend")):
+        if random.random() < 0.35:
+            continue
+        start = now - day * 86400 + random.randint(9, 15) * 3600 - 12 * 3600
+        dur = random.randint(25, 200) * 60
+        key = path.lower() if path else f"{app_id}:{proj.lower()}"
+        db.execute("INSERT INTO work_sessions(app,name,path,project_key,started_at,last_seen,ended_at,active_seconds,"
+                   "saves) VALUES(?,?,?,?,?,?,?,?,?)", (app_id, proj, path, key, start, start + dur, start + dur,
+                                                        dur * 0.7, random.randint(1, 9)))
+
 app = QApplication(sys.argv[:1])
 from projectiq.ui import app as uiapp  # noqa: E402
 from projectiq.ui import theme  # noqa: E402
@@ -96,6 +113,33 @@ from projectiq.ui.state import state  # noqa: E402
 win = MainWindow(uiapp.app_icon())
 win.resize(1480, int(os.environ.get("SHOT_H", "940")))
 win.show()
+win.activity.timer.stop()
+live_file = tmp / "nebula_station_v12.blend"
+live_file.write_bytes(b"x" * 2048)
+os.utime(live_file, (now - 2400, now - 2400))
+db.execute("UPDATE work_sessions SET path=?, project_key=? WHERE name='nebula_station_v12.blend'",
+           (str(live_file), act_key := os.path.normcase(os.path.normpath(str(live_file)))))
+from projectiq.core import activity as act  # noqa: E402
+_items = [{"app": "blender", "name": "nebula_station_v12.blend", "path": str(live_file), "unsaved": True, "pid": 1,
+           "rss": 6 * 1024 ** 3, "foreground": True},
+          {"app": "resolve", "name": "Travel Film", "path": None, "unsaved": None, "pid": 2, "rss": 9 * 1024 ** 3,
+           "foreground": False}]
+db.set_setting("notify.save_reminder_minutes", 0)
+_t = now - 2 * 3600 - 7 * 60
+while _t < now:  # replay two hours of polling so today's totals, active time and pop-up history are real
+    win.activity.feed({"items": _items if _t > now - 2 * 3600 else _items[:1], "idle": 0,
+                       "ram_total": 32 * 1024 ** 3}, _t)
+    _t += 60
+POPUPS = [
+    act.Notice("session_start", "Blender · nebula_station_v12.blend",
+               "You've spent 14h 05m on it across 9 sessions. Last worked on yesterday.\nLast health score: 54/100. "
+               "Worth fixing before you go further.", "blender", "k", "D:/x.blend", "analyse", "warning"),
+    act.Notice("milestone", "nebula_station_v12.blend — 2h 00m and counting",
+               "Open for 2h 00m · 1h 30m active\nToday overall 3h 12m · all-time on this project 16h 05m",
+               "blender", "k", None, "activity", "info"),
+    act.Notice("save", "Last saved 40 min ago", "nebula_station_v12.blend has 32 min of active work since its last "
+               "save. Press Ctrl+S in Blender to keep it safe.", "blender", "k", None, "", "warning"),
+]
 first_blend = db.one("SELECT id FROM reports WHERE kind='analysis' ORDER BY id DESC LIMIT 1 OFFSET 2")["id"]
 steps = [
     ("01_dashboard", lambda: win.go("dashboard", False)),
@@ -120,6 +164,10 @@ steps = [
     ("19_assistant", lambda: (win.go("assistant", False), win.pages["assistant"].on_show())),
     ("20_settings_account", lambda: (win.go("settings", False), win.pages["settings"].show_section("account"))),
     ("21_settings_ai", lambda: win.pages["settings"].show_section("ai")),
+    ("22_activity", lambda: win.go("activity", False)),
+    ("23_popups", lambda: (win.go("dashboard", False), [win.popups.push(n, win._notice_action) for n in POPUPS])),
+    ("24_settings_notifications", lambda: (win.go("settings", False),
+                                           win.pages["settings"].show_section("notifications"))),
 ]
 
 

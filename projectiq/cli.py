@@ -27,6 +27,9 @@ def run(argv: list[str]) -> int:
             set_app_path("blender", blender)
         if "--version-cli" in argv:
             result = {"ok": True, "version": __version__}
+        elif "--activity-cli" in argv:
+            from .core import activity
+            result = {"ok": True, "snapshot": activity.scan_open_projects(), "windows": activity.raw_titles()}
         elif "--hardware-cli" in argv:
             from .core.hardware import detect_hardware
             result = {"ok": True, "hardware": detect_hardware()}
@@ -76,7 +79,8 @@ def run(argv: list[str]) -> int:
 
 
 def wants_cli(argv: list[str]) -> bool:
-    return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--version-cli", "--hardware-cli"))
+    return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--version-cli", "--hardware-cli",
+                                         "--activity-cli"))
 
 
 if __name__ == "__main__":

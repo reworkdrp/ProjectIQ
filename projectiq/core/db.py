@@ -90,6 +90,33 @@ CREATE TABLE IF NOT EXISTS smart_collections (
     name TEXT UNIQUE NOT NULL,
     rules TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS work_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app TEXT NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT,
+    project_key TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    ended_at REAL,
+    active_seconds REAL DEFAULT 0,
+    saves INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ws_key ON work_sessions(project_key);
+CREATE INDEX IF NOT EXISTS idx_ws_seen ON work_sessions(last_seen);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at REAL NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    app TEXT,
+    project_key TEXT,
+    path TEXT,
+    action TEXT,
+    level TEXT,
+    read INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS optimisations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
