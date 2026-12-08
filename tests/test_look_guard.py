@@ -26,7 +26,7 @@ def sim(monkeypatch, tmp_path):
             return None
         state["renders"] += 1
         kinds = set(Path(blend).read_text().split("|")) if Path(blend).name.endswith("_optimised.blend") else set()
-        Path(out_png).write_text(",".join(sorted(kinds & state["visible"])))
+        Path(out_png).write_text("img:" + ",".join(sorted(kinds & state["visible"])))
         return out_png
     monkeypatch.setattr(optimizer, "render_preview", render)
 
@@ -131,3 +131,70 @@ def test_fix_page_preselects_and_offers_save(fresh_db, monkeypatch, tmp_path):
         (saved[0] / "textures" / "wood_2048.png").exists()
     page._save_copy(str(folder))                        # never overwrites an earlier save
     assert len(list(dest.iterdir())) == 2
+
+
+def test_copy_is_analysed_while_it_renders_and_original_render_is_cached(sim, monkeypatch):
+    """Speed: the original renders while the fixes are applied, the copy is analysed while it renders, and an
+    unchanged original isn't rendered a second time."""
+    import projectiq.core.analysis as analysis
+    state, src, tmp = sim
+    monkeypatch.setattr(optimizer, "_parallel_ok", lambda: True)
+    analysed = []
+    monkeypatch.setattr(analysis, "analyse_file", lambda path, cancel=None: (analysed.append(path) or (1, 2, {"x": 1})))
+    res = optimizer._optimise_blender(src, tmp, FIXES, False, lambda *a: None, None)
+    assert res["_after_analysis"] == (1, 2, {"x": 1}) and analysed == [res["output"]]
+    first = state["renders"]
+    assert first == 2                                   # original + copy
+    out2 = tmp / "again"
+    out2.mkdir()
+    res2 = optimizer._optimise_blender(src, out2, FIXES, False, lambda *a: None, None)
+    assert state["renders"] == first + 1                # only the copy: the original came from the cache
+    assert Path(res2["before_png"]).exists()
+
+
+def test_discarded_analysis_when_look_changes(sim, monkeypatch):
+    import projectiq.core.analysis as analysis
+    state, src, tmp = sim
+    state["visible"] = {"decimate"}
+    monkeypatch.setattr(optimizer, "_parallel_ok", lambda: True)
+    monkeypatch.setattr(analysis, "analyse_file", lambda path, cancel=None: (1, 2, {"kinds": Path(path).read_text()}))
+    res = optimizer._optimise_blender(src, tmp, FIXES, False, lambda *a: None, None)
+    assert "decimate" not in res["_after_analysis"][2]["kinds"]   # the analysis is of the copy that was kept
+
+
+def test_failing_background_analysis_falls_back(sim, monkeypatch):
+    import projectiq.core.analysis as analysis
+    state, src, tmp = sim
+    monkeypatch.setattr(optimizer, "_parallel_ok", lambda: True)
+
+    def boom(path, cancel=None):
+        raise OSError("disk hiccup")
+    monkeypatch.setattr(analysis, "analyse_file", boom)
+    res = optimizer._optimise_blender(src, tmp, FIXES, False, lambda *a: None, None)
+    assert "_after_analysis" not in res and res["look_check"]["status"] == "passed"
+
+
+def test_error_stops_the_render_running_alongside(sim, monkeypatch):
+    state, src, tmp = sim
+    monkeypatch.setattr(optimizer, "_parallel_ok", lambda: True)
+    seen = {}
+
+    def slow_render(blend, out_png, cancel=None):
+        t = time.time()
+        while not cancel.is_set() and time.time() - t < 10:
+            time.sleep(0.02)
+        seen["stopped"] = cancel.is_set()
+        raise optimizer.RunError("Cancelled.")
+    monkeypatch.setattr(optimizer, "render_preview", slow_render)
+
+    def bad_apply(*a):
+        raise optimizer.RunError("Blender closed without producing results.")
+    monkeypatch.setattr(optimizer, "_apply_blender", bad_apply)
+    t = time.time()
+    with pytest.raises(optimizer.RunError):
+        optimizer._optimise_blender(str(tmp / "other.blend"), tmp, FIXES, False, lambda *a: None, None)
+    for _ in range(100):
+        if "stopped" in seen:
+            break
+        time.sleep(0.02)
+    assert seen.get("stopped") is True and time.time() - t < 5

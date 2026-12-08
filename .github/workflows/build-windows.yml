@@ -187,10 +187,14 @@ jobs:
         shell: pwsh
         run: |
           $b = Start-Process $env:BLENDER_EXE -ArgumentList '--factory-startup',"$env:RUNNER_TEMP\heavy_scene.blend" -PassThru
+          # a headless Blender (like ProjectIQ's own analysis/render runs) must never count as an open project
+          Copy-Item "$env:RUNNER_TEMP\heavy_scene.blend" "$env:RUNNER_TEMP\background_job.blend"
+          $bg = Start-Process $env:BLENDER_EXE -ArgumentList '--background','--factory-startup',"$env:RUNNER_TEMP\background_job.blend",'--python-expr','import time; time.sleep(120)' -PassThru
           Start-Sleep 30
           $out = "$env:RUNNER_TEMP\activity.json"
           $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--activity-cli','--out',$out -Wait -PassThru
           if (!$b.HasExited) { $b.Kill() }
+          if (!$bg.HasExited) { $bg.Kill() }
           Get-Content $out
           python tests\check_e2e.py activity $out "$env:RUNNER_TEMP\heavy_scene.blend"
 

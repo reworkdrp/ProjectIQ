@@ -51,6 +51,9 @@ _LIVE_WORKERS: set = set()  # keeps workers (and their signal objects) alive unt
 
 def run_bg(fn: Callable, on_done=None, on_fail=None, on_progress=None, *args, **kwargs) -> Worker:
     w = Worker(fn, *args, **kwargs)
+    pool = QThreadPool.globalInstance()
+    if pool.maxThreadCount() < 16:  # long Blender runs must never queue a new job behind them
+        pool.setMaxThreadCount(16)
     _LIVE_WORKERS.add(w)
     w.signals.done.connect(lambda *_: _LIVE_WORKERS.discard(w))
     w.signals.failed.connect(lambda *_: _LIVE_WORKERS.discard(w))

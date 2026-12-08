@@ -565,10 +565,12 @@ def page_transition(stack, old_snapshot, new: QWidget) -> None:
     if old_snapshot is not None and not old_snapshot.isNull():
         out_ms = 150
         _PageGhost(stack, old_snapshot, out_ms + 40)
+    _stop_rise(new)
+    end = stack.contentsRect().topLeft() if new.parentWidget() is stack else new.pos()
+    new.move(end)
     eff = QGraphicsOpacityEffect(new)
     eff.setOpacity(0.0)
     new.setGraphicsEffect(eff)
-    end = new.pos()
     new.move(end + QPoint(0, 28))
     fade = QPropertyAnimation(eff, b"opacity", eff)
     fade.setDuration(260)
@@ -582,13 +584,47 @@ def page_transition(stack, old_snapshot, new: QWidget) -> None:
     move.setEndValue(end)
     move.setEasingCurve(QEasingCurve.OutQuint)
     move.finished.connect(lambda: new.move(end))
-    new._rise = (fade, move)
+    new._rise = (fade, move, eff, end)
 
     def go():
-        fade.start()
-        move.start()
+        if getattr(new, "_rise", None) is None or new._rise[0] is not fade:
+            return  # a newer transition took over
+        try:
+            fade.start()
+            move.start()
+        except RuntimeError:  # the effect was replaced meanwhile: show the page as it is
+            _settle(new, end)
+            return
         stagger_in(_content_cards(new), step=42, duration=420)
     QTimer.singleShot(out_ms, new, go)
+    # safety net: whatever happens to the animations, the page ends fully visible, in place and clickable
+    QTimer.singleShot(out_ms + 900, new, lambda: _settle(new, end) if getattr(new, "_rise", None)
+                      and new._rise[0] is fade else None)
+
+
+def _stop_rise(page) -> None:
+    r = getattr(page, "_rise", None)
+    page._rise = None
+    if not r:
+        return
+    fade, move, eff, end = r
+    for a in (fade, move):
+        try:
+            a.stop()
+        except RuntimeError:
+            pass
+    _settle(page, end)
+
+
+def _settle(page, end) -> None:
+    try:
+        page._rise = None
+        eff = page.graphicsEffect()
+        if isinstance(eff, QGraphicsOpacityEffect):
+            page.setGraphicsEffect(None)
+        page.move(end)
+    except RuntimeError:
+        pass
 
 
 def _end_page_fade(page, eff):

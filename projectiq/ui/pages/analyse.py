@@ -76,7 +76,7 @@ class DropZone(QFrame):
             return self.live()
         from ...core import activity
         label_ = {"blender": "Blender", "aftereffects": "After Effects"}[app_id]
-        snap = activity.scan_open_projects()
+        snap = activity.scan_open_projects(tracking=False)
         items = [i for i in snap["items"] if i["app"] == app_id]
         with_path = [i for i in items if i.get("path")]
         if not items:
@@ -476,6 +476,8 @@ class AnalysePage(QWidget):
     def __init__(self):
         super().__init__()
         self.worker = None
+        self._token = None
+        self.setAcceptDrops(True)
         outer, body, right = page_scaffold("Analyse", "Deep technical inspection of Blender, Resolve and After "
                                                       "Effects projects")
         self.history = QComboBox()
@@ -530,11 +532,24 @@ class AnalysePage(QWidget):
     def on_show(self):
         self._fill_recent()
 
+    # a project dropped anywhere on the page counts, not only on the drop box
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        urls = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if urls:
+            e.acceptProposedAction()
+            self.start(urls[0])
+
     def browse(self):
         self.show_drop()
         self.drop.browse()
 
     def show_drop(self):
+        if self.worker is not None:  # "New analysis" while one runs: stop it, the page must never stay locked
+            self.cancel()
         self.stack.setCurrentIndex(0)
         self._fill_recent()
 
@@ -586,24 +601,32 @@ class AnalysePage(QWidget):
         if path.startswith("resolve://"):
             return self.start_live()
         if self.worker is not None:
-            state.toast.emit("An analysis is already running.", "info")
-            return
+            self.cancel()  # the newest request wins
         self.p_title.setText(f"Analysing {Path(path).name}")
         self.p_file.setText(path)
         self.p_bar.setValue(0)
         self.p_stage.setText("Starting…")
         self.stack.setCurrentIndex(1)
-        self.worker = run_bg(analyse_file, self._done, self._failed, self._progress, path)
+        self.worker = self._run(analyse_file, path)
 
     def start_live(self):
         if self.worker is not None:
-            return
+            self.cancel()
         self.p_title.setText("Analysing the open DaVinci Resolve project")
         self.p_file.setText("Live connection")
         self.p_bar.setValue(0)
+        self.p_stage.setText("Connecting to DaVinci Resolve…")
         self.stack.setCurrentIndex(1)
-        self.worker = run_bg(lambda progress, cancel: analyse_resolve_live(progress), self._done, self._failed,
-                             self._progress)
+        self.worker = self._run(lambda progress, cancel: analyse_resolve_live(progress))
+
+    def _run(self, fn, *args):
+        """Start a run; results of a run that was cancelled or replaced are ignored, so a slow or stuck
+        background process can never lock the page."""
+        self._token = token = object()
+        w = run_bg(fn, lambda res: self._done(res) if self._token is token else None,
+                   lambda msg: self._failed(msg) if self._token is token else None,
+                   lambda v, m: self._progress(v, m) if self._token is token else None, *args)
+        return w
 
     def _progress(self, v: int, msg: str):
         self.p_bar.setValue(v)
@@ -612,6 +635,7 @@ class AnalysePage(QWidget):
 
     def _done(self, res):
         self.worker = None
+        self._token = None
         pid, rid, report = res
         self.report_view.set_report(rid, report)
         self.stack.setCurrentIndex(2)
@@ -624,11 +648,20 @@ class AnalysePage(QWidget):
 
     def _failed(self, msg: str):
         self.worker = None
+        self._token = None
         self.stack.setCurrentIndex(0)
         if msg.strip() != "Cancelled.":
             from PySide6.QtWidgets import QMessageBox
             QMessageBox.warning(self, "Analysis couldn't finish", msg)
 
     def cancel(self):
+        """Stops the background process and gives the page back straight away."""
         if self.worker:
-            self.worker.cancel.set()
+            try:
+                self.worker.cancel.set()
+            except RuntimeError:
+                pass
+        self.worker = None
+        self._token = None
+        self.stack.setCurrentIndex(0)
+        self._fill_recent()

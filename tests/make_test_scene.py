@@ -21,6 +21,7 @@ scene.cycles.caustics_reflective = True
 scene.cycles.caustics_refractive = True
 scene.view_settings.view_transform = "Standard"
 scene.render.resolution_x, scene.render.resolution_y = 640, 360
+scene.render.resolution_percentage = 100
 
 # dense hero mesh: subdivision viewport 3 / render 5
 bpy.ops.mesh.primitive_monkey_add(location=(0, 0, 1))

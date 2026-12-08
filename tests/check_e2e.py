@@ -47,6 +47,10 @@ elif mode == "optimise":
     print("visual similarity", r["visual"])
     assert r["visual"]["similarity"] >= 0.97, f"optimised copy looks different: {r['visual']}"
     assert r["visual"]["changed_pixels"] <= 0.05, f"too many pixels changed: {r['visual']}"
+    from PIL import Image
+    sizes = [Image.open(r[k]).size for k in ("before_png", "after_png")]
+    print("preview sizes", sizes)
+    assert sizes[0] == sizes[1] == (640, 360), f"previews aren't at the scene's render resolution: {sizes}"
     lc = r.get("look_check") or {}
     assert lc.get("status") == "passed", f"look guard did not pass: {lc}"
     print("look guard:", lc)
@@ -69,4 +73,6 @@ elif mode == "activity":
     assert any(p["name"].lower() == "heavy_scene.blend" for p in parsed), parsed
     items = [i for i in r["snapshot"]["items"] if i["app"] == "blender"]
     assert items and items[0]["path"] and os.path.normcase(os.path.normpath(items[0]["path"])) == scene, items
-    print("E2E activity OK — real Blender title:", titled[0])
+    assert not any("background_job" in (i.get("name") or "") for i in r["snapshot"]["items"]), \
+        "a headless Blender process was reported as an open project"
+    print("E2E activity OK — real Blender title:", titled[0], "· headless Blender ignored")

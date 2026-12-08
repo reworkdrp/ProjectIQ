@@ -25,21 +25,56 @@ from ..widgets import (Card, IconBadge, IconLabel, Pill, StatTile, button, card_
 
 
 class CompareSlider(QWidget):
-    """Before/after image with a draggable split."""
+    """Before/after render with a draggable split. Drawn from images scaled once with high-quality filtering at the
+    screen's real pixel density, so it looks as sharp as the render itself. Double-click opens the full-size image
+    of the side under the cursor."""
 
     def __init__(self):
         super().__init__()
         self.a: QPixmap | None = None
         self.b: QPixmap | None = None
+        self.paths = ("", "")
+        self._cache: tuple | None = None
         self.split = 0.5
         self.setMinimumHeight(320)
         self.setCursor(Qt.SplitHCursor)
+        self.setToolTip("Drag to compare · double-click to open the full-size render")
 
     def setImages(self, a: str, b: str):
+        self.paths = (a, b)
         self.a, self.b = QPixmap(a), QPixmap(b)
-        if self.a.width():
-            self.setMinimumHeight(min(520, int(self.width() * self.a.height() / max(1, self.a.width()))))
+        self._cache = None
+        self._fit_height()
         self.update()
+
+    def _fit_height(self):
+        if self.a and self.a.width():
+            w = max(self.width(), 600)
+            self.setMinimumHeight(max(320, min(720, int(w * self.a.height() / self.a.width()))))
+
+    def resizeEvent(self, e):
+        self._cache = None
+        super().resizeEvent(e)
+
+    def _target(self) -> QRectF:
+        sz = self.a.size().scaled(self.size(), Qt.KeepAspectRatio)
+        if sz.width() > self.a.width():  # never blow a render up past its own pixels
+            sz = self.a.size()
+        return QRectF((self.width() - sz.width()) / 2, (self.height() - sz.height()) / 2, sz.width(), sz.height())
+
+    def _scaled(self, r: QRectF):
+        dpr = self.devicePixelRatioF()
+        key = (int(r.width()), int(r.height()), dpr)
+        if self._cache is None or self._cache[0] != key:
+            pw, ph = max(1, int(r.width() * dpr)), max(1, int(r.height() * dpr))
+            out = []
+            for pm in (self.a, self.b):
+                same = (pm.width(), pm.height()) == (pw, ph)
+                sp = QPixmap(pm) if same else pm.scaled(pw, ph, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+                sp.setDevicePixelRatio(dpr)
+                out.append(sp)
+            self._cache = (key, out[0], out[1])
+        return self._cache[1], self._cache[2]
 
     def mouseMoveEvent(self, e):
         self.split = min(1, max(0, e.position().x() / max(1, self.width())))
@@ -47,28 +82,42 @@ class CompareSlider(QWidget):
 
     mousePressEvent = mouseMoveEvent
 
+    def mouseDoubleClickEvent(self, e):
+        if not self.a or self.a.isNull():
+            return
+        r = self._target()
+        cut = r.left() + r.width() * self.split
+        path = self.paths[0] if e.position().x() < cut else self.paths[1]
+        if path and os.path.exists(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.fillRect(self.rect(), QColor(C["bg"]))
-        if not self.a or self.a.isNull():
+        if not self.a or self.a.isNull() or not self.b or self.b.isNull():
             return
-        sz = self.a.size().scaled(self.size(), Qt.KeepAspectRatio)
-        r = QRectF((self.width() - sz.width()) / 2, (self.height() - sz.height()) / 2, sz.width(), sz.height())
-        p.drawPixmap(r, self.b, QRectF(self.b.rect()))
+        r = self._target()
+        a, b = self._scaled(r)
+        tl = r.topLeft()
+        p.drawPixmap(tl, b)
         cut = r.left() + r.width() * self.split
         p.save()
         p.setClipRect(QRectF(r.left(), r.top(), cut - r.left(), r.height()))
-        p.drawPixmap(r, self.a, QRectF(self.a.rect()))
+        p.drawPixmap(tl, a)
         p.restore()
         p.setPen(QPen(QColor("#FFFFFF"), 2))
         p.drawLine(QPointF(cut, r.top()), QPointF(cut, r.bottom()))
         p.setRenderHint(QPainter.Antialiasing)
         p.setBrush(QColor("#FFFFFF"))
         p.drawEllipse(QPointF(cut, r.center().y()), 7, 7)
-        p.setPen(QColor(C["text"]))
-        p.drawText(QRectF(r.left() + 10, r.top() + 8, 100, 18), Qt.AlignLeft, "BEFORE")
-        p.drawText(QRectF(r.right() - 110, r.top() + 8, 100, 18), Qt.AlignRight, "AFTER")
+        for text, rect, align in (("BEFORE", QRectF(r.left() + 10, r.top() + 8, 70, 20), Qt.AlignCenter),
+                                  ("AFTER", QRectF(r.right() - 80, r.top() + 8, 70, 20), Qt.AlignCenter)):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 120))
+            p.drawRoundedRect(rect, 10, 10)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(rect, align, text)
 
 
 class FixPage(QWidget):

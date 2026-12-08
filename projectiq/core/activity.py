@@ -32,6 +32,8 @@ APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects"
 APP_EXTS = {"blender": (".blend",), "resolve": (".drp",), "aftereffects": (".aep", ".aepx")}
 
 POLL_SECONDS = 15
+CONFIRM_POLLS = 2       # a project must be seen on this many polls in a row before a session (and pop-up) starts
+RESUME_GAP = 600        # re-opening a project within 10 min continues quietly: no second "is open" pop-up
 END_GRACE = 40          # a project must be missing this long before its session ends
 SLEEP_GAP = 300         # longer gaps between polls (sleep, hibernate) split the session
 IDLE_LIMIT = 120        # no keyboard/mouse input for this long → not "active" time
@@ -222,11 +224,39 @@ def raw_titles() -> list[dict]:
     return out
 
 
-def scan_open_projects(db: Database | None = None) -> dict:
+def _headless(app: str, cmd: list[str]) -> bool:
+    """Background processes (ProjectIQ's own analysis / optimise / preview runs, render farms, aerender...)
+    have no window and nobody is working in them."""
+    low = [c.lower() for c in cmd[1:]]
+    if app == "blender":
+        return any(c in ("-b", "--background", "--python-exit-code") for c in low) or \
+            any(c.startswith("--background") for c in low)
+    if app == "resolve":
+        return "-nogui" in low or "--nogui" in low
+    return False
+
+
+def _ours(p) -> bool:
+    """True for processes started by ProjectIQ itself (its parent chain reaches this process)."""
+    me = os.getpid()
+    try:
+        for parent in p.parents()[:4]:
+            if parent.pid == me:
+                return True
+    except (Exception,):
+        pass
+    return False
+
+
+def scan_open_projects(db: Database | None = None, tracking: bool = True) -> dict:
     """Snapshot of every Blender / Resolve / After Effects project that is open right now.
 
     {"items": [{app, name, path, unsaved, pid, rss, foreground}], "idle": seconds or None,
-     "ram_total": bytes}. Safe to call from a worker thread."""
+     "ram_total": bytes}. Safe to call from a worker thread.
+
+    tracking=True (the activity monitor) only reports projects that are really open, so no pop-up fires for
+    an app sitting on its splash screen. tracking=False (the Analyse buttons) also reports the app itself,
+    so the user can be told "save it first", and trusts After Effects' recent list however old."""
     db = db or get_db()
     snap = {"items": [], "idle": None, "ram_total": psutil.virtual_memory().total if psutil else 0}
     if psutil is None:
@@ -240,6 +270,8 @@ def scan_open_projects(db: Database | None = None) -> dict:
                     cmd = p.cmdline()
                 except (psutil.Error, OSError):
                     cmd = []
+                if _headless(app, cmd) or _ours(p):
+                    continue
                 procs.append((p.pid, app, cmd, p.memory_info().rss))
         except (psutil.Error, OSError):
             continue
@@ -263,13 +295,16 @@ def scan_open_projects(db: Database | None = None) -> dict:
                     found = {"name": Path(arg).name, "path": arg, "unsaved": None, "basis": "command line"}
                     break
         if not found and app == "aftereffects":
-            mru = _ae_recent_project()
-            if mru:
-                found = {"name": Path(mru).name, "path": mru, "unsaved": None, "basis": "estimate"}
-        if not found:  # the window doesn't name the project (Resolve full screen, AE with no recent project...)
             visible = [t for t in titles.get(pid, []) if t.strip()]
-            if not visible or any("project manager" in t.lower() for t in visible):
-                continue  # still starting up, or choosing a project
+            mru = _ae_recent_project() if any("after effects" in t.lower() for t in visible) else None
+            # AE 2024+ hides the project name; only trust the recent list if that file was touched lately
+            st = _file_stat(mru)
+            if mru and st and (not tracking or time.time() - st[1] < 12 * 3600):
+                found = {"name": Path(mru).name, "path": mru, "unsaved": None, "basis": "estimate"}
+        if not found:
+            visible = [t for t in titles.get(pid, []) if t.strip()]
+            if tracking or not visible or any("project manager" in t.lower() for t in visible):
+                continue  # no project open (splash, home screen, project manager, untitled file): nothing to track
             found = {"name": APP_LABELS[app], "path": None, "unsaved": None, "basis": "app"}
         if found["path"] and not os.path.exists(found["path"]):
             found["path"] = None
@@ -329,6 +364,7 @@ class ActivityTracker:
     def __init__(self, db: Database | None = None):
         self.db = db or get_db()
         self.live: dict[str, dict] = {}
+        self.pending: dict[str, int] = {}   # key → consecutive polls seen, before a session starts
         self.last_poll: float | None = None
         # sessions left open by a crash or shutdown end where they were last seen
         self.db.execute("UPDATE work_sessions SET ended_at=last_seen WHERE ended_at IS NULL")
@@ -358,11 +394,19 @@ class ActivityTracker:
         for it in snap.get("items", []):
             current[project_key(it["app"], it["name"], it.get("path"))] = it
 
+        self.pending = {k: n for k, n in self.pending.items() if k in current}
         for k, it in current.items():
             s = self.live.get(k)
             if s is None:
+                seen = self.pending.get(k, 0) + 1
+                if seen < CONFIRM_POLLS:
+                    self.pending[k] = seen
+                    continue
+                self.pending.pop(k, None)
+                recent = self.db.one("SELECT MAX(ended_at) AS t FROM work_sessions WHERE project_key=?", (k,))
+                resumed = bool(recent and recent["t"] and now - float(recent["t"]) < RESUME_GAP)
                 s = self._start(k, it, now)
-                if setting(db, "notify.session_start"):
+                if setting(db, "notify.session_start") and not resumed and it.get("basis") != "estimate":
                     notices.append(self._start_notice(s))
                 continue
             dt = max(0.0, now - s["last_seen"])
@@ -417,7 +461,7 @@ class ActivityTracker:
         self.db.execute("UPDATE work_sessions SET ended_at=last_seen, active_seconds=?, saves=? WHERE id=?",
                         (s["active"], s["saves"], s["id"]))
         dur = s["last_seen"] - s["started"]
-        if not notify or dur < 60:
+        if not notify or dur < 300 or s.get("basis") == "estimate":
             return None
         tot = self.totals(k)
         today = today_seconds(self.db, s["last_seen"])

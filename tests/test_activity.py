@@ -32,6 +32,11 @@ def _wait(app, cond, timeout=6.0):
 
 
 # ----------------------------------------------------------------------------- window titles
+@pytest.fixture(autouse=True)
+def _instant_sessions(monkeypatch):
+    monkeypatch.setattr(act, "CONFIRM_POLLS", 1)
+
+
 @pytest.mark.parametrize("app_id,title,name,path,unsaved", [
     # Blender 4.1+ (projects.blender.org PR #113560): name without extension, full path in brackets, version last
     ("blender", r"* scene [C:\Projects\Shot 01\scene.blend] - Blender 4.2", "scene.blend",
@@ -366,17 +371,63 @@ def test_after_effects_recent_project_fallback(tmp_path, monkeypatch):
     assert act._ae_recent_project() == str(proj)
 
 
-def test_estimated_and_app_level_sessions_say_so(fresh_db):
+def test_estimated_sessions_are_timed_quietly(fresh_db):
+    """AE's recent list is a guess: time it, but never pop up about it."""
     tr = act.ActivityTracker(fresh_db)
     t = time.time()
-    out = tr.poll(_snap({"app": "resolve", "name": "DaVinci Resolve", "path": None, "unsaved": None, "pid": 7,
-                         "rss": 0, "foreground": True, "basis": "app"}), t)
-    assert out[0].title == "DaVinci Resolve is open" and "name" in out[0].body
     out = tr.poll(_snap({"app": "aftereffects", "name": "promo.aep", "path": None, "unsaved": None, "pid": 8,
-                         "rss": 0, "foreground": True, "basis": "estimate"}), t + 1)
-    starts = [n for n in out if n.kind == "session_start"]
-    assert starts and "recent list" in starts[0].body
-    assert {s["basis"] for s in tr.live.values()} == {"app", "estimate"}
+                         "rss": 0, "foreground": True, "basis": "estimate"}), t)
+    assert not [n for n in out if n.kind == "session_start"]
+    assert {s["basis"] for s in tr.live.values()} == {"estimate"}
+    end = tr.poll(_snap(), t + 3600)
+    end = tr.poll(_snap(), t + 3600 + act.END_GRACE + 1)
+    assert not [n for n in end if n.kind == "session_end"]
+
+
+def test_project_must_be_seen_twice_before_a_popup(fresh_db, monkeypatch):
+    monkeypatch.setattr(act, "CONFIRM_POLLS", 2)
+    tr = act.ActivityTracker(fresh_db)
+    t = time.time()
+    flicker = _snap(_item(None, "flicker.blend"))
+    assert tr.poll(flicker, t) == []          # one glimpse (a title flashing past): nothing
+    assert tr.poll(_snap(), t + 15) == []
+    assert tr.poll(flicker, t + 30) == [] and not tr.live
+    out = tr.poll(flicker, t + 45)            # seen twice in a row: now it's really open
+    assert [n.kind for n in out] == ["session_start"]
+
+
+def test_reopening_soon_after_does_not_pop_up_again(fresh_db):
+    tr = act.ActivityTracker(fresh_db)
+    t = time.time()
+    it = _snap(_item(None, "again.blend"))
+    assert [n.kind for n in tr.poll(it, t)] == ["session_start"]
+    tr.poll(_snap(), t + 15)
+    tr.poll(_snap(), t + 15 + act.END_GRACE + 1)
+    assert not tr.live
+    assert [n for n in tr.poll(it, t + 120) if n.kind == "session_start"] == []
+    assert tr.live  # still timed
+
+
+def test_headless_and_own_processes_are_ignored():
+    assert act._headless("blender", ["blender", "--background", "--factory-startup", "x.blend", "--python", "a.py"])
+    assert act._headless("blender", ["blender.exe", "-b", "x.blend"])
+    assert not act._headless("blender", ["blender.exe", "C:/shots/x.blend"])
+    assert not act._headless("aftereffects", ["AfterFX.exe"])
+
+    class P:
+        def __init__(self, parents):
+            self._p = parents
+
+        def parents(self):
+            return self._p
+
+    class Me:
+        pid = os.getpid()
+
+    class Other:
+        pid = 1
+
+    assert act._ours(P([Me()])) and not act._ours(P([Other()]))
 
 
 def test_analyse_open_project_buttons(app, fresh_db, tmp_path, monkeypatch):
@@ -395,7 +446,7 @@ def test_analyse_open_project_buttons(app, fresh_db, tmp_path, monkeypatch):
     f = tmp_path / "shot.blend"
     f.write_bytes(b"x")
     snaps = {"items": []}
-    monkeypatch.setattr(activity, "scan_open_projects", lambda db=None: snaps)
+    monkeypatch.setattr(activity, "scan_open_projects", lambda db=None, tracking=True: snaps)
     dz.analyse_open("blender")
     assert not got and "isn't running" in infos[-1]
     snaps["items"] = [{"app": "blender", "name": "untitled", "path": None, "unsaved": True, "basis": "app"}]

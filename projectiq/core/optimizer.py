@@ -34,11 +34,97 @@ def _out_folder(src: str) -> Path:
     return folder
 
 
-def render_preview(blend: str, out_png: str, cancel: threading.Event | None = None) -> str | None:
+PREVIEW_MAX_PX = 1600      # long edge of the before/after renders
+PREVIEW_SAMPLES = 128      # Cycles cap (adaptive + denoised): looks like the final render, finishes quickly
+PREVIEW_VERSION = 2        # bump when render_preview.py changes, so cached renders are redone
+
+
+def render_preview(blend: str, out_png: str, cancel: threading.Event | None = None,
+                   max_px: int = PREVIEW_MAX_PX, samples: int = PREVIEW_SAMPLES) -> str | None:
     exe = detect_apps()["blender"]["path"]
-    run_blender(exe, blend, integration_script("blender", "render_preview.py"), [out_png],
+    run_blender(exe, blend, integration_script("blender", "render_preview.py"), [out_png, str(max_px), str(samples)],
                 timeout=1200, cancel=cancel)
     return out_png if os.path.exists(out_png) else None
+
+
+def _preview_cache(src: str) -> Path | None:
+    """Where the original's render is kept, keyed by the file's size and modified time: optimising the same
+    unchanged project again skips that render."""
+    try:
+        st = os.stat(src)
+    except OSError:
+        return None
+    import hashlib
+    key = hashlib.sha1(f"{os.path.normcase(os.path.abspath(src))}|{st.st_size}|{st.st_mtime_ns}|"
+                       f"{PREVIEW_VERSION}|{PREVIEW_MAX_PX}|{PREVIEW_SAMPLES}".encode()).hexdigest()[:20]
+    from .paths import data_dir
+    d = data_dir() / "preview-cache"
+    if d.exists():  # keep the cache small: newest 40 renders
+        old = sorted(d.glob("*.png"), key=lambda f: f.stat().st_mtime)[:-40]
+        for f in old:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    return d / f"{key}.png"
+
+
+def render_original(src: str, out_png: str, cancel: threading.Event | None = None) -> str | None:
+    cached = _preview_cache(src)
+    if cached and cached.exists() and cached.stat().st_size > 0:
+        shutil.copyfile(cached, out_png)
+        return out_png
+    got = render_preview(src, out_png, cancel)
+    if got and cached:
+        try:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(got, cached)
+        except OSError:
+            pass
+    return got
+
+
+class _Bg:
+    """Runs fn on a thread; .get() returns its result or re-raises its error."""
+
+    def __init__(self, fn, *args):
+        self.res, self.err = None, None
+        self.t = threading.Thread(target=self._run, args=(fn, *args), daemon=True)
+        self.t.start()
+
+    def _run(self, fn, *args):
+        try:
+            self.res = fn(*args)
+        except BaseException as exc:  # noqa: BLE001 — handed to the caller
+            self.err = exc
+
+    def get(self):
+        self.t.join()
+        if self.err is not None:
+            raise self.err
+        return self.res
+
+
+class _Stop:
+    """Cancel flag that also trips when the user cancels: lets a failed step stop the helper runs it started."""
+
+    def __init__(self, outer):
+        self.outer, self.ev = outer, threading.Event()
+
+    def set(self):
+        self.ev.set()
+
+    def is_set(self) -> bool:
+        return self.ev.is_set() or (self.outer is not None and self.outer.is_set())
+
+
+def _parallel_ok() -> bool:
+    """Two Blender processes at once (render + apply) need memory; on small PCs they run one after another."""
+    try:
+        import psutil
+        return psutil.virtual_memory().available > 6 * 1024 ** 3
+    except Exception:
+        return True
 
 
 def optimise(project_id: int, before_report_id: int, report: dict, fixes: list[dict],
@@ -60,9 +146,13 @@ def optimise(project_id: int, before_report_id: int, report: dict, fixes: list[d
     db = get_db()
     after_id = None
     if result.get("output") and app == "blender" and os.path.exists(result["output"]):
-        p(88, "Re-analysing the optimised copy")
-        from .analysis import analyse_file
-        _, after_id, after = analyse_file(result["output"], cancel=cancel)
+        pre = result.pop("_after_analysis", None)
+        if pre is not None:
+            _, after_id, after = pre
+        else:
+            p(88, "Re-analysing the optimised copy")
+            from .analysis import analyse_file
+            _, after_id, after = analyse_file(result["output"], cancel=cancel)
         result["after_health"] = after["health"]
         result["after_memory_gb"] = after["bottleneck"].get("memory_estimate_gb")
         result["after_tris"] = after["stats"]["totals"]["tris_evaluated"]
@@ -171,42 +261,73 @@ def _optimise_blender(src: str, folder: Path, fixes: list[dict], compare_renders
         raise RunError("Blender was not found. Set its location in Settings › Connected apps, then try again.")
     out = folder / (Path(src).stem + "_optimised.blend")
     tex_dir = folder / "textures"
-    p(8, "Rendering a preview of the original (look check)")
-    before_png = None
+    stop = _Stop(cancel)
     try:
-        before_png = render_preview(src, str(folder / "before.png"), cancel)
-    except RunError as exc:
-        if "Cancelled" in str(exc):
-            raise
+        return _optimise_blender_run(exe, src, folder, out, tex_dir, fixes, p, stop)
+    finally:
+        stop.set()  # an error part-way through also stops a render still running alongside
+
+
+def _optimise_blender_run(exe, src, folder, out, tex_dir, fixes, p, cancel) -> dict:
+    from .analysis import analyse_file
+    par = _parallel_ok()
+    p(8, "Rendering the original and applying the optimisations")
+
+    def before_job():
+        try:
+            return render_original(src, str(folder / "before.png"), cancel)
+        except RunError as exc:
+            if "Cancelled" in str(exc):
+                raise
+            return None                                  # no camera / render failed: can't verify the look
+    before_bg = _Bg(before_job) if par else None
+    before_png = None if par else before_job()
     kept = list(fixes)
     removed: list[dict] = []
-    res, visual, after_png = None, None, None
+    res, visual, after_png, analysis = None, None, None, None
     for attempt in range(5):
-        p(30 + attempt * 10, "Applying the optimisations to a copy" if attempt == 0 else
-          f"Rebuilding the copy without '{removed[-1]['label']}' to keep the look")
+        if attempt:
+            p(30 + attempt * 10, f"Rebuilding the copy without '{removed[-1]['label']}' to keep the look")
         res = _apply_blender(exe, src, out, tex_dir, kept, cancel)
+        if before_bg is not None:
+            p(40, "Finishing the render of the original")
+            before_png = before_bg.get()
+            before_bg = None
         if not before_png:
-            break                                    # no camera / preview failed: can't verify
+            break                                        # no camera / preview failed: can't verify
         p(50 + attempt * 10, "Rendering the copy and comparing the look")
+        # the copy is analysed while it renders; if the look check sends it back, that analysis is discarded
+        ana_bg = _Bg(lambda: analyse_file(res["output"], cancel=cancel)) if par else None
         after_png = render_preview(res["output"], str(folder / "after.png"), cancel)
         visual = compare(before_png, after_png) if after_png else None
+        if ana_bg is not None:
+            try:
+                analysis = ana_bg.get()
+            except Exception as exc:  # noqa: BLE001 — the copy is analysed again afterwards
+                if cancel is not None and cancel.is_set():
+                    raise RunError("Cancelled.") from exc
+                analysis = None
         if visual is None or look_ok(visual):
             break
+        analysis = None
         drop = _riskiest(kept)
         if drop is None:
-            break                                    # only look-neutral fixes left
+            break                                        # only look-neutral fixes left
         removed.append(drop)
         kept = [f for f in kept if f is not drop]
         if not kept:
             break
     if not kept:
         # every change altered the look: hand back an untouched copy rather than a different-looking scene
+        analysis = None
         res = _apply_blender(exe, src, out, tex_dir, [], cancel)
         visual = None
         if before_png:
             after_png = render_preview(res["output"], str(folder / "after.png"), cancel)
             visual = compare(before_png, after_png) if after_png else None
     result = {"output": res["output"], "changes": res.get("changes", []), "kind": "blend"}
+    if analysis is not None:
+        result["_after_analysis"] = analysis
     if before_png and after_png:
         result["before_png"], result["after_png"] = before_png, after_png
     if visual:
