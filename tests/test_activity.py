@@ -33,6 +33,13 @@ def _wait(app, cond, timeout=6.0):
 
 # ----------------------------------------------------------------------------- window titles
 @pytest.mark.parametrize("app_id,title,name,path,unsaved", [
+    # Blender 4.1+ (projects.blender.org PR #113560): name without extension, full path in brackets, version last
+    ("blender", r"* scene [C:\Projects\Shot 01\scene.blend] - Blender 4.2", "scene.blend",
+     r"C:\Projects\Shot 01\scene.blend", True),
+    ("blender", r"scene [C:\Projects\scene.blend] - Blender 4.3 LTS", "scene.blend", r"C:\Projects\scene.blend", False),
+    # Blender 4.0: file name, then the folder in brackets
+    ("blender", r"*scene.blend [C:\Projects\Shot 01\] - Blender 4.0", "scene.blend",
+     r"C:\Projects\Shot 01\scene.blend", True),
     ("blender", r"Blender [C:\Projects\Shot 01\scene.blend]", "scene.blend", r"C:\Projects\Shot 01\scene.blend", False),
     ("blender", r"Blender* [C:\Projects\scene.blend]", "scene.blend", r"C:\Projects\scene.blend", True),
     ("blender", r"* scene.blend - C:\Projects\Shot 01\ - Blender 4.2", "scene.blend",
@@ -57,6 +64,8 @@ def test_parse_title(app_id, title, name, path, unsaved):
 
 @pytest.mark.parametrize("app_id,title", [
     ("blender", "Blender"), ("blender", "Blender 4.2"), ("blender", "Blender [Unsaved]"), ("blender", ""),
+    ("blender", "(Unsaved) - Blender 4.2"), ("blender", "* (Unsaved) - Blender 4.2"),
+    ("blender", "Blender - Unsupported Graphics Card Configuration"),
     ("resolve", "DaVinci Resolve"), ("resolve", "DaVinci Resolve - Project Manager"),
     ("aftereffects", "Adobe After Effects 2025"), ("aftereffects", "Adobe After Effects 2025 - Untitled Project.aep"),
 ])
@@ -338,3 +347,33 @@ def test_second_launch_hands_over_to_running_app(app, tmp_path):
         server.close()
     app.processEvents()
     assert launch(["ProjectIQ.exe"]) is False
+
+
+def test_after_effects_recent_project_fallback(tmp_path, monkeypatch):
+    proj = tmp_path / "Promo Spot.aep"
+    proj.write_bytes(b"RIFX")
+    older = tmp_path / "old.aep"
+    older.write_bytes(b"RIFX")
+    d = tmp_path / "Adobe" / "After Effects" / "25.0"
+    d.mkdir(parents=True)
+    esc = lambda p: str(p).replace("\\", "\\\\")  # noqa: E731  (AE escapes backslashes)
+    (d / "Adobe After Effects 25.0 Prefs.txt").write_text(
+        '["Most Recently Used (MRU) Search v2"]\n'
+        f'\t"MRU Project Path ID # 1, File Path" = "{esc(older)}"\n'
+        f'\t"MRU Project Path ID # 0, File Path" = "{esc(proj)}"\n'
+        '\t"MRU Project Path ID # 2, File Path" = "C:\\\\gone\\\\missing.aep"\n', encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert act._ae_recent_project() == str(proj)
+
+
+def test_estimated_and_app_level_sessions_say_so(fresh_db):
+    tr = act.ActivityTracker(fresh_db)
+    t = time.time()
+    out = tr.poll(_snap({"app": "resolve", "name": "DaVinci Resolve", "path": None, "unsaved": None, "pid": 7,
+                         "rss": 0, "foreground": True, "basis": "app"}), t)
+    assert out[0].title == "DaVinci Resolve is open" and "name" in out[0].body
+    out = tr.poll(_snap({"app": "aftereffects", "name": "promo.aep", "path": None, "unsaved": None, "pid": 8,
+                         "rss": 0, "foreground": True, "basis": "estimate"}), t + 1)
+    starts = [n for n in out if n.kind == "session_start"]
+    assert starts and "recent list" in starts[0].body
+    assert {s["basis"] for s in tr.live.values()} == {"app", "estimate"}

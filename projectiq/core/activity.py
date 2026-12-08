@@ -77,7 +77,7 @@ _PATH_RE = {app: re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]()]*?\.(?:%s))(?=$|[\s
     e[1:] for e in exts), re.I) for app, exts in APP_EXTS.items()}
 _NAME_RE = {app: re.compile(r"([^\\/<>\"|?*\[\]()]+?\.(?:%s))(?=$|[\s\]\)*])" % "|".join(
     e[1:] for e in exts), re.I) for app, exts in APP_EXTS.items()}
-_DIR_RE = re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]()]*[\\/])(?=\s|$)")
+_DIR_RE = re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]()]*[\\/])(?=\s|$|\])")
 
 
 def parse_title(app: str, title: str) -> dict | None:
@@ -112,7 +112,7 @@ def parse_title(app: str, title: str) -> dict | None:
     if not name or name.lower().startswith(("untitled", "(unsaved)")):
         return None
     path = None
-    dm = _DIR_RE.search(t)  # Blender 4.2+: "* scene.blend - C:\Projects\Shot 01\ - Blender 4.2"
+    dm = _DIR_RE.search(t)  # Blender 4.0: "*scene.blend [C:\Projects\Shot 01\] - Blender 4.0"
     if dm:
         path = dm.group(1) + name
     return {"name": name, "path": path, "unsaved": unsaved}
@@ -166,6 +166,26 @@ def _blender_recent_files() -> list[str]:
         except OSError:
             pass
     return out
+
+
+def _ae_recent_project() -> str | None:
+    """After Effects 2024+ no longer shows the open project in its window title, so the best available signal is
+    the top of AE's own recent-projects list (written to its preferences when a project is opened or saved)."""
+    root = Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects"
+    files = sorted(glob.glob(str(root / "*" / "Adobe After Effects*Prefs*.txt")),
+                   key=lambda f: [int(n) for n in re.findall(r"\d+", Path(f).parent.name)] or [0], reverse=True)
+    for f in files:
+        try:
+            text = Path(f).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        hits = sorted((int(m.group(1)), m.group(2)) for m in re.finditer(
+            r'"[^"\n]*MRU[^"\n]*#\s*(\d+)[^"\n]*"\s*=\s*"([^"\n]+?\.aepx?)"', text, re.I))
+        for _, p in hits:
+            p = p.replace("\\\\", "\\")
+            if os.path.exists(p):
+                return p
+    return None
 
 
 def resolve_path(app: str, name: str, db: Database | None = None, recent: list[str] | None = None) -> str | None:
@@ -232,13 +252,22 @@ def scan_open_projects(db: Database | None = None) -> dict:
             found = parse_title(app, t)
             if found:
                 break
+        if found:
+            found["basis"] = "title"
         if not found:  # opened from the command line or by double-clicking the file
             for arg in cmd[1:]:
                 if Path(arg).suffix.lower() in APP_EXTS[app] and os.path.exists(arg):
-                    found = {"name": Path(arg).name, "path": arg, "unsaved": None}
+                    found = {"name": Path(arg).name, "path": arg, "unsaved": None, "basis": "command line"}
                     break
-        if not found:
-            continue
+        if not found and app == "aftereffects":
+            mru = _ae_recent_project()
+            if mru:
+                found = {"name": Path(mru).name, "path": mru, "unsaved": None, "basis": "estimate"}
+        if not found:  # the window doesn't name the project (Resolve full screen, AE with no recent project...)
+            visible = [t for t in titles.get(pid, []) if t.strip()]
+            if not visible or any("project manager" in t.lower() for t in visible):
+                continue  # still starting up, or choosing a project
+            found = {"name": APP_LABELS[app], "path": None, "unsaved": None, "basis": "app"}
         if found["path"] and not os.path.exists(found["path"]):
             found["path"] = None
         if not found["path"] and app != "resolve":
@@ -376,7 +405,7 @@ class ActivityTracker:
              "started": now, "last_seen": now, "missing_since": None, "active": 0.0, "active_since_save": 0.0,
              "saves": 0, "unsaved": it.get("unsaved"), "rss": it.get("rss", 0),
              "size": st[0] if st else None, "start_size": st[0] if st else None, "mtime": st[1] if st else None,
-             "milestones": 0, "last_save_nag": None, "flags": set()}
+             "milestones": 0, "last_save_nag": None, "flags": set(), "basis": it.get("basis", "title")}
         self.live[k] = s
         return s
 
@@ -401,6 +430,12 @@ class ActivityTracker:
     def _start_notice(self, s: dict) -> Notice:
         tot = self.totals(s["key"], exclude_id=s["id"])
         app = APP_LABELS.get(s["app"], s["app"])
+        if s.get("basis") == "app":
+            body = (f"Timing {app}. It isn't showing the project's name (for example in full-screen mode), so time "
+                    f"is counted for the app.")
+            if tot["sessions"]:
+                body += f" {fmt_dur(tot['seconds'])} in {app} so far."
+            return Notice("session_start", f"{app} is open", body, s["app"], s["key"], None, "activity", "info")
         if tot["sessions"]:
             body = f"You've spent {fmt_dur(tot['seconds'])} on it across {tot['sessions']} " \
                    f"session{'s' if tot['sessions'] != 1 else ''}."
@@ -411,6 +446,8 @@ class ActivityTracker:
         else:
             body = "First session ProjectIQ has seen — timing starts now."
         level, action = "info", "activity"
+        if s.get("basis") == "estimate":
+            body += " (Project taken from After Effects' recent list — AE 2024+ hides it from other apps.)"
         if s["path"]:
             row = self.db.one("SELECT last_health FROM projects WHERE path=?", (s["path"],))
             if row and row["last_health"] is not None:

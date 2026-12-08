@@ -228,6 +228,10 @@ class ActivityPage(QWidget):
         for s, clock, sub in self._timer_labels:
             clock.setText(_clock(now - s["started"]))
             bits = [APP_LABELS.get(s["app"], s["app"])]
+            if s.get("basis") == "estimate":
+                bits.append("project from AE's recent list (estimate)")
+            elif s.get("basis") == "app":
+                bits.append("project name hidden — timing the app")
             if s["active"] >= 60:
                 bits.append(f"{activity.fmt_dur(s['active'])} active")
             if s["saves"]:
