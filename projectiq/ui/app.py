@@ -92,9 +92,10 @@ def _forward_to_running(argv: list[str]) -> bool:
         return False
     files = [a for a in argv[1:] if not a.startswith("-")]
     msg = "\n".join(["show" if "--background" not in argv else "noop"] + files)
-    sock.write(msg.encode("utf-8"))
+    sock.write(msg.encode("utf-8") + b"\n\x00")
     sock.flush()
-    sock.waitForBytesWritten(1000)
+    sock.waitForBytesWritten(2000)
+    sock.waitForReadyRead(3000)  # the running app answers "ok" once it has the message
     sock.disconnectFromServer()
     return True
 
@@ -110,8 +111,19 @@ def _listen(win, state) -> object:
         if conn is None:
             return
 
+        buf = bytearray()
+
         def read():
-            lines = bytes(conn.readAll()).decode("utf-8", "ignore").splitlines()
+            buf.extend(bytes(conn.readAll()))
+            if b"\x00" not in buf:  # wait for the whole message
+                return
+            lines = bytes(buf).split(b"\x00")[0].decode("utf-8", "ignore").splitlines()
+            buf.clear()
+            try:
+                conn.write(b"ok")
+                conn.flush()
+            except RuntimeError:
+                pass
             if not lines:
                 return
             if lines[0] == "show":
@@ -123,6 +135,8 @@ def _listen(win, state) -> object:
                     break
         conn.readyRead.connect(read)
         conn.disconnected.connect(conn.deleteLater)
+        if conn.bytesAvailable():  # the message can arrive before readyRead is connected
+            read()
     server.newConnection.connect(on_conn)
     return server
 

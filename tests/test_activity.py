@@ -314,14 +314,27 @@ def test_second_launch_hands_over_to_running_app(app, tmp_path):
     state.analyse_path.connect(got.append)
     server = appmod._listen(win, state)
     try:
+        import subprocess
+
+        def launch(args):  # a second launch is a separate process, exactly like double-clicking the app
+            code = ("import sys; sys.path.insert(0, %r); from PySide6.QtCore import QCoreApplication; "
+                    "a = QCoreApplication([]); from projectiq.ui import app as m; "
+                    "sys.exit(0 if m._forward_to_running(%r) else 3)") % (str(ROOT), args)
+            p = subprocess.Popen([sys.executable, "-c", code])
+            _wait(app, lambda: p.poll() is not None, 20)
+            if p.poll() is None:
+                p.kill()
+                return None
+            return p.returncode == 0
         f = str(tmp_path / "shot.blend")
-        assert appmod._forward_to_running(["ProjectIQ.exe", f]) is True
+        assert launch(["ProjectIQ.exe", f]) is True
         assert _wait(app, lambda: got, 3)
         assert got[-1] == f and win.raised >= 1
         before = win.raised
-        assert appmod._forward_to_running(["ProjectIQ.exe", "--background"]) is True
+        assert launch(["ProjectIQ.exe", "--background"]) is True
         _wait(app, lambda: False, 0.3)
         assert win.raised == before  # a start-up launch doesn't pop the window open
     finally:
         server.close()
-    assert appmod._forward_to_running(["ProjectIQ.exe"]) is False
+    app.processEvents()
+    assert launch(["ProjectIQ.exe"]) is False
