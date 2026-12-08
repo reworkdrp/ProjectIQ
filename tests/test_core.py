@@ -246,3 +246,31 @@ def test_licence_keys():
     assert lic.plan in ("trial", "pro", "owner")
     assert lic.has("smart_optimizer")
     assert lic.has("analysis")
+
+
+def test_vram_and_ram_are_estimated_separately():
+    """GPU memory (VRAM) and system memory (RAM) hold different things and are never the same number."""
+    from projectiq.core import rules_blender as rb
+    d = blend_data()
+    d["render"].update(engine="CYCLES", device="GPU", res_x=1920, res_y=1080, res_pct=100)
+    d["totals"].update(tris_evaluated=20_000_000, tris_base=5_000_000)
+    d["images"] = [{"name": f"t{i}", "width": 8192, "height": 8192, "channels": 4, "float": False, "users": 1,
+                    "memory_bytes": 8192 * 8192 * 4} for i in range(80)] + \
+                  [{"name": "sky.exr", "width": 8192, "height": 4096, "channels": 4, "float": True, "users": 1,
+                    "memory_bytes": 8192 * 4096 * 16}]
+    hw = {"ram_gb": 24, "gpus": [{"name": "NVIDIA GeForce RTX 5060 Laptop GPU", "vram_gb": 8, "vendor": "NVIDIA"}]}
+    mem = rb.estimate_memory(d)
+    b = rb.classify_bottleneck(d, mem, hw)
+    assert b["vram_estimate_gb"] != b["ram_estimate_gb"]
+    # a float (EXR) texture costs 16 bytes per pixel, not 4
+    assert mem["gpu"]["textures"] == 80 * 8192 * 8192 * 4 + 8192 * 4096 * 16
+    # RAM = Blender's copy + the render engine's copy + result + Blender itself (no fixed multiplier)
+    assert mem["ram_total"] == sum(mem["ram"].values()) and mem["ram"]["render_copy"] >= mem["gpu"]["geometry"]
+    vram_line = next(v for v in b["verdicts"] if v.startswith("GPU memory (VRAM)"))
+    ram_line = next(v for v in b["verdicts"] if v.startswith("System memory (RAM)"))
+    assert f"{b['vram_estimate_gb']:.1f} GB" in vram_line and "8 GB" in vram_line
+    assert f"{b['ram_estimate_gb']:.1f} GB" in ram_line and "24 GB" in ram_line
+    # rendering on the CPU: no VRAM warning at all
+    d["render"]["device"] = "CPU"
+    b2 = rb.classify_bottleneck(d, rb.estimate_memory(d), hw)
+    assert not any(v.startswith("GPU memory") for v in b2["verdicts"])

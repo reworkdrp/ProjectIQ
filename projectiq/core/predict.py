@@ -82,13 +82,14 @@ def predict_slowdowns(report: dict) -> list[dict]:
     if app == "blender":
         t = s.get("totals") or {}
         r = s.get("render") or {}
-        need = b.get("memory_estimate_gb") or 0
+        vneed = b.get("vram_estimate_gb") or b.get("memory_estimate_gb") or 0
+        rneed = b.get("ram_estimate_gb") or (b.get("memory_estimate_gb") or 0) * 1.6   # older reports
         if vram and r.get("device") == "GPU":
-            add("GPU memory", _risk(need / vram, 0.6, 0.9), "Final renders, especially with denoising",
-                f"Estimated {need:.1f} GB needed vs {vram:.0f} GB VRAM on {gpu['name']}.", "estimate")
+            add("GPU memory (VRAM)", _risk(vneed / vram, 0.6, 0.9), "Final renders, especially with denoising",
+                f"About {vneed:.1f} GB of graphics memory needed vs {vram:.0f} GB on {gpu['name']}.", "estimate")
         if ram:
-            add("System memory", _risk(need * 1.6 / ram, 0.6, 0.85), "Opening the file, viewport and renders",
-                f"About {need * 1.6:.1f} GB working memory vs {ram:.0f} GB RAM.", "estimate")
+            add("System memory (RAM)", _risk(rneed / ram, 0.6, 0.85), "Opening the file, viewport and renders",
+                f"About {rneed:.1f} GB of RAM needed while rendering vs {ram:.0f} GB in this PC.", "estimate")
         tris = t.get("tris_evaluated", 0)
         add("Viewport", _risk(tris, 5e6, 20e6), "Orbiting, editing and playback in the viewport",
             f"{fmt_num(tris)} triangles after modifiers.", "measured")

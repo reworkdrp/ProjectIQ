@@ -320,8 +320,9 @@ def test_free_plan_blocks_every_pro_action(app, fresh_db, free_plan, monkeypatch
     assert calls == [], calls                       # nothing Pro ran
 
     # the core refuses too, whatever the UI does
-    with pytest.raises(licensing.ProRequired):
-        optimizer.optimise(1, rid, rep, [{"kind": "purge_unused"}, {"kind": "link_duplicates"}])
+    with pytest.raises(licensing.ProRequired):           # 3+ fixes in one copy = Smart Optimizer
+        optimizer.optimise(1, rid, rep, [{"kind": "purge_unused"}, {"kind": "link_duplicates"},
+                                         {"kind": "viewport_subdiv"}])
     with pytest.raises(licensing.ProRequired):
         optimizer.optimise(1, rid, rep, [{"kind": "make_proxies"}])
     with pytest.raises(licensing.ProRequired):
@@ -338,4 +339,6 @@ def test_free_fix_single_fix_still_runs(app, fresh_db, free_plan, monkeypatch):
     rid, rep = _report(fresh_db)
     monkeypatch.setattr(optimizer, "_optimise_blender", lambda *a, **k: {"output": None, "changes": []})
     res = optimizer.optimise(1, rid, rep, [{"kind": "purge_unused"}])
+    assert res["changes"] == [] and not free_plan
+    res = optimizer.optimise(1, rid, rep, [{"kind": "purge_unused"}, {"kind": "link_duplicates"}])  # two are free
     assert res["changes"] == [] and not free_plan

@@ -678,7 +678,7 @@ class SettingsPage(QWidget):
         g.setColumnStretch(0, 1)
         c2.lay.addLayout(g)
         c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse projects, see statistics, fix issues "
-                               "one at a time, organise assets and time your projects without paying. Pro adds three "
+                               "two at a time, organise assets and time your projects without paying. Pro adds three "
                                "tools: AI Analysis, Smart Optimizer and the AI Assistant. Every change still goes into "
                                "a copy; originals are never overwritten.", "Faint", wrap=True))
         self.body.addWidget(c2)
@@ -775,7 +775,7 @@ SELLING_POINT = ("ProjectIQ Pro turns ProjectIQ from a project-monitoring tool i
 FREE_VS_PRO = [
     ("Project analysis & health score", "Yes", "Yes"),
     ("Performance statistics & hardware checks", "Yes", "Yes"),
-    ("Safe one-at-a-time fixes", "Yes", "Yes"),
+    ("Safe fixes per optimised copy", "Up to 2", "Unlimited"),
     ("Project timers & stat pop-ups", "Yes", "Yes"),
     ("Asset Library", "Yes", "Yes"),
     ("Scene Doctor", "Measured check", "+ AI critique"),

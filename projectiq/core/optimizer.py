@@ -24,6 +24,7 @@ from .runner import RunError, blender_json, ffmpeg_exe, run_blender, run_hidden
 
 Progress = Callable[[int, str], None]
 PRO_ONLY_KINDS = {"make_proxies", "ae_proxy_heavy"}   # proxy optimisation is Smart Optimizer (Pro)
+FREE_MAX_FIXES = 2                                     # the free Fix workspace applies up to two fixes per copy
 
 
 def _out_folder(src: str) -> Path:
@@ -44,8 +45,8 @@ def optimise(project_id: int, before_report_id: int, report: dict, fixes: list[d
              compare_renders: bool = False, progress: Progress | None = None,
              cancel: threading.Event | None = None) -> dict:
     p = progress or (lambda *_: None)
-    if len(fixes) > 1 or any(f.get("kind") in PRO_ONLY_KINDS for f in fixes):
-        require("smart_optimizer")      # several fixes at once / proxies are Smart Optimizer (Pro)
+    if len(fixes) > FREE_MAX_FIXES or any(f.get("kind") in PRO_ONLY_KINDS for f in fixes):
+        require("smart_optimizer")      # 3+ fixes at once / proxies are Smart Optimizer (Pro)
     app = report["app"]
     src = report["path"]
     folder = _out_folder(src)

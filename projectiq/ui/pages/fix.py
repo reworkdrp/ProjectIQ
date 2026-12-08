@@ -72,7 +72,7 @@ class CompareSlider(QWidget):
 
 
 class FixPage(QWidget):
-    """mode "fix": the free workspace, one safe fix at a time.
+    """mode "fix": the free workspace, up to two safe fixes per copy.
     mode "optimizer": Smart Optimizer (Pro), several fixes in one copy with before/after renders."""
 
     def __init__(self, mode: str = "fix"):
@@ -90,7 +90,7 @@ class FixPage(QWidget):
                 "renders and a visual-difference check", pro=True)
         else:
             outer, self.body, right = page_scaffold(
-                "Fix", "Apply one safe optimisation at a time to a separate copy. Your original is never modified")
+                "Fix", "Apply up to two safe optimisations at a time to a separate copy. Your original is never modified")
         self.picker = QComboBox()
         self.picker.setMinimumWidth(340)
         self.picker.activated.connect(self._picked)
@@ -211,10 +211,10 @@ class FixPage(QWidget):
         card.lay.addLayout(card_header(
             "Available optimisations",
             "Each one explains what it preserves. Recommended options are pre-selected." if self.multi else
-            "Choose one. Each explains what it preserves."))
+            "Choose up to two. Each explains what it preserves."))
         self.checks: list[tuple[QCheckBox, dict]] = []
         self.param_getters: dict = {}
-        picked_default = False
+        picked_default = 0
         seen = set()
         for f in fixes:
             fx = f["fix"]
@@ -234,9 +234,9 @@ class FixPage(QWidget):
                 cb.setToolTip("Proxy optimisation is part of Smart Optimizer Pro.")
             elif self.multi:
                 cb.setChecked(bool(fx.get("default")))
-            elif fx.get("default") and not picked_default:
+            elif fx.get("default") and picked_default < FREE_MAX_FIXES:
                 cb.setChecked(True)
-                picked_default = True
+                picked_default += 1
             cb.toggled.connect(lambda on, c=cb: self._toggled(c, on))
             rl.addWidget(cb, 0, Qt.AlignTop)
             head = hbox(label(fx["label"], "H3"), None, level_pill(finding_level(f)), spacing=8)
@@ -258,6 +258,7 @@ class FixPage(QWidget):
             first = next((cb for cb, _ in self.checks if cb.isEnabled()), None)
             if first is not None:
                 first.setChecked(True)
+        self._pick_order = [cb for cb, _ in self.checks if cb.isChecked()]
         self.content.addWidget(card)
 
         opts = Card(padding=18)
@@ -271,8 +272,8 @@ class FixPage(QWidget):
                 "how your scene looks is left out automatically.", "Faint", wrap=True), spacing=8))
         if not pro:
             opts.lay.addLayout(hbox(IconLabel("bolt", C["accent2"], 15),
-                                    label("Want several fixes at once with before-and-after renders? Use Smart "
-                                          "Optimizer.", "Faint", wrap=True), None,
+                                    label("Want three or more fixes at once, your own settings and batch optimising? "
+                                          "Use Smart Optimizer.", "Faint", wrap=True), None,
                                     button("Open Smart Optimizer", on_click=self._to_optimizer), spacing=8))
         if data["app"] == "blender" and not detect_apps()["blender"]["installed"]:
             opts.lay.addWidget(label("Blender wasn't found — set its location in Settings › Connected apps.",
@@ -381,22 +382,31 @@ class FixPage(QWidget):
             page.load(self.report_id)
 
     def _toggled(self, cb, on: bool):
-        if on and not self.multi:   # Fix applies one optimisation at a time
-            for other, _ in self.checks:
-                if other is not cb and other.isChecked():
-                    other.blockSignals(True)
-                    other.setChecked(False)
-                    other.blockSignals(False)
+        if not self.multi:          # Fix applies up to two optimisations: a third tick replaces the oldest
+            order = getattr(self, "_pick_order", [])
+            order = [c for c in order if c is not cb and c.isChecked()]
+            if on:
+                order.append(cb)
+            while len(order) > FREE_MAX_FIXES:
+                oldest = order.pop(0)
+                oldest.blockSignals(True)
+                oldest.setChecked(False)
+                oldest.blockSignals(False)
+            self._pick_order = order
         self._update_run()
 
     def _update_run(self):
         sel = [fx for cb, fx in self.checks if cb.isChecked()]
-        ok = bool(sel) and (self.multi or len(sel) == 1) and self.worker is None
+        ok = bool(sel) and (self.multi or len(sel) <= FREE_MAX_FIXES) and self.worker is None
         self.run_btn.setEnabled(ok)
         if not sel:
-            self.prog_lbl.setText("Select an optimisation." if not self.multi else "Select at least one optimisation.")
+            self.prog_lbl.setText("Select one or two optimisations." if not self.multi else
+                                  "Select at least one optimisation.")
         else:
-            self.prog_lbl.setText(f"{len(sel)} optimisation(s) selected." if self.multi else "1 optimisation selected.")
+            n = len(sel)
+            self.prog_lbl.setText(f"{n} optimisation{'s' if n != 1 else ''} selected" +
+                                  ("." if self.multi or n < FREE_MAX_FIXES else
+                                   " (the most the free Fix applies at once)."))
 
     # ------------------------------------------------------------------ run
     def selected_fixes(self) -> list[dict]:
@@ -414,7 +424,7 @@ class FixPage(QWidget):
 
     def run(self):
         sel = self.selected_fixes()
-        if not sel or (not self.multi and len(sel) != 1):
+        if not sel or (not self.multi and len(sel) > FREE_MAX_FIXES):
             return
         if self.multi and not require_pro("smart_optimizer", self):
             return
@@ -462,7 +472,7 @@ class FixPage(QWidget):
                                      "shield", health_color(res["after_health"])))
         if res.get("after_memory_gb") is not None and res.get("before_memory_gb"):
             pct = (1 - res["after_memory_gb"] / res["before_memory_gb"]) * 100
-            tiles.addWidget(StatTile("Est. memory", f"{res['before_memory_gb']:.1f} → {res['after_memory_gb']:.1f} GB",
+            tiles.addWidget(StatTile("Est. GPU memory", f"{res['before_memory_gb']:.1f} → {res['after_memory_gb']:.1f} GB",
                                      f"{pct:+.0f}% saved" if pct > 0 else "", "memory"))
         if res.get("after_tris") is not None:
             tiles.addWidget(StatTile("Triangles", f"{fmt_num(res['before_tris'])} → {fmt_num(res['after_tris'])}", "",
@@ -569,7 +579,7 @@ def _open(path: str | None):
 
 
 # ------------------------------------------------------------------ Smart Optimizer Pro controls
-from ...core.optimizer import PRO_ONLY_KINDS  # noqa: E402  (proxy optimisation is Pro)
+from ...core.optimizer import FREE_MAX_FIXES, PRO_ONLY_KINDS  # noqa: E402  (proxies and 3+ fixes are Pro)
 
 
 def param_editors(fx: dict):

@@ -23,7 +23,7 @@ POLL_MS = 4000
 WAIT_LIMIT = 45 * 60
 FEATURES = [
     ("analyse", "AI Analysis & Scene Doctor", "Deep AI analysis of your projects and an AI critique of your renders"),
-    ("bolt", "Smart Optimizer", "Several fixes at once, your own settings, proxies and batch optimising"),
+    ("bolt", "Smart Optimizer", "Three or more fixes at once, your own settings, proxies and batch optimising"),
     ("sparkle", "AI Assistant", "Ask anything about your projects, Blender, Resolve and After Effects"),
 ]
 

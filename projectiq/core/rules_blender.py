@@ -10,21 +10,45 @@ BYTES_PER_TRI = 110       # Cycles: mesh + BVH, rough average
 BYTES_PER_TRI_EEVEE = 64
 
 
+RAM_BYTES_PER_TRI = 90     # Blender's own mesh data per triangle (positions, corners, UVs, normals)
+GPU_OVERHEAD = 800 * MB    # CUDA/OptiX/HIP context, kernels and Cycles' fixed device buffers
+RAM_OVERHEAD = 1536 * MB   # Blender itself, the UI, undo and add-ons
+
+
+def _image_bytes(i: dict, on_gpu: bool) -> int:
+    """Memory for one image. Cycles stores 8-bit images as 4 bytes/pixel (RGBA) or 1 (greyscale) and float images
+    as 16 bytes/pixel (RGBA float) or 4; Blender keeps decoded images the same way in system memory."""
+    w, h = i.get("width") or 0, i.get("height") or 0
+    ch = i.get("channels") or 4
+    if i.get("float"):
+        per = 16 if ch > 1 else 4
+    else:
+        per = 4 if ch > 1 else 1
+    return w * h * per
+
+
 def estimate_memory(d: dict) -> dict:
+    """Two separate estimates, because they live in different places:
+    * gpu — what a GPU render has to fit in the graphics card's own memory (VRAM);
+    * ram — what Blender holds in system memory for this scene while rendering (its own copy of the scene, the
+      render engine's copy, the render result and Blender itself)."""
     tris = d["totals"]["tris_evaluated"]
+    tris_base = d["totals"].get("tris_base", tris)
     engine = d["render"]["engine"]
-    tex = sum(i["memory_bytes"] for i in d["images"] if i["users"] > 0)
+    used = [i for i in d["images"] if i.get("users", 0) > 0]
+    tex = sum(_image_bytes(i, True) for i in used)
     geo = tris * (BYTES_PER_TRI if engine == "CYCLES" else BYTES_PER_TRI_EEVEE)
     rx = d["render"]["res_x"] * d["render"]["res_pct"] / 100
     ry = d["render"]["res_y"] * d["render"]["res_pct"] / 100
     fb = rx * ry * 4 * 4 * (6 if engine == "CYCLES" else 3)   # float RGBA buffers + passes
-    vol = 0
-    if any(m["volume"] for m in d["materials"]) or d["world"].get("volume"):
-        vol = 300 * MB
-    overhead = 350 * MB
-    total = tex + geo + fb + vol + overhead
-    return {"textures": tex, "geometry": geo, "framebuffers": fb, "volumes": vol,
-            "overhead": overhead, "total": total}
+    vol = 300 * MB if (any(m["volume"] for m in d["materials"]) or d["world"].get("volume")) else 0
+    gpu = {"textures": tex, "geometry": geo, "framebuffers": fb, "volumes": vol, "overhead": GPU_OVERHEAD}
+    mesh_ram = (tris + tris_base) * RAM_BYTES_PER_TRI         # evaluated meshes + the originals under modifiers
+    render_copy = geo + vol                                    # the render engine builds its own copy of the scene
+    ram = {"textures": tex, "meshes": mesh_ram, "render_copy": render_copy, "render_result": fb,
+           "overhead": RAM_OVERHEAD}
+    return {**gpu, "total": sum(gpu.values()), "gpu": gpu, "gpu_total": sum(gpu.values()),
+            "ram": ram, "ram_total": sum(ram.values())}
 
 
 def compute_cost(d: dict) -> float:
@@ -47,20 +71,21 @@ def classify_bottleneck(d: dict, mem: dict, hw: dict) -> dict:
     gpu = primary_gpu(hw)
     vram = (gpu or {}).get("vram_gb") or 0
     ram = hw.get("ram_gb") or 0
-    need_gb = mem["total"] / GB
+    vram_need = mem["gpu_total"] / GB
+    ram_need = mem["ram_total"] / GB
     device = (d["render"].get("device") or "CPU") if d["render"]["engine"] == "CYCLES" else "GPU"
     cost = compute_cost(d)
     verdicts = []
     primary = "balanced"
-    if device == "GPU" and vram and need_gb > vram * 0.9:
+    if device == "GPU" and vram and vram_need > vram * 0.9:
         primary = "vram"
-        verdicts.append(f"Estimated scene memory ({need_gb:.1f} GB) exceeds about 90% of your "
-                        f"{gpu['name']} VRAM ({vram:.0f} GB). Cycles may fall back to slow out-of-core "
-                        "rendering or fail to render.")
-    if ram and need_gb * 1.6 > ram * 0.85:
+        verdicts.append(f"GPU memory (VRAM): rendering on your {gpu['name']} needs about {vram_need:.1f} GB of "
+                        f"graphics memory, and the card has {vram:.0f} GB. Cycles may fall back to slow out-of-core "
+                        "rendering or stop with 'Out of GPU memory'.")
+    if ram and ram_need > ram * 0.85:
         primary = "ram" if primary == "balanced" else primary
-        verdicts.append(f"Scene data plus Blender's working copies may need about {need_gb * 1.6:.1f} GB of "
-                        f"system RAM; you have {ram:.0f} GB. Expect swapping and viewport stalls.")
+        verdicts.append(f"System memory (RAM): Blender needs about {ram_need:.1f} GB of RAM for this scene while "
+                        f"rendering, and this PC has {ram:.0f} GB. Expect swapping and viewport stalls.")
     if primary == "balanced" and cost > 3:
         primary = "compute"
         verdicts.append("Memory fits comfortably — render time is driven by compute: samples, light "
@@ -68,10 +93,13 @@ def classify_bottleneck(d: dict, mem: dict, hw: dict) -> dict:
     if primary == "balanced":
         verdicts.append("No hard limit detected. Memory fits your hardware and render cost is moderate.")
     level = ("Low" if cost < 0.6 else "Moderate" if cost < 2 else "High" if cost < 6 else "Very high")
-    return {"primary": primary, "verdicts": verdicts, "memory_estimate_gb": round(need_gb, 2),
+    return {"primary": primary, "verdicts": verdicts,
+            "memory_estimate_gb": round(vram_need, 2),           # GPU render memory (kept for older reports)
+            "vram_estimate_gb": round(vram_need, 2), "ram_estimate_gb": round(ram_need, 2),
             "vram_gb": vram, "ram_gb": ram, "device": device, "gpu": (gpu or {}).get("name"),
             "cost_index": cost, "cost_level": level,
-            "breakdown": {k: round(v / GB, 3) for k, v in mem.items() if k != "total"},
+            "breakdown": {k: round(v / GB, 3) for k, v in mem["gpu"].items()},
+            "ram_breakdown": {k: round(v / GB, 3) for k, v in mem["ram"].items()},
             "note": "Estimates based on scene statistics and your hardware profile — not a benchmark."}
 
 
@@ -386,19 +414,20 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
     mem = estimate_memory(d)
     bottleneck = classify_bottleneck(d, mem, hw)
     if bottleneck["primary"] == "vram":
-        F.insert(0, Finding("hw.vram", "Hardware", "critical", "Scene likely exceeds GPU memory",
-                            f"Estimated render memory is {bottleneck['memory_estimate_gb']:.1f} GB; "
+        F.insert(0, Finding("hw.vram", "Hardware", "critical", "Scene likely exceeds GPU memory (VRAM)",
+                            f"A GPU render needs about {bottleneck['vram_estimate_gb']:.1f} GB of graphics memory; "
                             f"{bottleneck['gpu']} has {bottleneck['vram_gb']:.0f} GB.",
                             "When a Cycles scene doesn't fit in VRAM it renders far slower or fails with "
                             "'Out of GPU memory'.",
                             "Apply the texture and geometry fixes below, or render this scene on CPU.",
                             ["vram", "render"], bottleneck["memory_estimate_gb"]))
     elif bottleneck["primary"] == "ram":
-        F.insert(0, Finding("hw.ram", "Hardware", "warning", "Scene is large for system memory",
-                            f"Estimated working memory exceeds what your {bottleneck['ram_gb']:.0f} GB RAM "
-                            "comfortably holds.", "Swapping to disk makes the viewport and renders stall.",
+        F.insert(0, Finding("hw.ram", "Hardware", "warning", "Scene is large for system memory (RAM)",
+                            f"Blender needs about {bottleneck['ram_estimate_gb']:.1f} GB of RAM for this scene while "
+                            f"rendering; this PC has {bottleneck['ram_gb']:.0f} GB.",
+                            "Swapping to disk makes the viewport and renders stall.",
                             "Reduce geometry and textures, close other applications, or add RAM.",
-                            ["memory"], bottleneck["memory_estimate_gb"]))
+                            ["memory"], bottleneck["ram_estimate_gb"]))
     F = [f for f in F if f.id != "ok"] if any(f.severity in ("critical", "warning") for f in F) else F
     summary = [
         {"label": "Objects", "value": fmt_num(t["objects"])},
@@ -409,7 +438,8 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
         {"label": "Engine", "value": "Cycles" if cycles else "EEVEE" if "EEVEE" in engine else engine.title(),
          "sub": f"{r.get('samples')} spp" if r.get("samples") else ""},
         {"label": "Resolution", "value": f"{int(r['res_x'] * pct / 100)}×{int(r['res_y'] * pct / 100)}"},
-        {"label": "Est. memory", "value": f"{mem['total'] / GB:.1f} GB"},
+        {"label": "Est. GPU memory", "value": f"{mem['gpu_total'] / GB:.1f} GB",
+         "sub": f"RAM about {mem['ram_total'] / GB:.1f} GB"},
     ]
     return F, bottleneck, summary
 

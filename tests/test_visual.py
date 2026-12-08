@@ -110,10 +110,12 @@ def test_pro_pages_unlocked_during_trial(app):
     assert len(checked) > 1 and opt.run_btn.isEnabled()          # several fixes at once
     fix = FixPage("fix")
     fix.load(a)
-    assert len([cb for cb, _ in fix.checks if cb.isChecked()]) == 1
-    for cb, _ in fix.checks:                                    # selecting another keeps exactly one
+    assert 1 <= len([cb for cb, _ in fix.checks if cb.isChecked()]) <= 2
+    usable = [cb for cb, _ in fix.checks if cb.isEnabled()]
+    for cb in usable:                                           # ticking more keeps at most two (newest win)
         cb.setChecked(True)
-    assert len([cb for cb, _ in fix.checks if cb.isChecked()]) == 1
+    ticked = [cb for cb, _ in fix.checks if cb.isChecked()]
+    assert len(ticked) == 2 and ticked == usable[-2:] and fix.run_btn.isEnabled()
     doc = EnhancePage("doctor")
     doc.load(a)
     assert not doc.findChildren(ProLockedCard)

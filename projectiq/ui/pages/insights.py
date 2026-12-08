@@ -220,7 +220,7 @@ class InsightsPage(QWidget):
                f"\n\nNew ({len(tb - ta)}):\n  " + "\n  ".join(sorted(tb - ta) or ["—"]))
         bm, am = b.get("bottleneck", {}).get("memory_estimate_gb"), a.get("bottleneck", {}).get("memory_estimate_gb")
         if am and bm:
-            msg += f"\n\nEstimated memory: {am:.2f} GB → {bm:.2f} GB"
+            msg += f"\n\nEstimated GPU render memory: {am:.2f} GB → {bm:.2f} GB"
         QMessageBox.information(self, "Report comparison (older → newer)", msg)
 
     def _delete_project(self):

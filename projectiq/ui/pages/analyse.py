@@ -281,23 +281,34 @@ class ReportView(QWidget):
         for v in b.get("verdicts", []):
             card.lay.addWidget(label("• " + v, "Muted", wrap=True))
         if r["app"] == "blender" and b.get("breakdown"):
+            def mem_bar(title, parts, cap, cap_name):
+                bar = StackBar()
+                bar.setData(parts, cap or None, cap_name)
+                card.lay.addWidget(label(title, "StatLabel"))
+                card.lay.addWidget(bar)
+                legend = hbox(spacing=14)
+                for n, v, col in parts:
+                    dot = QWidget()
+                    dot.setFixedSize(8, 8)
+                    dot.setStyleSheet(f"background:{col};border-radius:4px;")
+                    legend.addLayout(hbox(dot, label(f"{n} {v:.2f} GB", "Faint"), spacing=5))
+                legend.addStretch(1)
+                card.lay.addLayout(legend)
             bd = b["breakdown"]
-            parts = [("Textures", bd.get("textures", 0), "#7C7CF8"), ("Geometry", bd.get("geometry", 0), "#3FB8A9"),
-                     ("Buffers", bd.get("framebuffers", 0), "#E0A64B"), ("Volumes", bd.get("volumes", 0), "#E2738C"),
-                     ("Overhead", bd.get("overhead", 0), "#4A4B55")]
-            bar = StackBar()
-            cap = b.get("vram_gb") if b.get("device") == "GPU" and b.get("vram_gb") else b.get("ram_gb")
-            bar.setData(parts, cap or None, "VRAM" if b.get("device") == "GPU" and b.get("vram_gb") else "RAM")
-            card.lay.addWidget(label("ESTIMATED RENDER MEMORY", "StatLabel"))
-            card.lay.addWidget(bar)
-            legend = hbox(spacing=14)
-            for n, v, col in parts:
-                dot = QWidget()
-                dot.setFixedSize(8, 8)
-                dot.setStyleSheet(f"background:{col};border-radius:4px;")
-                legend.addLayout(hbox(dot, label(f"{n} {v:.2f} GB", "Faint"), spacing=5))
-            legend.addStretch(1)
-            card.lay.addLayout(legend)
+            if b.get("vram_gb"):
+                gpu_parts = [("Textures", bd.get("textures", 0), "#7C7CF8"), ("Geometry", bd.get("geometry", 0), "#3FB8A9"),
+                             ("Render buffers", bd.get("framebuffers", 0), "#E0A64B"),
+                             ("Volumes", bd.get("volumes", 0), "#E2738C"), ("GPU overhead", bd.get("overhead", 0), "#4A4B55")]
+                mem_bar("GPU MEMORY (VRAM) — WHEN RENDERING ON " + (b.get("gpu") or "THE GPU").upper()
+                        + ("" if b.get("device") == "GPU" else "  ·  this scene is set to render on the CPU"),
+                        gpu_parts, b.get("vram_gb"), "VRAM")
+            rb = b.get("ram_breakdown")
+            if rb and b.get("ram_gb"):
+                ram_parts = [("Textures", rb.get("textures", 0), "#7C7CF8"), ("Meshes", rb.get("meshes", 0), "#3FB8A9"),
+                             ("Render engine's copy", rb.get("render_copy", 0), "#5AA6E8"),
+                             ("Render result", rb.get("render_result", 0), "#E0A64B"),
+                             ("Blender itself", rb.get("overhead", 0), "#4A4B55")]
+                mem_bar("SYSTEM MEMORY (RAM) — WHILE RENDERING", ram_parts, b.get("ram_gb"), "RAM")
         card.lay.addWidget(label(b.get("note", ""), "Faint", wrap=True))
         return card
 
