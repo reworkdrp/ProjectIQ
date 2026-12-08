@@ -1,0 +1,273 @@
+"""Dashboard: overview of projects, health, apps, recent analyses, assets and hardware."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+
+from ...core.analysis import hardware
+from ...core.apps import detect_apps
+from ...core.db import get_db
+from ...core.hardware import primary_gpu
+from ...core import library as lib
+from ..state import state
+from ..theme import APP_COLORS, APP_LABELS, C, health_color
+from ..widgets import (Card, ClickCard, HealthRing, IconBadge, IconLabel, LineChart, Pill, StatTile, ThumbLabel,
+                       ago, button, card_header, clear_layout, hbox, label, page_scaffold, run_bg, vbox)
+
+
+class DashboardPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        outer, self.body, right = page_scaffold("Dashboard", self._greeting())
+        right.layout().addWidget(button("Add library folder", icon_name="folder-plus", on_click=self._add_folder))
+        right.layout().addWidget(button("Analyse project", "Primary", "analyse", on_click=self._analyse))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.addWidget(outer)
+        self._build()
+        state.reports_changed.connect(self.refresh)
+        state.library_changed.connect(self.refresh)
+        state.apps_changed.connect(self.refresh)
+        self.refresh()
+
+    def _greeting(self) -> str:
+        h = time.localtime().tm_hour
+        part = "Good morning" if h < 12 else "Good afternoon" if h < 18 else "Good evening"
+        return f"{part}. Here's the state of your creative projects."
+
+    def _build(self):
+        # Quick actions
+        qa = QHBoxLayout()
+        qa.setSpacing(12)
+        for title, sub, ic, color, fn in (
+            ("Analyse a project", ".blend · .drp · .aep · .aepx", "analyse", C["accent"], self._analyse),
+            ("Optimise", "Create a faster copy safely", "fix", C["good"], lambda: state.navigate.emit("fix")),
+            ("Enhance", "Creative recommendations", "enhance", C["warning"], lambda: state.navigate.emit("enhance")),
+            ("Organise assets", "Index folders in place", "library", C["info"], lambda: state.navigate.emit("library")),
+        ):
+            c = ClickCard(padding=16, spacing=10)
+            c.add(hbox(IconBadge(ic, color), None))
+            c.add(vbox(label(title, "H3"), label(sub, "Faint"), spacing=2))
+            c.clicked.connect(fn)
+            qa.addWidget(c)
+        self.body.addLayout(qa)
+
+        # Stats row
+        self.stats = {}
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for key, lbl, ic in (("projects", "Projects", "file"), ("health", "Avg. health", "shield"),
+                             ("issues", "Open issues", "alert"), ("assets", "Library assets", "library"),
+                             ("saved", "Optimisations", "bolt")):
+            t = StatTile(lbl, "—", "", ic)
+            self.stats[key] = t
+            row.addWidget(t)
+        self.body.addLayout(row)
+
+        # main grid
+        grid = QGridLayout()
+        grid.setSpacing(16)
+        self.recent_card = Card()
+        self.recent_card.lay.addLayout(card_header("Recent projects", "Health from the latest analysis",
+                                                   button("View all", "Ghost", on_click=lambda: state.navigate.emit("insights"))))
+        self.recent_box = vbox(spacing=2)
+        self.recent_card.lay.addLayout(self.recent_box)
+        grid.addWidget(self.recent_card, 0, 0, 2, 1)
+
+        self.apps_card = Card()
+        self.apps_card.lay.addLayout(card_header("Connected applications", None,
+                                                 button("Configure", "Ghost", on_click=lambda: state.navigate.emit("settings"))))
+        self.apps_box = vbox(spacing=10)
+        self.apps_card.lay.addLayout(self.apps_box)
+        grid.addWidget(self.apps_card, 0, 1)
+
+        self.hw_card = Card()
+        self.hw_card.lay.addLayout(card_header("This workstation", "Used for hardware-aware analysis"))
+        self.hw_box = vbox(spacing=10)
+        self.hw_card.lay.addLayout(self.hw_box)
+        grid.addWidget(self.hw_card, 1, 1)
+
+        self.trend_card = Card()
+        self.trend_card.lay.addLayout(card_header("Project health over time", "Every analysis, all projects"))
+        self.trend = LineChart(170)
+        self.trend_card.lay.addWidget(self.trend, 1)
+        grid.addWidget(self.trend_card, 2, 0)
+
+        self.analyses_card = Card()
+        self.analyses_card.lay.addLayout(card_header("Recent analyses"))
+        self.analyses_box = vbox(spacing=2)
+        self.analyses_card.lay.addLayout(self.analyses_box)
+        grid.addWidget(self.analyses_card, 2, 1)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
+        self.body.addLayout(grid)
+
+        self.assets_card = Card()
+        self.assets_card.lay.addLayout(card_header("Recently accessed assets", None,
+                                                   button("Open library", "Ghost", on_click=lambda: state.navigate.emit("library"))))
+        strip = QWidget()
+        self.assets_row = hbox(spacing=12)
+        strip.setLayout(self.assets_row)
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sa.setWidget(strip)
+        sa.setFixedHeight(178)
+        self.assets_card.lay.addWidget(sa)
+        self.body.addWidget(self.assets_card)
+        self.body.addStretch(1)
+
+    # ------------------------------------------------------------------ data
+    def on_show(self):
+        self.refresh()
+
+    def refresh(self):
+        db = get_db()
+        projects = db.recent_projects(6)
+        allp = db.query("SELECT COUNT(*) n, AVG(last_health) h FROM projects")
+        n, avg = allp[0]["n"], allp[0]["h"]
+        latest = db.query("SELECT r.* FROM reports r JOIN (SELECT project_id, MAX(created_at) m FROM reports "
+                          "WHERE kind='analysis' GROUP BY project_id) x ON x.project_id=r.project_id AND x.m=r.created_at")
+        issues = sum(r["issues_critical"] + r["issues_warning"] for r in latest)
+        crit = sum(r["issues_critical"] for r in latest)
+        self.stats["projects"].set(str(n), f"{len(latest)} analysed")
+        self.stats["health"].set("—" if avg is None else f"{avg:.0f}", "out of 100")
+        self.stats["health"].value.setStyleSheet(f"color:{health_color(None if avg is None else int(avg))}")
+        self.stats["issues"].set(str(issues), f"{crit} critical" if crit else "")
+        cnt = db.one("SELECT COUNT(*) n FROM assets")["n"]
+        roots = db.one("SELECT COUNT(*) n FROM library_roots")["n"]
+        self.stats["assets"].set(f"{cnt:,}", f"{roots} folder(s)")
+        opt = db.one("SELECT COUNT(*) n FROM optimisations")["n"]
+        self.stats["saved"].set(str(opt), "safe copies created")
+
+        clear_layout(self.recent_box)
+        if not projects:
+            self.recent_box.addWidget(_empty("No projects yet", "Analyse a .blend, .drp or .aep file to begin.",
+                                             "Analyse project", self._analyse))
+        for p in projects:
+            self.recent_box.addWidget(_project_row(p))
+
+        clear_layout(self.analyses_box)
+        reps = db.reports(limit=6)
+        if not reps:
+            self.analyses_box.addWidget(label("Reports appear here after your first analysis.", "Faint", wrap=True))
+        for r in reps:
+            row = ClickCard(padding=10, spacing=0)
+            row.setObjectName("Inset")
+            row.lay.addLayout(hbox(IconLabel(r["app"], APP_COLORS.get(r["app"], C["text2"]), 16),
+                                   vbox(label(r["project_name"], "H3"),
+                                        label(f"{ago(r['created_at'])} · {r['issues_critical']} critical · "
+                                              f"{r['issues_warning']} warnings", "Faint"), spacing=1),
+                                   None, Pill(str(r["health"] if r["health"] is not None else "—"),
+                                              health_color(r["health"])), spacing=10))
+            row.clicked.connect(lambda rid=r["id"]: state.open_report.emit(rid))
+            self.analyses_box.addWidget(row)
+
+        hist = list(reversed(db.query("SELECT created_at, health FROM reports WHERE kind='analysis' "
+                                      "ORDER BY created_at DESC LIMIT 40")))
+        self.trend.setData([("Health", C["accent"], [h["health"] for h in hist])],
+                           [time.strftime("%d %b", time.localtime(h["created_at"])) for h in hist])
+
+        clear_layout(self.assets_row)
+        assets = db.query("SELECT * FROM assets ORDER BY COALESCE(last_accessed, 0) DESC, mtime DESC LIMIT 8")
+        if not assets:
+            self.assets_row.addWidget(_empty("Your library is empty", "Add folders with textures, models, HDRIs "
+                                             "and footage. Files stay where they are.", "Add library folder",
+                                             self._add_folder))
+        for a in assets:
+            c = ClickCard(padding=8, spacing=6)
+            t = ThumbLabel(132, 92)
+            t.setImage(a["thumb"], _cat_icon(a["category"]))
+            c.add(t, label(_elide(a["name"], 20), "H3"), label(a["category"], "Faint"))
+            c.setFixedWidth(150)
+            c.clicked.connect(lambda aid=a["id"]: (state.navigate.emit("library"),
+                                                   state.library_changed.emit()))
+            self.assets_row.addWidget(c)
+        self.assets_row.addStretch(1)
+        self._apps()
+        self._hw()
+
+    def _apps(self):
+        clear_layout(self.apps_box)
+        apps = detect_apps()
+        for key in ("blender", "resolve", "aftereffects"):
+            a = apps[key]
+            status = Pill("Connected" if a["installed"] else "Not found",
+                          C["good"] if a["installed"] else C["text3"])
+            sub = (f"{a['version'] or 'Installed'} · {'manual' if a['manual'] else 'auto-detected'}"
+                   if a["installed"] else "Locate it in Settings")
+            self.apps_box.addLayout(hbox(IconBadge(key, APP_COLORS[key], 32, 17),
+                                         vbox(label(APP_LABELS[key], "H3"), label(sub, "Faint"), spacing=1),
+                                         None, status, spacing=10))
+
+    def _hw(self):
+        def load(progress, cancel):
+            return hardware()[0]
+
+        def show(hw):
+            clear_layout(self.hw_box)
+            gpu = primary_gpu(hw)
+            for ic, title, sub in (
+                ("cpu", hw.get("cpu") or "CPU", f"{hw.get('cpu_cores')} cores · {hw.get('cpu_threads')} threads"),
+                ("gpu", gpu["name"] if gpu else "No dedicated GPU detected",
+                 f"{gpu['vram_gb']:.0f} GB VRAM" if gpu and gpu.get("vram_gb") else "VRAM unknown"),
+                ("memory", f"{hw.get('ram_gb', 0):.0f} GB system memory",
+                 f"{hw.get('ram_available_gb', 0):.0f} GB available now"),
+            ):
+                self.hw_box.addLayout(hbox(IconLabel(ic, C["text3"], 17),
+                                           vbox(label(_elide(title, 40), "H3"), label(sub, "Faint"), spacing=1),
+                                           None, spacing=10))
+        run_bg(load, show)
+
+    # ------------------------------------------------------------------ actions
+    def _analyse(self):
+        state.navigate.emit("analyse")
+        state.analyse_path.emit("")
+
+    def _add_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Add a folder to your library")
+        if d:
+            rid = lib.add_root(d)
+            state.navigate.emit("library")
+            QWidget.window(self).pages["library"].scan(rid)
+
+
+def _project_row(p) -> QWidget:
+    row = ClickCard(padding=10, spacing=0)
+    row.setObjectName("Inset")
+    ring = HealthRing(40, 4, show_label=True)
+    ring.setHealth(p["last_health"], animate=False)
+    exists = p["path"].startswith("resolve://") or Path(p["path"]).exists()
+    row.lay.addLayout(hbox(ring, vbox(label(p["name"], "H3"),
+                                      label(f"{APP_LABELS.get(p['app'], p['app'])} · {ago(p['last_opened'])}"
+                                            + ("" if exists else " · file moved"), "Faint"), spacing=1),
+                           None, button("Re-analyse", "Ghost", "refresh",
+                                        on_click=lambda: state.analyse_path.emit(p["path"])), spacing=12))
+    latest = get_db().latest_report(p["id"])
+    if latest:
+        row.clicked.connect(lambda rid=latest[0]: state.open_report.emit(rid))
+    return row
+
+
+def _empty(title: str, sub: str, action: str | None = None, fn=None) -> QWidget:
+    w = QWidget()
+    l = vbox(label(title, "H3"), label(sub, "Faint", wrap=True), spacing=4, margins=(4, 10, 4, 10))
+    if action:
+        l.addWidget(button(action, icon_name="plus", on_click=fn), 0, Qt.AlignLeft)
+    w.setLayout(l)
+    return w
+
+
+def _cat_icon(cat: str) -> str:
+    return {"Blender": "blender", "Resolve": "resolve", "After Effects": "aftereffects", "3D Models": "cube",
+            "Textures": "image", "HDRIs": "sun", "Videos": "film", "Audio": "audio", "Materials": "sphere",
+            "References": "image"}.get(cat, "file")
+
+
+def _elide(s: str, n: int) -> str:
+    return s if len(s) <= n else s[: n - 1] + "…"

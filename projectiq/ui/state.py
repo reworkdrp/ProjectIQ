@@ -1,0 +1,22 @@
+"""Application-wide signal hub so pages stay in sync."""
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, Signal
+
+
+class AppState(QObject):
+    reports_changed = Signal()
+    library_changed = Signal()
+    settings_changed = Signal()
+    license_changed = Signal()
+    apps_changed = Signal()
+    navigate = Signal(str)                 # page key
+    open_report = Signal(int)              # report id → Analyse
+    open_fix = Signal(int)                 # report id → Fix
+    open_enhance = Signal(int)             # report id → Enhance
+    analyse_path = Signal(str)             # start analysing a file
+    toast = Signal(str, str)               # text, kind
+    notify = Signal(str, str)              # title, body (system notification)
+
+
+state = AppState()

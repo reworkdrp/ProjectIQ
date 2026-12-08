@@ -1,0 +1,466 @@
+"""Settings: appearance, connected apps, hardware, library locations, storage, notifications, updates, AI,
+account & subscription."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import ssl
+import urllib.request
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+                               QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QApplication)
+
+from ... import __version__
+from ...core import ai
+from ...core.analysis import hardware
+from ...core.apps import detect_apps, set_app_path
+from ...core.db import get_db
+from ...core.hardware import primary_gpu
+from ...core.licensing import get_license
+from ...core.paths import data_dir, optimised_dir, thumbs_dir
+from ...core.findings import fmt_bytes
+from ...core import library as lib
+from .. import icons, theme
+from ..state import state
+from ..theme import ACCENTS, APP_COLORS, APP_LABELS, C
+from ..widgets import (Card, IconBadge, IconLabel, Pill, button, card_header, clear_layout, hbox, label, run_bg,
+                       scroll, vbox, ago)
+
+SECTIONS = [("appearance", "Appearance", "palette"), ("apps", "Connected apps", "link"),
+            ("hardware", "Hardware profile", "cpu"), ("library", "Library locations", "folder"),
+            ("storage", "Storage", "disk"), ("notifications", "Notifications", "bell"),
+            ("updates", "Updates", "download"), ("ai", "AI", "sparkle"),
+            ("account", "Account & subscription", "user")]
+
+
+def _dir_size(p: Path) -> int:
+    total = 0
+    if p.exists():
+        for root, _, files in os.walk(p):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+    return total
+
+
+class SettingsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        nav = QFrame()
+        nav.setStyleSheet(f"QFrame{{background:{C['bg']};border-right:1px solid {C['border']};}}")
+        nav.setFixedWidth(240)
+        nl = QVBoxLayout(nav)
+        nl.setContentsMargins(14, 28, 14, 14)
+        nl.setSpacing(2)
+        nl.addWidget(label("Settings", "H1"))
+        nl.addSpacing(14)
+        self.group = QButtonGroup(self)
+        self.btns = {}
+        for key, text, ic in SECTIONS:
+            b = QPushButton("  " + text.replace("&", "&&"))
+            b.setObjectName("ListItem")
+            b.setCheckable(True)
+            b.setIcon(icons.icon(ic, C["text3"], C["text"]))
+            b.setIconSize(icons.qsize(16))
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=key: self.show_section(k))
+            self.group.addButton(b)
+            self.btns[key] = b
+            nl.addWidget(b)
+        nl.addStretch(1)
+        nl.addWidget(label(f"ProjectIQ {__version__}", "Faint"))
+        root.addWidget(nav)
+        self.body_w = QWidget()
+        self.body = QVBoxLayout(self.body_w)
+        self.body.setContentsMargins(36, 30, 36, 36)
+        self.body.setSpacing(16)
+        root.addWidget(scroll(self.body_w), 1)
+        self.section = "appearance"
+        state.license_changed.connect(lambda: self.section == "account" and self.show_section("account"))
+        self.show_section("appearance")
+
+    def on_show(self):
+        self.show_section(self.section)
+
+    def show_section(self, key: str):
+        self.section = key
+        self.btns[key].setChecked(True)
+        clear_layout(self.body)
+        getattr(self, f"_s_{key}")()
+        self.body.addStretch(1)
+
+    def _title(self, t, sub):
+        self.body.addLayout(vbox(label(t, "H1"), label(sub, "Muted"), spacing=4))
+
+    # ------------------------------------------------------------------ appearance
+    def _s_appearance(self):
+        db = get_db()
+        self._title("Appearance", "Make ProjectIQ feel like yours")
+        c = Card(padding=20)
+        c.lay.addLayout(card_header("Accent colour", "Used sparingly for focus, progress and primary actions"))
+        row = hbox(spacing=10)
+        cur = db.get_setting("appearance.accent", "Iris")
+        for name, col in ACCENTS.items():
+            b = QPushButton(name)
+            b.setCheckable(True)
+            b.setChecked(name == cur)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(f"QPushButton{{border:1px solid {col if name == cur else C['border2']};border-radius:8px;"
+                            f"padding:8px 14px;background:{theme.rgba(col, 0.12 if name == cur else 0.0)};}}"
+                            "")
+            b.setIcon(icons.icon("sphere", col))
+            b.clicked.connect(lambda _=False, n=name: self._set_accent(n))
+            row.addWidget(b)
+        row.addStretch(1)
+        c.lay.addLayout(row)
+        self.body.addWidget(c)
+        c2 = Card(padding=20)
+        c2.lay.addLayout(card_header("Motion & behaviour"))
+        anim = QCheckBox("Smooth transitions and animations")
+        anim.setChecked(db.get_setting("appearance.animations", True))
+        anim.toggled.connect(lambda v: db.set_setting("appearance.animations", v))
+        c2.lay.addWidget(anim)
+        start = QComboBox()
+        start.addItems(["Dashboard", "Analyse", "Library", "Insights"])
+        start.setCurrentText(db.get_setting("appearance.start_page", "Dashboard"))
+        start.currentTextChanged.connect(lambda v: db.set_setting("appearance.start_page", v))
+        c2.lay.addLayout(hbox(label("Open on start"), None, start))
+        self.body.addWidget(c2)
+
+    def _set_accent(self, name):
+        get_db().set_setting("appearance.accent", name)
+        theme.set_accent(name)
+        from ..app import apply_style
+        apply_style(QApplication.instance())
+        icons.pixmap.cache_clear()
+        state.settings_changed.emit()
+        self.show_section("appearance")
+        state.toast.emit(f"Accent set to {name}. Some icons update after restart.", "good")
+
+    # ------------------------------------------------------------------ apps
+    def _s_apps(self):
+        self._title("Connected apps", "ProjectIQ detects installed versions automatically. You can also point it to "
+                                      "an executable manually.")
+        apps = detect_apps()
+        db = get_db()
+        for key in ("blender", "resolve", "aftereffects"):
+            a = apps[key]
+            c = Card(padding=18)
+            status = Pill("Connected" if a["installed"] else "Not found", C["good"] if a["installed"] else C["text3"])
+            c.lay.addLayout(hbox(IconBadge(key, APP_COLORS[key], 38, 20),
+                                 vbox(label(APP_LABELS[key], "H2"),
+                                      label(a["path"] or "Not detected on this PC", "Mono", sel=True), spacing=3),
+                                 None, status, spacing=12))
+            how = {"blender": "Analyses .blend files in a background Blender process (factory settings, scripts "
+                              "disabled). Required for Blender analysis, Fix and Scene Doctor.",
+                   "resolve": ".drp exports are analysed without Resolve. For live analysis of the open project, "
+                              "Resolve Studio with External scripting set to Local is required.",
+                   "aftereffects": ".aep/.aepx files are analysed without After Effects. Fix uses After Effects "
+                                   "to create the optimised copy. For exact data run ProjectIQ_Export.jsx."}[key]
+            c.lay.addWidget(label(how, "Faint", wrap=True))
+            if len(a["candidates"]) > 1:
+                c.lay.addWidget(label("Other versions found: " + ", ".join(x["version"] or x["path"]
+                                                                           for x in a["candidates"][1:]), "Faint", wrap=True))
+            row = hbox(spacing=8)
+            row.addWidget(button("Locate executable…", icon_name="folder",
+                                 on_click=lambda _=False, k=key: self._locate(k)))
+            if a["manual"]:
+                row.addWidget(button("Use auto-detect", "Ghost", "refresh",
+                                     on_click=lambda _=False, k=key: (set_app_path(k, None), state.apps_changed.emit(),
+                                                                      self.show_section("apps"))))
+            en = QCheckBox("Enable integration")
+            en.setChecked(a["enabled"])
+            en.toggled.connect(lambda v, k=key: (db.set_setting(f"app_enabled.{k}", v), state.apps_changed.emit()))
+            row.addStretch(1)
+            row.addWidget(en)
+            if key == "aftereffects":
+                row.insertWidget(1, button("Save export script…", "Ghost", "download", on_click=self._save_jsx))
+            c.lay.addLayout(row)
+            self.body.addWidget(c)
+
+    def _locate(self, key):
+        filt = "Applications (*.exe)" if os.name == "nt" else "All files (*)"
+        f, _ = QFileDialog.getOpenFileName(self, f"Locate {APP_LABELS[key]}", "C:/Program Files" if os.name == "nt" else "/", filt)
+        if f:
+            set_app_path(key, f)
+            state.apps_changed.emit()
+            self.show_section("apps")
+
+    def _save_jsx(self):
+        from ...core.paths import integration_script
+        f, _ = QFileDialog.getSaveFileName(self, "Save After Effects export script",
+                                           str(Path.home() / "Documents" / "ProjectIQ_Export.jsx"), "Script (*.jsx)")
+        if f:
+            shutil.copy(integration_script("aftereffects", "ProjectIQ_Export.jsx"), f)
+            state.toast.emit("Script saved. In After Effects: File › Scripts › Run Script File.", "good")
+
+    # ------------------------------------------------------------------ hardware
+    def _s_hardware(self):
+        self._title("Hardware profile", "Used to decide whether a project is limited by GPU memory, system RAM or "
+                                        "compute. Predictions are estimates unless benchmarked.")
+        hw, _ = hardware()
+        c = Card(padding=20)
+        gpu = primary_gpu(hw)
+        for ic, k, v in (("cpu", "Processor", f"{hw.get('cpu')} · {hw.get('cpu_cores')} cores / {hw.get('cpu_threads')} threads"),
+                         ("gpu", "Graphics", ", ".join(f"{g['name']} · {g['vram_gb']:.0f} GB" if g.get("vram_gb") else g["name"]
+                                                       for g in hw.get("gpus", [])) or "No GPU detected"),
+                         ("memory", "Memory", f"{hw.get('ram_gb')} GB ({hw.get('ram_available_gb')} GB available)"),
+                         ("disk", "Storage", " · ".join(f"{s['mount']} {s['free_gb']:.0f} GB free of {s['total_gb']:.0f}"
+                                                        for s in hw.get("storage", [])) or "—"),
+                         ("settings", "System", hw.get("os", ""))):
+            c.lay.addLayout(hbox(IconLabel(ic, C["text3"], 17), label(k, "Muted"), None,
+                                 label(v, wrap=True, sel=True), spacing=10))
+        self.body.addWidget(c)
+        db = get_db()
+        c2 = Card(padding=20)
+        c2.lay.addLayout(card_header("Overrides", "Correct values ProjectIQ couldn't detect (for example VRAM on some "
+                                                  "AMD/Intel drivers)"))
+        vram = QLineEdit(str(db.get_setting("hw.vram_override", "") or ""))
+        vram.setPlaceholderText(f"Detected: {gpu['vram_gb'] if gpu else 0} GB")
+        vram.setMaximumWidth(180)
+
+        def save_vram():
+            try:
+                val = float(vram.text()) if vram.text().strip() else None
+            except ValueError:
+                return
+            db.set_setting("hw.vram_override", val)
+            hardware(refresh=True)
+            state.toast.emit("Hardware override saved", "good")
+        vram.editingFinished.connect(save_vram)
+        c2.lay.addLayout(hbox(label("GPU memory (GB)"), None, vram))
+        c2.lay.addLayout(hbox(None, button("Re-detect hardware", icon_name="refresh",
+                                           on_click=lambda: (hardware(refresh=True), self.show_section("hardware")))))
+        self.body.addWidget(c2)
+
+    # ------------------------------------------------------------------ library
+    def _s_library(self):
+        self._title("Library locations", "Folders are indexed in place. ProjectIQ never moves or changes your files.")
+        c = Card(padding=18)
+        roots = get_db().query("SELECT * FROM library_roots ORDER BY path")
+        if not roots:
+            c.lay.addWidget(label("No folders yet.", "Muted"))
+        for r in roots:
+            n = get_db().one("SELECT COUNT(*) n FROM assets WHERE root_id=?", (r["id"],))["n"]
+            c.lay.addLayout(hbox(IconLabel("folder", C["text3"], 17),
+                                 vbox(label(r["path"], "H3"), label(f"{n:,} assets · last scan {ago(r['last_scan'])}",
+                                                                    "Faint"), spacing=1), None,
+                                 button("Remove", "Ghost", "x", on_click=lambda _=False, rid=r["id"]: (
+                                     lib.remove_root(rid), state.library_changed.emit(), self.show_section("library"))),
+                                 spacing=10))
+        c.lay.addLayout(hbox(button("Add folder…", "Primary", "folder-plus", on_click=self._add_root), None))
+        self.body.addWidget(c)
+
+    def _add_root(self):
+        d = QFileDialog.getExistingDirectory(self, "Add a library folder")
+        if d:
+            rid = lib.add_root(d)
+            self.window().go("library")
+            self.window().pages["library"].scan(rid)
+
+    # ------------------------------------------------------------------ storage
+    def _s_storage(self):
+        self._title("Storage", "Where ProjectIQ keeps its data")
+        dd = data_dir()
+        items = [("Database & reports", dd / "projectiq.db", None),
+                 ("Thumbnail cache", thumbs_dir(), "thumbs"),
+                 ("Scene Doctor previews", dd / "previews", "previews"),
+                 ("Optimised copies", optimised_dir(), None)]
+        c = Card(padding=18)
+        for name, path, clear in items:
+            size = path.stat().st_size if path.is_file() else _dir_size(path)
+            row = hbox(IconLabel("disk", C["text3"], 16), vbox(label(name, "H3"), label(str(path), "Faint"), spacing=1),
+                       None, label(fmt_bytes(size), "Muted"), spacing=10)
+            row.addWidget(button("Open", "Ghost", "external",
+                                 on_click=lambda _=False, p=path: QDesktopServices.openUrl(
+                                     QUrl.fromLocalFile(str(p if p.is_dir() else p.parent)))))
+            if clear:
+                row.addWidget(button("Clear", "Ghost", "trash", on_click=lambda _=False, p=path, k=clear: self._clear(p, k)))
+            c.lay.addLayout(row)
+        self.body.addWidget(c)
+        c2 = Card(padding=18)
+        c2.lay.addLayout(card_header("Reset", "Deletes ProjectIQ's own data (reports, library index, settings). Your "
+                                              "projects, assets and optimised copies are not touched."))
+        c2.lay.addLayout(hbox(button("Reset ProjectIQ data…", icon_name="trash", on_click=self._reset), None))
+        self.body.addWidget(c2)
+
+    def _clear(self, p: Path, kind: str):
+        shutil.rmtree(p, ignore_errors=True)
+        p.mkdir(parents=True, exist_ok=True)
+        if kind == "thumbs":
+            get_db().execute("UPDATE assets SET thumb=NULL, mtime=0")
+            state.toast.emit("Thumbnail cache cleared. Rescan folders to rebuild thumbnails.", "good")
+        self.show_section("storage")
+
+    def _reset(self):
+        if QMessageBox.question(self, "Reset ProjectIQ", "Delete all reports, library index and settings?\n"
+                                                         "This can't be undone.") != QMessageBox.Yes:
+            return
+        db = get_db()
+        for t in ("collection_assets", "collections", "assets", "library_roots", "optimisations", "reports",
+                  "projects", "hardware_profiles"):
+            db.execute(f"DELETE FROM {t}")
+        keep = {"trial_started", "license_key"}
+        for r in db.query("SELECT key FROM settings"):
+            if r["key"] not in keep:
+                db.execute("DELETE FROM settings WHERE key=?", (r["key"],))
+        state.reports_changed.emit()
+        state.library_changed.emit()
+        state.toast.emit("ProjectIQ data reset", "good")
+        self.show_section("storage")
+
+    # ------------------------------------------------------------------ notifications
+    def _s_notifications(self):
+        db = get_db()
+        self._title("Notifications", "Long analyses, scans and optimisations can notify you when they finish")
+        c = Card(padding=18)
+        for key, text, default in (("notifications.enabled", "Show a Windows notification when background work "
+                                                              "finishes while ProjectIQ is in the background", True),
+                                   ("notifications.toasts", "Show in-app confirmations", True)):
+            cb = QCheckBox(text)
+            cb.setChecked(db.get_setting(key, default))
+            cb.toggled.connect(lambda v, k=key: db.set_setting(k, v))
+            c.lay.addWidget(cb)
+        c.lay.addLayout(hbox(button("Send a test notification", icon_name="bell",
+                                    on_click=lambda: self.window().tray and self.window().tray.showMessage(
+                                        "ProjectIQ", "Notifications are working.")), None))
+        self.body.addWidget(c)
+
+    # ------------------------------------------------------------------ updates
+    def _s_updates(self):
+        db = get_db()
+        self._title("Updates", f"You're running ProjectIQ {__version__}")
+        c = Card(padding=18)
+        auto = QCheckBox("Check for updates on start")
+        auto.setChecked(db.get_setting("updates.auto", True))
+        auto.toggled.connect(lambda v: db.set_setting("updates.auto", v))
+        c.lay.addWidget(auto)
+        feed = QLineEdit(db.get_setting("updates.feed_url", "") or "")
+        feed.setPlaceholderText("Update feed URL (JSON: {\"version\", \"url\", \"notes\"})")
+        feed.editingFinished.connect(lambda: db.set_setting("updates.feed_url", feed.text().strip()))
+        c.lay.addLayout(hbox(label("Update channel"), feed, spacing=10))
+        self.upd_lbl = label("", "Muted", wrap=True)
+        c.lay.addLayout(hbox(button("Check now", icon_name="refresh", on_click=self.check_updates), None))
+        c.lay.addWidget(self.upd_lbl)
+        self.body.addWidget(c)
+
+    def check_updates(self, silent: bool = False):
+        url = get_db().get_setting("updates.feed_url", "") or ""
+        if not url:
+            if not silent:
+                self.upd_lbl.setText("No update channel is configured yet. You're on the latest local build.")
+            return
+
+        def job(progress, cancel):
+            with urllib.request.urlopen(url, timeout=10, context=ssl.create_default_context()) as r:
+                return json.loads(r.read())
+
+        def done(j):
+            latest = str(j.get("version", ""))
+            newer = tuple(int(x) for x in latest.split(".") if x.isdigit()) > \
+                tuple(int(x) for x in __version__.split("."))
+            if newer:
+                msg = f"ProjectIQ {latest} is available. {j.get('notes', '')}"
+                if not silent:
+                    self.upd_lbl.setText(msg)
+                if QMessageBox.question(self, "Update available", msg + "\n\nDownload now?") == QMessageBox.Yes:
+                    QDesktopServices.openUrl(QUrl(j.get("url", "")))
+            elif not silent:
+                self.upd_lbl.setText("You're up to date.")
+
+        def fail(msg):
+            if not silent:
+                self.upd_lbl.setText(f"Couldn't check for updates: {msg.splitlines()[0]}")
+        run_bg(job, done, fail)
+
+    # ------------------------------------------------------------------ AI
+    def _s_ai(self):
+        db = get_db()
+        self._title("AI", "Optional written critiques for Scene Doctor. Visual inspection works without this.")
+        c = Card(padding=18)
+        c.lay.addWidget(label("Scene Doctor can send the analysis summary and the preview image to an AI model for a "
+                              "detailed critique. Nothing is sent unless you add a key and click “Ask AI”.",
+                              "Faint", wrap=True))
+        key = QLineEdit(db.get_setting("ai.anthropic_key", "") or "")
+        key.setEchoMode(QLineEdit.Password)
+        key.setPlaceholderText("Anthropic API key (sk-ant-…)")
+        key.editingFinished.connect(lambda: db.set_setting("ai.anthropic_key", key.text().strip()))
+        model = QLineEdit(db.get_setting("ai.model", ai.DEFAULT_MODEL) or ai.DEFAULT_MODEL)
+        model.editingFinished.connect(lambda: db.set_setting("ai.model", model.text().strip() or ai.DEFAULT_MODEL))
+        c.lay.addLayout(hbox(label("API key"), key, spacing=10))
+        c.lay.addLayout(hbox(label("Model"), model, spacing=10))
+        c.lay.addWidget(label("Keys are stored locally on this PC in ProjectIQ's database.", "Faint"))
+        self.body.addWidget(c)
+
+    # ------------------------------------------------------------------ account
+    def _s_account(self):
+        db = get_db()
+        lic = get_license()
+        self._title("Account & subscription", lic.describe())
+        c = Card(padding=20)
+        c.lay.addLayout(card_header("Profile", "Stored locally"))
+        name = QLineEdit(db.get_setting("account.name", "") or "")
+        name.setPlaceholderText("Your name")
+        name.editingFinished.connect(lambda: db.set_setting("account.name", name.text().strip()))
+        email = QLineEdit(db.get_setting("account.email", "") or "")
+        email.setPlaceholderText("you@studio.com")
+        email.editingFinished.connect(lambda: db.set_setting("account.email", email.text().strip()))
+        c.lay.addLayout(hbox(label("Name"), name, spacing=10))
+        c.lay.addLayout(hbox(label("Email"), email, spacing=10))
+        self.body.addWidget(c)
+
+        plan = lic.plan
+        c2 = Card(padding=20)
+        c2.lay.addLayout(hbox(IconBadge("crown", C["accent"], 40, 21),
+                              vbox(label({"pro": "ProjectIQ Pro", "trial": "Pro trial", "free": "Free plan"}[plan], "H2"),
+                                   label(lic.describe(), "Faint"), spacing=2), None,
+                              Pill("Active" if plan != "free" else "Free", C["good"] if plan != "free" else C["text3"]),
+                              spacing=12))
+        grid = vbox(spacing=6)
+        for feat, free, pro in (("Project analysis & hardware-aware reports", True, True),
+                                ("Creative recommendations (Enhance)", True, True),
+                                ("Library, tags, collections, duplicates, dependencies", True, True),
+                                ("Insights & history", True, True),
+                                ("Single safe fix per optimised copy", True, True),
+                                ("Smart Optimizer — combined fixes + before/after renders", False, True),
+                                ("AI Scene Doctor — visual inspection & AI critique", False, True)):
+            grid.addLayout(hbox(label(feat), None,
+                                IconLabel("check" if free else "x", C["good"] if free else C["text3"], 15), 40,
+                                IconLabel("check", C["good"], 15), spacing=8))
+        c2.lay.addLayout(hbox(None, label("Free", "Faint"), 30, label("Pro", "Faint"), spacing=0))
+        c2.lay.addLayout(grid)
+        self.body.addWidget(c2)
+
+        c3 = Card(padding=20)
+        c3.lay.addLayout(card_header("Licence key"))
+        if plan == "pro":
+            c3.lay.addLayout(hbox(label("Pro is active on this PC."), None,
+                                  button("Deactivate", "Ghost", on_click=lambda: (lic.deactivate(),
+                                                                                  state.license_changed.emit()))))
+        else:
+            key = QLineEdit()
+            key.setPlaceholderText("PIQ-…")
+            msg = label("", "Faint", wrap=True)
+
+            def activate():
+                ok, text = lic.activate(key.text())
+                msg.setText(text)
+                if ok:
+                    state.license_changed.emit()
+                    state.toast.emit(text, "good")
+            c3.lay.addLayout(hbox(key, button("Activate", "Primary", on_click=activate), spacing=8))
+            c3.lay.addWidget(msg)
+            store = db.get_setting("store.url", "")
+            if store:
+                c3.lay.addLayout(hbox(button("Get ProjectIQ Pro", icon_name="external",
+                                             on_click=lambda: QDesktopServices.openUrl(QUrl(store))), None))
+        self.body.addWidget(c3)

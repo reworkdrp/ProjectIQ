@@ -1,0 +1,151 @@
+"""Hardware profiling: CPU, GPU(s) + VRAM, RAM and storage.
+
+Every external probe runs hidden (no console window) and fails soft.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+try:
+    import psutil
+except ImportError:  # pragma: no cover
+    psutil = None
+
+GB = 1024 ** 3
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+def _run(cmd: list[str], timeout: float = 6.0) -> str:
+    try:
+        out = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout,
+            creationflags=_NO_WINDOW, errors="replace",
+        )
+        return out.stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _cpu_name() -> str:
+    if sys.platform == "win32":
+        try:
+            import winreg
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                 r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+            return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+        except OSError:
+            pass
+    if Path("/proc/cpuinfo").exists():
+        for line in Path("/proc/cpuinfo").read_text(errors="ignore").splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    return platform.processor() or "Unknown CPU"
+
+
+def _gpus() -> list[dict]:
+    gpus: list[dict] = []
+    # NVIDIA: exact VRAM via nvidia-smi
+    smi = shutil.which("nvidia-smi")
+    if not smi and sys.platform == "win32":
+        cand = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        smi = str(cand) if cand.exists() else None
+    if smi:
+        out = _run([smi, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"])
+        for line in out.strip().splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 2:
+                try:
+                    vram = float(parts[1]) / 1024
+                except ValueError:
+                    vram = 0
+                gpus.append({"name": parts[0], "vram_gb": round(vram, 1), "vendor": "NVIDIA",
+                             "driver": parts[2] if len(parts) > 2 else "", "cuda": True})
+    if sys.platform == "win32":
+        # Registry gives 64-bit VRAM (WMI AdapterRAM caps at 4 GB)
+        try:
+            import winreg
+            base = r"SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+            root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base)
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(root, i)
+                except OSError:
+                    break
+                i += 1
+                if not sub.isdigit():
+                    continue
+                try:
+                    k = winreg.OpenKey(root, sub)
+                    name = str(winreg.QueryValueEx(k, "DriverDesc")[0])
+                    try:
+                        mem = int(winreg.QueryValueEx(k, "HardwareInformation.qwMemorySize")[0])
+                    except OSError:
+                        mem = 0
+                except OSError:
+                    continue
+                if any(g["name"] == name for g in gpus) or "Basic Display" in name or "Virtual" in name:
+                    continue
+                vendor = ("NVIDIA" if "NVIDIA" in name.upper() else "AMD" if ("AMD" in name.upper() or "RADEON" in name.upper())
+                          else "Intel" if "INTEL" in name.upper() else "Other")
+                gpus.append({"name": name, "vram_gb": round(mem / GB, 1) if mem else 0,
+                             "vendor": vendor, "driver": "", "cuda": vendor == "NVIDIA"})
+        except OSError:
+            pass
+    elif not gpus and shutil.which("lspci"):
+        for line in _run(["lspci"]).splitlines():
+            if "VGA" in line or "3D controller" in line:
+                gpus.append({"name": line.split(":", 2)[-1].strip(), "vram_gb": 0,
+                             "vendor": "Other", "driver": "", "cuda": False})
+    return gpus
+
+
+def _storage() -> list[dict]:
+    drives = []
+    if psutil is None:
+        return drives
+    for part in psutil.disk_partitions(all=False):
+        if "cdrom" in part.opts or not part.fstype:
+            continue
+        try:
+            u = psutil.disk_usage(part.mountpoint)
+        except (PermissionError, OSError):
+            continue
+        drives.append({
+            "mount": part.mountpoint, "fs": part.fstype,
+            "total_gb": round(u.total / GB, 1), "free_gb": round(u.free / GB, 1),
+        })
+    return drives[:8]
+
+
+def detect_hardware() -> dict:
+    ram_total = psutil.virtual_memory().total / GB if psutil else 0
+    ram_avail = psutil.virtual_memory().available / GB if psutil else 0
+    profile = {
+        "os": f"{platform.system()} {platform.release()}",
+        "cpu": _cpu_name(),
+        "cpu_cores": psutil.cpu_count(logical=False) if psutil else os.cpu_count(),
+        "cpu_threads": psutil.cpu_count(logical=True) if psutil else os.cpu_count(),
+        "ram_gb": round(ram_total, 1),
+        "ram_available_gb": round(ram_avail, 1),
+        "gpus": _gpus(),
+        "storage": _storage(),
+    }
+    fp_src = json.dumps({k: profile[k] for k in ("cpu", "cpu_threads", "ram_gb")}) + \
+        json.dumps([(g["name"], g["vram_gb"]) for g in profile["gpus"]])
+    profile["fingerprint"] = hashlib.sha1(fp_src.encode()).hexdigest()[:16]
+    return profile
+
+
+def primary_gpu(profile: dict) -> dict | None:
+    gpus = profile.get("gpus") or []
+    if not gpus:
+        return None
+    return max(gpus, key=lambda g: (g.get("vram_gb") or 0, g.get("vendor") == "NVIDIA"))

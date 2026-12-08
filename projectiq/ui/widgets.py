@@ -1,0 +1,672 @@
+"""Reusable, hand-drawn widgets: cards, stat tiles, health ring, charts, badges, workers."""
+from __future__ import annotations
+
+import math
+import threading
+import time
+import traceback
+from typing import Callable
+
+from PySide6.QtCore import (QEasingCurve, QObject, QPointF, QPropertyAnimation, QRectF, QRunnable, Qt,
+                            QThreadPool, Signal, Property, QTimer)
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QLinearGradient, QBrush
+from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+                               QVBoxLayout, QWidget, QScrollArea, QGridLayout, QLayout)
+
+from . import icons
+from .theme import C, SEV_COLORS, health_color, rgba
+
+
+# ============================================================ background work
+class WorkerSignals(QObject):
+    progress = Signal(int, str)
+    done = Signal(object)
+    failed = Signal(str)
+
+
+class Worker(QRunnable):
+    """Runs fn(progress, cancel) on the thread pool. Signals are delivered on the GUI thread."""
+
+    def __init__(self, fn: Callable, *args, **kwargs):
+        super().__init__()
+        self.fn, self.args, self.kwargs = fn, args, kwargs
+        self.signals = WorkerSignals()
+        self.cancel = threading.Event()
+        self.setAutoDelete(True)
+
+    def run(self):
+        try:
+            res = self.fn(*self.args, progress=lambda v, m="": self.signals.progress.emit(int(v), m),
+                          cancel=self.cancel, **self.kwargs)
+            self.signals.done.emit(res)
+        except Exception as exc:  # surfaced to the user, never crashes the UI
+            msg = str(exc) or exc.__class__.__name__
+            if not isinstance(exc, RuntimeError):
+                msg += "\n\n" + traceback.format_exc(limit=3)
+            self.signals.failed.emit(msg)
+
+
+def run_bg(fn: Callable, on_done=None, on_fail=None, on_progress=None, *args, **kwargs) -> Worker:
+    w = Worker(fn, *args, **kwargs)
+    if on_done:
+        w.signals.done.connect(on_done)
+    if on_fail:
+        w.signals.failed.connect(on_fail)
+    if on_progress:
+        w.signals.progress.connect(on_progress)
+    QThreadPool.globalInstance().start(w)
+    return w
+
+
+# ============================================================ layout helpers
+def vbox(*widgets, spacing: int = 8, margins=(0, 0, 0, 0)) -> QVBoxLayout:
+    l = QVBoxLayout()
+    l.setSpacing(spacing)
+    l.setContentsMargins(*margins)
+    for w in widgets:
+        _add(l, w)
+    return l
+
+
+def hbox(*widgets, spacing: int = 8, margins=(0, 0, 0, 0)) -> QHBoxLayout:
+    l = QHBoxLayout()
+    l.setSpacing(spacing)
+    l.setContentsMargins(*margins)
+    for w in widgets:
+        _add(l, w)
+    return l
+
+
+def _add(l, w):
+    if w is None:
+        l.addStretch(1)
+    elif isinstance(w, int):
+        l.addSpacing(w)
+    elif isinstance(w, QLayout):
+        l.addLayout(w)
+    else:
+        l.addWidget(w)
+
+
+def label(text: str = "", obj: str | None = None, wrap: bool = False, sel: bool = False) -> QLabel:
+    lb = QLabel(text)
+    if obj:
+        lb.setObjectName(obj)
+    lb.setWordWrap(wrap)
+    if sel:
+        lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return lb
+
+
+def button(text: str, obj: str | None = None, icon_name: str | None = None, color: str | None = None,
+           on_click=None, tip: str | None = None) -> QPushButton:
+    b = QPushButton(text.replace("&", "&&"))
+    if obj:
+        b.setObjectName(obj)
+    if icon_name:
+        b.setIcon(icons.icon(icon_name, color or ("#0E0F11" if obj == "Primary" else C["text2"])))
+        b.setIconSize(icons.qsize(16))
+    if on_click:
+        b.clicked.connect(on_click)
+    if tip:
+        b.setToolTip(tip)
+    b.setCursor(Qt.PointingHandCursor)
+    return b
+
+
+def divider() -> QFrame:
+    f = QFrame()
+    f.setObjectName("Divider")
+    return f
+
+
+def clear_layout(layout):
+    while layout.count():
+        item = layout.takeAt(0)
+        w = item.widget()
+        if w is not None:
+            w.deleteLater()
+        elif item.layout() is not None:
+            clear_layout(item.layout())
+
+
+class Card(QFrame):
+    def __init__(self, parent=None, padding: int = 18, spacing: int = 12, hover: bool = False):
+        super().__init__(parent)
+        self.setObjectName("Card")
+        if hover:
+            self.setProperty("hover", "true")
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(padding, padding, padding, padding)
+        self.lay.setSpacing(spacing)
+
+    def add(self, *ws):
+        for w in ws:
+            _add(self.lay, w)
+        return self
+
+
+class ClickCard(Card):
+    clicked = Signal()
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, hover=True, **k)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
+def card_header(title: str, sub: str | None = None, right: QWidget | None = None) -> QHBoxLayout:
+    t = label(title, "H2")
+    col = vbox(t, spacing=2)
+    if sub:
+        col.addWidget(label(sub, "Faint"))
+    h = hbox(col, None, right)
+    h.setAlignment(Qt.AlignTop)
+    return h
+
+
+class IconLabel(QLabel):
+    def __init__(self, name: str, color: str = C["text2"], size: int = 18):
+        super().__init__()
+        self.setPixmap(icons.pixmap(name, color, size))
+        self.setFixedSize(size, size)
+
+
+class IconBadge(QWidget):
+    """Rounded-square tinted icon tile."""
+
+    def __init__(self, name: str, color: str, size: int = 34, icon_size: int = 18):
+        super().__init__()
+        self.name, self.color, self.s, self.isz = name, color, size, icon_size
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        c = QColor(self.color)
+        c.setAlphaF(0.13)
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(0, 0, self.s, self.s), 8, 8)
+        pm = icons.pixmap(self.name, self.color, self.isz)
+        o = (self.s - self.isz) / 2
+        p.drawPixmap(QPointF(o, o), pm)
+
+
+class Pill(QLabel):
+    def __init__(self, text: str, color: str = C["text2"], filled: bool = True):
+        super().__init__(text)
+        bg = rgba(color, 0.14) if filled else "transparent"
+        self.setStyleSheet(f"QLabel{{background:{bg};color:{color};border:1px solid {rgba(color, 0.28)};"
+                           f"border-radius:9px;padding:1px 8px;font-size:11px;font-weight:600;}}")
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+
+def severity_pill(sev: str) -> Pill:
+    return Pill({"critical": "Critical", "warning": "Warning", "info": "Info", "good": "Good"}.get(sev, sev),
+                SEV_COLORS.get(sev, C["text2"]))
+
+
+class StatTile(Card):
+    def __init__(self, label_text: str, value: str, sub: str = "", icon_name: str | None = None,
+                 color: str | None = None):
+        super().__init__(padding=16, spacing=4)
+        top = hbox(label(label_text.upper(), "StatLabel"), None)
+        if icon_name:
+            top.addWidget(IconLabel(icon_name, color or C["text3"], 15))
+        self.lay.addLayout(top)
+        self.value = label(value, "StatValue")
+        if color:
+            self.value.setStyleSheet(f"color:{color}")
+        self.lay.addWidget(self.value)
+        self.sub = label(sub or " ", "Faint")
+        self.lay.addWidget(self.sub)
+
+    def set(self, value: str, sub: str = ""):
+        self.value.setText(value)
+        self.sub.setText(sub or " ")
+
+
+# ============================================================ health ring
+class HealthRing(QWidget):
+    def __init__(self, size: int = 88, thickness: float = 7, show_label: bool = True):
+        super().__init__()
+        self._value = 0.0
+        self.target = None
+        self.s, self.t, self.show_label = size, thickness, show_label
+        self.setFixedSize(size, size)
+        self.anim = QPropertyAnimation(self, b"value", self)
+        self.anim.setDuration(700)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def get_value(self):
+        return self._value
+
+    def set_value(self, v):
+        self._value = v
+        self.update()
+
+    value = Property(float, get_value, set_value)
+
+    def setHealth(self, h: int | None, animate: bool = True):
+        self.target = h
+        if h is None:
+            self._value = 0
+            self.update()
+            return
+        if animate:
+            self.anim.stop()
+            self.anim.setStartValue(0.0)
+            self.anim.setEndValue(float(h))
+            self.anim.start()
+        else:
+            self.set_value(float(h))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.t / 2 + 1, self.t / 2 + 1, self.s - self.t - 2, self.s - self.t - 2)
+        pen = QPen(QColor(C["surface3"]), self.t, Qt.SolidLine, Qt.RoundCap)
+        p.setPen(pen)
+        p.drawEllipse(r)
+        col = QColor(health_color(self.target))
+        pen.setColor(col)
+        p.setPen(pen)
+        if self.target is not None:
+            p.drawArc(r, 90 * 16, int(-self._value / 100 * 360 * 16))
+        if self.show_label:
+            p.setPen(QColor(C["text"]))
+            f = QFont(self.font())
+            f.setPixelSize(int(self.s * 0.28))
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+            txt = "—" if self.target is None else f"{int(round(self._value))}"
+            p.drawText(self.rect().adjusted(0, -int(self.s * 0.06), 0, 0), Qt.AlignCenter, txt)
+            f.setPixelSize(max(9, int(self.s * 0.11)))
+            f.setWeight(QFont.Medium)
+            p.setFont(f)
+            p.setPen(QColor(C["text3"]))
+            if self.s >= 70:
+                p.drawText(self.rect().adjusted(0, int(self.s * 0.36), 0, 0), Qt.AlignCenter, "HEALTH")
+
+
+# ============================================================ charts
+class LineChart(QWidget):
+    """Minimal line/area chart. series: list of (name, color, [values]); labels: x labels."""
+
+    def __init__(self, height: int = 180, y_max: float | None = 100, y_suffix: str = ""):
+        super().__init__()
+        self.series: list = []
+        self.labels: list[str] = []
+        self.y_max, self.y_suffix = y_max, y_suffix
+        self.setMinimumHeight(height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.hover = None
+        self.setMouseTracking(True)
+
+    def setData(self, series, labels):
+        self.series, self.labels = series, labels
+        self.update()
+
+    def _geom(self):
+        return QRectF(36, 12, self.width() - 48, self.height() - 40)
+
+    def mouseMoveEvent(self, e):
+        n = max((len(s[2]) for s in self.series), default=0)
+        if n < 1:
+            return
+        g = self._geom()
+        x = e.position().x()
+        i = round((x - g.left()) / max(1, g.width()) * max(1, n - 1)) if n > 1 else 0
+        self.hover = max(0, min(n - 1, i))
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = None
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        g = self._geom()
+        vals = [v for s in self.series for v in s[2] if v is not None]
+        ymax = self.y_max or (max(vals) * 1.15 if vals else 1) or 1
+        f = QFont(self.font())
+        f.setPixelSize(10)
+        p.setFont(f)
+        for k in range(5):
+            y = g.bottom() - g.height() * k / 4
+            p.setPen(QPen(QColor(C["border"]), 1, Qt.SolidLine if k == 0 else Qt.DotLine))
+            p.drawLine(QPointF(g.left(), y), QPointF(g.right(), y))
+            p.setPen(QColor(C["text3"]))
+            v = ymax * k / 4
+            p.drawText(QRectF(0, y - 7, 30, 14), Qt.AlignRight | Qt.AlignVCenter,
+                       f"{v:.0f}" if ymax >= 10 else f"{v:.1f}")
+        if not vals:
+            p.setPen(QColor(C["text3"]))
+            f.setPixelSize(12)
+            p.setFont(f)
+            p.drawText(g, Qt.AlignCenter, "No history yet")
+            return
+        n = max(len(s[2]) for s in self.series)
+        xs = [g.left() + (g.width() * i / (n - 1) if n > 1 else g.width() / 2) for i in range(n)]
+        for name, color, data in self.series:
+            pts = [QPointF(xs[i], g.bottom() - g.height() * min(1, (v or 0) / ymax)) for i, v in enumerate(data)
+                   if v is not None]
+            if not pts:
+                continue
+            path = QPainterPath(pts[0])
+            for a, b in zip(pts, pts[1:]):
+                mx = (a.x() + b.x()) / 2
+                path.cubicTo(QPointF(mx, a.y()), QPointF(mx, b.y()), b)
+            area = QPainterPath(path)
+            area.lineTo(pts[-1].x(), g.bottom())
+            area.lineTo(pts[0].x(), g.bottom())
+            area.closeSubpath()
+            grad = QLinearGradient(0, g.top(), 0, g.bottom())
+            c1 = QColor(color); c1.setAlphaF(0.16)
+            c2 = QColor(color); c2.setAlphaF(0.0)
+            grad.setColorAt(0, c1); grad.setColorAt(1, c2)
+            p.fillPath(area, QBrush(grad))
+            p.setPen(QPen(QColor(color), 2))
+            p.drawPath(path)
+            p.setBrush(QColor(C["bg"]))
+            for pt in pts if len(pts) < 30 else []:
+                p.drawEllipse(pt, 2.6, 2.6)
+        p.setPen(QColor(C["text3"]))
+        step = max(1, n // 6)
+        for i in range(0, n, step):
+            if i < len(self.labels):
+                p.drawText(QRectF(xs[i] - 40, g.bottom() + 6, 80, 16), Qt.AlignCenter, self.labels[i])
+        if self.hover is not None and self.hover < n:
+            x = xs[self.hover]
+            p.setPen(QPen(QColor(C["border2"]), 1))
+            p.drawLine(QPointF(x, g.top()), QPointF(x, g.bottom()))
+            lines = [self.labels[self.hover] if self.hover < len(self.labels) else ""]
+            for name, color, data in self.series:
+                if self.hover < len(data) and data[self.hover] is not None:
+                    lines.append(f"{name}: {data[self.hover]:.0f}{self.y_suffix}")
+            w = max(p.fontMetrics().horizontalAdvance(t) for t in lines) + 16
+            h = 16 * len(lines) + 8
+            bx = min(max(g.left(), x + 8), self.width() - w - 2)
+            p.setPen(QPen(QColor(C["border2"])))
+            p.setBrush(QColor(C["surface3"]))
+            p.drawRoundedRect(QRectF(bx, g.top(), w, h), 6, 6)
+            p.setPen(QColor(C["text"]))
+            for k, t in enumerate(lines):
+                p.drawText(QRectF(bx + 8, g.top() + 4 + 16 * k, w, 16), Qt.AlignLeft | Qt.AlignVCenter, t)
+
+
+class StackBar(QWidget):
+    """Horizontal stacked bar with optional capacity marker (e.g. memory vs VRAM)."""
+
+    def __init__(self, height: int = 14):
+        super().__init__()
+        self.parts: list[tuple[str, float, str]] = []
+        self.capacity: float | None = None
+        self.cap_label = ""
+        self.unit = ""
+        self.setFixedHeight(height + 22)
+        self.h = height
+
+    def setData(self, parts, capacity=None, cap_label="", unit=" GB"):
+        self.parts, self.capacity, self.cap_label, self.unit = parts, capacity, cap_label, unit
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        total = sum(v for _, v, _ in self.parts)
+        scale_max = max(total, self.capacity or 0) * 1.05 or 1
+        w = self.width() - 2
+        r = QRectF(1, 2, w, self.h)
+        path = QPainterPath()
+        path.addRoundedRect(r, self.h / 2, self.h / 2)
+        p.fillPath(path, QColor(C["surface3"]))
+        p.setClipPath(path)
+        x = 1.0
+        for name, v, color in self.parts:
+            ww = w * v / scale_max
+            p.fillRect(QRectF(x, 2, ww, self.h), QColor(color))
+            x += ww
+        p.setClipping(False)
+        f = QFont(self.font())
+        f.setPixelSize(10)
+        p.setFont(f)
+        if self.capacity:
+            cx = 1 + w * self.capacity / scale_max
+            p.setPen(QPen(QColor(C["text"]), 2))
+            p.drawLine(QPointF(cx, 0), QPointF(cx, self.h + 4))
+            p.setPen(QColor(C["text2"]))
+            p.drawText(QRectF(cx - 120, self.h + 6, 240, 14), Qt.AlignCenter,
+                       f"{self.cap_label} {self.capacity:.0f}{self.unit}")
+        p.setPen(QColor(C["text3"]))
+        p.drawText(QRectF(1, self.h + 6, 200, 14), Qt.AlignLeft, f"{total:.1f}{self.unit} estimated")
+
+
+class BarList(QWidget):
+    """Labelled horizontal bars (top N)."""
+
+    def __init__(self):
+        super().__init__()
+        self.items: list[tuple[str, float, str, str]] = []
+        self.setMinimumHeight(40)
+
+    def setData(self, items):
+        self.items = items
+        self.setMinimumHeight(max(40, 26 * len(items)))
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if not self.items:
+            return
+        mx = max(v for _, v, _, _ in self.items) or 1
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        p.setFont(f)
+        lw = min(170, int(self.width() * 0.38))
+        for i, (name, v, txt, color) in enumerate(self.items):
+            y = i * 26
+            p.setPen(QColor(C["text2"]))
+            p.drawText(QRectF(0, y, lw - 8, 22), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(name, Qt.ElideMiddle, lw - 8))
+            bw = (self.width() - lw - 70) * v / mx
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(C["surface3"]))
+            p.drawRoundedRect(QRectF(lw, y + 7, self.width() - lw - 70, 8), 4, 4)
+            p.setBrush(QColor(color))
+            p.drawRoundedRect(QRectF(lw, y + 7, max(4, bw), 8), 4, 4)
+            p.setPen(QColor(C["text3"]))
+            p.drawText(QRectF(self.width() - 64, y, 64, 22), Qt.AlignRight | Qt.AlignVCenter, txt)
+
+
+class Donut(QWidget):
+    def __init__(self, size: int = 120):
+        super().__init__()
+        self.parts: list[tuple[str, float, str]] = []
+        self.center = ""
+        self.setFixedSize(size, size)
+
+    def setData(self, parts, center=""):
+        self.parts, self.center = parts, center
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        t = 12
+        r = QRectF(t / 2 + 1, t / 2 + 1, self.width() - t - 2, self.height() - t - 2)
+        total = sum(v for _, v, _ in self.parts)
+        p.setPen(QPen(QColor(C["surface3"]), t))
+        p.drawEllipse(r)
+        a = 90 * 16
+        for _, v, color in self.parts:
+            if total <= 0 or v <= 0:
+                continue
+            span = -int(v / total * 360 * 16)
+            p.setPen(QPen(QColor(color), t, Qt.SolidLine, Qt.FlatCap))
+            p.drawArc(r, a, span)
+            a += span
+        p.setPen(QColor(C["text"]))
+        f = QFont(self.font())
+        f.setPixelSize(18)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.drawText(self.rect(), Qt.AlignCenter, self.center)
+
+
+# ============================================================ misc
+class ThumbLabel(QLabel):
+    def __init__(self, w: int, h: int, radius: int = 8):
+        super().__init__()
+        self.setFixedSize(w, h)
+        self.radius = radius
+        self._pm: QPixmap | None = None
+        self.placeholder = ("image", C["text3"])
+
+    def setImage(self, path: str | None, placeholder: str = "image", color: str = C["text3"]):
+        self._pm = QPixmap(path) if path else None
+        if self._pm is not None and self._pm.isNull():
+            self._pm = None
+        self.placeholder = (placeholder, color)
+        self.update()
+
+    def setPixmapDirect(self, pm: QPixmap | None):
+        self._pm = pm
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), self.radius, self.radius)
+        p.setClipPath(path)
+        p.fillRect(self.rect(), QColor(C["surface2"]))
+        if self._pm:
+            pm = self._pm.scaled(self.size() * self.devicePixelRatioF(), Qt.KeepAspectRatioByExpanding,
+                                 Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(self.devicePixelRatioF())
+            sz = pm.size() / self.devicePixelRatioF()
+            p.drawPixmap(QPointF((self.width() - sz.width()) / 2, (self.height() - sz.height()) / 2), pm)
+        else:
+            s = min(self.width(), self.height()) // 3
+            pm = icons.pixmap(self.placeholder[0], self.placeholder[1], max(14, s))
+            p.drawPixmap(QPointF((self.width() - s) / 2, (self.height() - s) / 2), pm)
+
+
+class Toast(QFrame):
+    def __init__(self, parent: QWidget, text: str, kind: str = "good"):
+        super().__init__(parent)
+        color = SEV_COLORS.get(kind, C["accent"])
+        self.setStyleSheet(f"QFrame{{background:{C['surface3']};border:1px solid {C['border2']};border-radius:9px;}}"
+                           f"QLabel{{background:transparent;}}")
+        lay = hbox(IconLabel(kind if kind in ("good", "critical", "info") else "info", color, 16),
+                   label(text, wrap=True), spacing=10, margins=(14, 10, 16, 10))
+        self.setLayout(lay)
+        self.setMaximumWidth(460)
+        self.adjustSize()
+        eff = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(eff)
+        self.anim = QPropertyAnimation(eff, b"opacity", self)
+        self.anim.setDuration(220)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        pw = parent.width()
+        self.move(pw - self.width() - 24, parent.height() - self.height() - 24)
+        self.show()
+        self.raise_()
+        self.anim.start()
+        QTimer.singleShot(3800, self._fade)
+
+    def _fade(self):
+        self.anim.setDirection(QPropertyAnimation.Backward)
+        self.anim.finished.connect(self.deleteLater)
+        self.anim.start()
+
+
+def scroll(widget: QWidget) -> QScrollArea:
+    s = QScrollArea()
+    s.setWidgetResizable(True)
+    s.setFrameShape(QFrame.NoFrame)
+    s.setWidget(widget)
+    s.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    return s
+
+
+def page_scaffold(title: str, subtitle: str, right: QWidget | None = None) -> tuple[QWidget, QVBoxLayout, QWidget]:
+    """Returns (outer widget, content layout, header-right container)."""
+    outer = QWidget()
+    ol = QVBoxLayout(outer)
+    ol.setContentsMargins(0, 0, 0, 0)
+    ol.setSpacing(0)
+    head = QWidget()
+    hl = QHBoxLayout(head)
+    hl.setContentsMargins(36, 28, 36, 18)
+    hl.addLayout(vbox(label(title, "H1"), label(subtitle, "Muted"), spacing=4))
+    hl.addStretch(1)
+    right_box = QWidget()
+    rb = QHBoxLayout(right_box)
+    rb.setContentsMargins(0, 0, 0, 0)
+    rb.setSpacing(8)
+    if right:
+        rb.addWidget(right)
+    hl.addWidget(right_box, 0, Qt.AlignBottom)
+    ol.addWidget(head)
+    body = QWidget()
+    bl = QVBoxLayout(body)
+    bl.setContentsMargins(36, 4, 36, 36)
+    bl.setSpacing(16)
+    ol.addWidget(scroll(body), 1)
+    return outer, bl, right_box
+
+
+def ago(ts: float | None) -> str:
+    if not ts:
+        return "—"
+    d = time.time() - ts
+    if d < 60:
+        return "just now"
+    if d < 3600:
+        return f"{int(d // 60)} min ago"
+    if d < 86400:
+        return f"{int(d // 3600)} h ago"
+    if d < 86400 * 7:
+        return f"{int(d // 86400)} d ago"
+    return time.strftime("%d %b %Y", time.localtime(ts))
+
+
+class FlowGrid(QGridLayout):
+    """Simple responsive grid: call relayout(width)."""
+
+    def __init__(self, min_w: int = 220, spacing: int = 12):
+        super().__init__()
+        self.min_w = min_w
+        self.setSpacing(spacing)
+        self.items: list[QWidget] = []
+        self.cols = 0
+
+    def setItems(self, widgets: list[QWidget]):
+        for w in self.items:
+            self.removeWidget(w)
+            w.deleteLater()
+        self.items = widgets
+        self.cols = 0
+
+    def relayout(self, width: int):
+        cols = max(1, width // self.min_w)
+        if cols == self.cols:
+            return
+        self.cols = cols
+        for w in self.items:
+            self.removeWidget(w)
+        for i, w in enumerate(self.items):
+            self.addWidget(w, i // cols, i % cols)
+        for c in range(8):
+            self.setColumnStretch(c, 1 if c < cols else 0)

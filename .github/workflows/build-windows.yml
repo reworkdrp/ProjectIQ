@@ -1,0 +1,148 @@
+name: Build & test ProjectIQ_Setup.exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      BLENDER_VERSION: "4.2.4"
+      BLENDER_SERIES: "4.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller==6.11.1 pytest
+
+      - name: Unit tests (source)
+        run: python -m pytest tests -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: Build application with PyInstaller
+        run: pyinstaller packaging/ProjectIQ.spec --noconfirm --clean
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\ProjectIQ.iss
+          if (!(Test-Path dist\ProjectIQ_Setup.exe)) { throw "Installer was not produced" }
+          Get-Item dist\ProjectIQ_Setup.exe | Format-List Name, Length
+
+      # ------------------------------------------------------------------ installer tests
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\ProjectIQ_Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon','/LOG=install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log; throw "Installer exit code $($p.ExitCode)" }
+          $exe = "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe"
+          if (!(Test-Path $exe)) { throw "ProjectIQ.exe not installed" }
+          $lnk = @("$env:PUBLIC\Desktop\ProjectIQ.lnk", "$env:USERPROFILE\Desktop\ProjectIQ.lnk") | Where-Object { Test-Path $_ }
+          if (!$lnk) { throw "Desktop shortcut missing" }
+          if (!(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ProjectIQ\ProjectIQ.lnk")) { throw "Start menu shortcut missing" }
+          "Installed OK: $exe ; shortcut: $lnk"
+          $py = Get-ChildItem "$env:ProgramFiles\ProjectIQ" -Recurse -Filter python3*.dll | Select-Object -First 1
+          if (!$py) { throw "Bundled Python runtime missing" }
+
+      - name: Installed app reports its version (no Python on PATH)
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--version-cli','--out',"$env:RUNNER_TEMP\ver.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\ver.json"
+          if ($p.ExitCode -ne 0) { throw "version check failed" }
+
+      - name: Launch the installed GUI and visit every workspace
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
+          $env:PROJECTIQ_SMOKE_OUT = "$env:RUNNER_TEMP\screenshot.png"
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--smoke-test' -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw "GUI did not finish smoke test in time" }
+          if ($p.ExitCode -ne 0) { Get-Content "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -ErrorAction SilentlyContinue; throw "GUI exit code $($p.ExitCode)" }
+          if (!(Test-Path $env:PROJECTIQ_SMOKE_OUT)) { throw "No screenshot captured" }
+          Select-String -Path "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -Pattern "smoke test ok"
+          Copy-Item $env:PROJECTIQ_SMOKE_OUT screenshot-windows.png
+
+      # ------------------------------------------------------------------ real Blender end-to-end test
+      - name: Download Blender (for integration test only)
+        shell: pwsh
+        run: |
+          $url = "https://download.blender.org/release/Blender$env:BLENDER_SERIES/blender-$env:BLENDER_VERSION-windows-x64.zip"
+          Invoke-WebRequest $url -OutFile blender.zip
+          Expand-Archive blender.zip -DestinationPath "$env:RUNNER_TEMP\blender"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\blender" -Recurse -Filter blender.exe | Select-Object -First 1
+          "BLENDER_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Create a heavy test scene in Blender
+        shell: pwsh
+        run: |
+          & $env:BLENDER_EXE -b --factory-startup --python tests\make_test_scene.py -- "$env:RUNNER_TEMP\heavy_scene.blend"
+          if (!(Test-Path "$env:RUNNER_TEMP\heavy_scene.blend")) { throw "test scene not created" }
+
+      - name: Installed app analyses the scene via Blender
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\analysis.json"
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--analyse-cli',"$env:RUNNER_TEMP\heavy_scene.blend",'--blender',$env:BLENDER_EXE,'--out',$out -Wait -PassThru
+          Get-Content $out
+          if ($p.ExitCode -ne 0) { throw "analysis failed" }
+          python tests\check_e2e.py analyse $out
+
+      - name: Installed app creates an optimised copy (original untouched)
+        shell: pwsh
+        run: |
+          $before = (Get-FileHash "$env:RUNNER_TEMP\heavy_scene.blend").Hash
+          $out = "$env:RUNNER_TEMP\optimise.json"
+          $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--optimise-cli',"$env:RUNNER_TEMP\heavy_scene.blend",'--blender',$env:BLENDER_EXE,'--out',$out,'--compare' -Wait -PassThru
+          Get-Content $out
+          if ($p.ExitCode -ne 0) { throw "optimisation failed" }
+          $after = (Get-FileHash "$env:RUNNER_TEMP\heavy_scene.blend").Hash
+          if ($before -ne $after) { throw "ORIGINAL FILE WAS MODIFIED" }
+          python tests\check_e2e.py optimise $out
+
+      - name: Silent uninstall
+        shell: pwsh
+        run: |
+          $u = "$env:ProgramFiles\ProjectIQ\unins000.exe"
+          $p = Start-Process $u -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Start-Sleep 5
+          if (Test-Path "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe") { throw "Uninstall left the app behind" }
+          "Uninstalled cleanly"
+
+      - name: Upload installer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectIQ_Setup
+          path: dist/ProjectIQ_Setup.exe
+          if-no-files-found: ignore
+
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence
+          path: |
+            screenshot-windows.png
+            ${{ runner.temp }}/analysis.json
+            ${{ runner.temp }}/optimise.json
+            install.log
+          if-no-files-found: ignore

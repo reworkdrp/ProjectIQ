@@ -1,0 +1,124 @@
+"""Application bootstrap."""
+from __future__ import annotations
+
+import faulthandler
+import logging
+import os
+import sys
+import traceback
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont, QFontDatabase, QIcon, QPixmap, QPixmapCache
+from PySide6.QtWidgets import QApplication, QMessageBox, QSplashScreen
+
+from .. import __version__
+from ..core.db import get_db
+from ..core.paths import data_dir, resource_root
+from . import icons, theme
+
+
+def apply_style(app: QApplication) -> None:
+    check = data_dir() / "ui-check.svg"
+    check.write_text(icons.svg("check", "#0E0F11", 3), encoding="utf-8")
+    css = theme.stylesheet().replace(":/check.svg", check.as_posix())
+    app.setStyleSheet(css)
+
+
+def _setup_logging():
+    log = data_dir() / "projectiq.log"
+    logging.basicConfig(filename=str(log), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        faulthandler.enable(open(data_dir() / "crash.log", "a"))
+    except Exception:
+        pass
+
+    def hook(exc_type, exc, tb):
+        logging.error("Unhandled exception", exc_info=(exc_type, exc, tb))
+        msg = "".join(traceback.format_exception_only(exc_type, exc)).strip()
+        try:
+            QMessageBox.critical(None, "ProjectIQ", f"Something went wrong:\n\n{msg}\n\nDetails were saved to "
+                                                    f"{log}. Your projects were not affected.")
+        except Exception:
+            pass
+    sys.excepthook = hook
+
+
+def app_icon() -> QIcon:
+    ico = resource_root() / "assets" / "projectiq.ico"
+    png = resource_root() / "assets" / "projectiq.png"
+    ic = QIcon()
+    for p in (ico, png):
+        if p.exists():
+            ic.addFile(str(p))
+    return ic
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = argv if argv is not None else sys.argv
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ProjectIQ.Desktop")
+        except Exception:
+            pass
+    QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication(argv)
+    app.setApplicationName("ProjectIQ")
+    app.setOrganizationName("ProjectIQ")
+    app.setApplicationVersion(__version__)
+    app.setStyle("Fusion")
+    _setup_logging()
+    QPixmapCache.setCacheLimit(200 * 1024)
+
+    fam = theme.FONT if theme.FONT in QFontDatabase.families() else (
+        theme.FONT_FALLBACK if theme.FONT_FALLBACK in QFontDatabase.families() else app.font().family())
+    theme.FONT = fam
+    f = QFont(fam, 10)
+    f.setHintingPreference(QFont.PreferNoHinting)
+    app.setFont(f)
+    db = get_db()
+    theme.set_accent(db.get_setting("appearance.accent", "Iris"))
+    apply_style(app)
+    icon = app_icon()
+    app.setWindowIcon(icon)
+
+    splash = None
+    sp = resource_root() / "assets" / "splash.png"
+    if sp.exists():
+        splash = QSplashScreen(QPixmap(str(sp)))
+        splash.show()
+        app.processEvents()
+
+    from .main_window import MainWindow
+    from .state import state
+    win = MainWindow(icon)
+    start = (db.get_setting("appearance.start_page", "Dashboard") or "Dashboard").lower()
+    win.go(start if start in win.pages else "dashboard", animate=False)
+    win.show()
+    if splash:
+        splash.finish(win)
+
+    # file passed on the command line (e.g. "Open with ProjectIQ")
+    files = [a for a in argv[1:] if not a.startswith("-") and Path(a).suffix.lower() in
+             (".blend", ".drp", ".aep", ".aepx")]
+    if files:
+        QTimer.singleShot(300, lambda: state.analyse_path.emit(files[0]))
+    if db.get_setting("updates.auto", True):
+        QTimer.singleShot(4000, lambda: win.pages["settings"].check_updates(silent=True))
+    if "--smoke-test" in argv:
+        # used by the build pipeline: visit every workspace then exit cleanly
+        def tour(i=0):
+            keys = list(win.pages)
+            if i < len(keys):
+                win.go(keys[i])
+                QTimer.singleShot(400, lambda: tour(i + 1))
+            else:
+                out = os.environ.get("PROJECTIQ_SMOKE_OUT")
+                if out:
+                    win.grab().save(out)
+                logging.info("smoke test ok")
+                app.exit(0)
+        QTimer.singleShot(800, tour)
+    return app.exec()
