@@ -565,8 +565,9 @@ class Toast(QFrame):
     def __init__(self, parent: QWidget, text: str, kind: str = "good"):
         super().__init__(parent)
         color = SEV_COLORS.get(kind, C["accent"])
-        self.setStyleSheet(f"QFrame{{background:{C['surface3']};border:1px solid {C['border2']};border-radius:9px;}}"
-                           f"QLabel{{background:transparent;}}")
+        self.setObjectName("Toast")
+        self.setStyleSheet(f"QFrame#Toast{{background:{C['surface3']};border:1px solid {C['border2']};border-radius:9px;}}"
+                           f"QLabel{{background:transparent;border:none;}}")
         lay = hbox(IconLabel(kind if kind in ("good", "critical", "info") else "info", color, 16),
                    label(text, wrap=True), spacing=10, margins=(14, 10, 16, 10))
         self.setLayout(lay)
