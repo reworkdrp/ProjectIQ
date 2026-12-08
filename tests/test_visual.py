@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_test_"))
 
 import pytest  # noqa: E402
-from PySide6.QtCore import QPointF  # noqa: E402
+
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
@@ -78,33 +78,6 @@ def test_logo_and_hero_render(app):
     assert not h.timer.isActive()
 
 
-def test_liquid_cursor_follows_and_settles(app):
-    from PySide6.QtWidgets import QWidget
-    from projectiq.ui.liquid import LiquidCursor
-    host = QWidget()
-    host.resize(400, 300)
-    host.show()
-    cur = LiquidCursor(host)
-    cur.inside = True
-    for k in range(cur.N):
-        cur.pts[k] = QPointF(100, 100)
-    cur.target = QPointF(250, 180)
-    cur._start()
-    for _ in range(90):
-        cur._tick()
-    assert abs(cur.pts[-1].x() - 250) < 1.0 and abs(cur.pts[-1].y() - 180) < 1.0
-    assert cur.img is not None and cur.img_rect.contains(250, 180)
-    assert cur.timer.interval() == 120          # settled: low-rate refresh only
-    cur._splash()
-    assert cur.splash
-    for _ in range(40):
-        cur._tick()
-    assert not cur.splash
-    cur.set_enabled(False)
-    assert not cur.timer.isActive() and not cur.isVisible()
-
-
-# ------------------------------------------------------------------ pro pages
 def _seed_reports():
     from projectiq.core.db import get_db
     db = get_db()
@@ -201,13 +174,7 @@ def test_main_window_has_pro_tabs_and_effects(app):
     w.go("doctor", animate=False)
     assert w.stack.currentWidget() is w.pages["doctor"] and w.nav_buttons["ai_analysis"].isChecked()
     assert all(t.text() == "PRO" for t in w.pro_tags.values())
-    from projectiq.core.db import get_db
-    get_db().set_setting("appearance.liquid_cursor", False)
-    w._apply_effects()
-    assert not w.cursor_fx.enabled
-    get_db().set_setting("appearance.liquid_cursor", True)
-    w._apply_effects()
-    assert w.cursor_fx.enabled
+    assert not hasattr(w, "cursor_fx")          # the glass cursor was removed: normal Windows pointer
     _set_plan("free")
     try:
         w._update_plan()

@@ -232,12 +232,15 @@ def scan_open_projects(db: Database | None = None) -> dict:
     if psutil is None:
         return snap
     procs = []
-    for p in psutil.process_iter(["pid", "name", "cmdline", "memory_info"]):
+    for p in psutil.process_iter(["name"]):  # names only: cheap; details just for the three apps
         try:
             app = PROCESS_APPS.get((p.info.get("name") or "").lower())
             if app:
-                procs.append((p.info["pid"], app, p.info.get("cmdline") or [],
-                              getattr(p.info.get("memory_info"), "rss", 0) or 0))
+                try:
+                    cmd = p.cmdline()
+                except (psutil.Error, OSError):
+                    cmd = []
+                procs.append((p.pid, app, cmd, p.memory_info().rss))
         except (psutil.Error, OSError):
             continue
     if not procs:

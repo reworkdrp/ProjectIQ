@@ -207,21 +207,11 @@ def main(argv: list[str] | None = None) -> int:
     if "--smoke-test" in argv:
         # used by the build pipeline: check the 3D/glass renderers, visit every workspace, then exit cleanly
         try:
-            from PySide6.QtCore import QPointF
             from .liquid import renderer
             img = renderer().render(96, 96, [(48, 48, 20), (66, 60, 10)])
             glass = renderer().render_glass(img, [(48, 48, 18)])
             if img.pixelColor(48, 48).alpha() != 255 or glass.pixelColor(2, 2).alpha() != 0:
                 raise RuntimeError("liquid renderer produced an unexpected image")
-            fx = win.cursor_fx
-            fx.inside = True
-            for k in range(fx.N):
-                fx.pts[k] = QPointF(300, 300)
-            fx.target = QPointF(420, 360)
-            for _ in range(30):
-                fx._tick()
-            if fx.img is None:
-                raise RuntimeError("liquid glass cursor did not render")
             logging.info("liquid ok")
         except Exception:
             logging.exception("liquid rendering failed")

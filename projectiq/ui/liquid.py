@@ -12,9 +12,9 @@ import random
 import time
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QImage, QPainter, QRegion
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QWidget
 
 # vibrant brand ramp: violet → magenta → orange, with a cyan rim
 PALETTES = {
@@ -295,207 +295,12 @@ def logo_image(size: int, palette: str = DEFAULT_PALETTE, small: bool | None = N
     return src.scaled(int(size), int(size), Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
 
-# ======================================================================= liquid cursor
-class LiquidCursor(QWidget):
-    """Liquid-glass droplets that follow the mouse and refract the app underneath them.
-
-    The overlay never takes mouse input and only repaints the area around the drops. While the mouse moves it
-    runs at ~60 fps; once the drops settle it refreshes a few times a second (so the lens keeps showing what is
-    underneath), and it stops completely when the pointer leaves the window.
-    """
-
-    N = 6
-
-    def __init__(self, host: QWidget):
-        super().__init__(host)
-        self.host = host
-        self.enabled = True
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WA_NoSystemBackground, True)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.radius = [12.0, 9.0, 7.4, 6.0, 4.9, 3.9]
-        self._grabbing = False
-        self.pts = [QPointF(-200, -200) for _ in range(self.N)]
-        self.vel = [QPointF(0, 0) for _ in range(self.N)]
-        self.target = QPointF(-200, -200)
-        self.splash: list[list[float]] = []   # x, y, vx, vy, r, life
-        self.inside = False
-        self.img: QImage | None = None
-        self.img_rect = QRect()
-        self.t0 = time.perf_counter()
-        self.timer = QTimer(self)
-        self.timer.setInterval(16)
-        self.timer.timeout.connect(self._tick)
-        host.installEventFilter(self)
-        QApplication.instance().installEventFilter(self)
-        self.destroyed.connect(self._detach)
-        self.setGeometry(host.rect())
-        self.raise_()
-
-    def _detach(self, *_):
-        app = QApplication.instance()
-        if app is not None:
-            try:
-                app.removeEventFilter(self)
-            except RuntimeError:
-                pass
-
-    def set_enabled(self, on: bool):
-        self.enabled = on
-        if not on:
-            self.timer.stop()
-            self._invalidate()
-            self.img = None
-        self.setVisible(on)
-
-    # -------------------------------------------------------------- input
-    def eventFilter(self, obj: QObject, e: QEvent) -> bool:
-        host = self.__dict__.get("host")
-        if host is None:          # not fully constructed, or being torn down
-            return False
-        et = e.type()
-        if obj is host and et == QEvent.Resize:
-            self.setGeometry(self.host.rect())
-            self.raise_()
-        elif not self.enabled:
-            return False
-        elif et == QEvent.MouseMove or et == QEvent.HoverMove:
-            self._follow()
-        elif et == QEvent.MouseButtonPress:
-            self._follow()
-            self._splash()
-        elif et == QEvent.Leave and obj is self.host:
-            self.inside = False
-            self._start()
-        return False
-
-    def _follow(self):
-        p = self.mapFromGlobal(QCursor.pos())
-        if not self.rect().contains(p):
-            self.inside = False
-            return self._start()
-        if not self.inside:
-            for i in range(self.N):
-                self.pts[i] = QPointF(p)
-                self.vel[i] = QPointF(0, 0)
-            self.inside = True
-        self.target = QPointF(p)
-        self.raise_()
-        self._start()
-
-    def _splash(self):
-        for _ in range(7):
-            a = random.uniform(0, 2 * math.pi)
-            sp = random.uniform(2.5, 5.5)
-            self.splash.append([self.target.x(), self.target.y(), math.cos(a) * sp, math.sin(a) * sp,
-                                random.uniform(2.8, 4.6), 1.0])
-        self._start()
-
-    def _start(self):
-        self.timer.setInterval(16)
-        if not self.timer.isActive():
-            self.timer.start()
-
-    # -------------------------------------------------------------- simulation
-    def _tick(self):
-        head_k, follow_k, damp = 0.55, 0.32, 0.62
-        moving = False
-        for i in range(self.N):
-            goal = self.target if i == 0 else self.pts[i - 1]
-            k = head_k if i == 0 else follow_k
-            d = goal - self.pts[i]
-            self.vel[i] = self.vel[i] * damp + d * k
-            self.pts[i] = self.pts[i] + self.vel[i]
-            if abs(d.x()) + abs(d.y()) > 0.25 or abs(self.vel[i].x()) + abs(self.vel[i].y()) > 0.25:
-                moving = True
-        for s in self.splash:
-            s[0] += s[2]
-            s[1] += s[3]
-            s[2] *= 0.86
-            s[3] = s[3] * 0.86 + 0.25
-            s[5] -= 0.045
-        self.splash = [s for s in self.splash if s[5] > 0]
-        self._render()
-        if not moving and not self.splash:
-            if self.inside:
-                self.timer.setInterval(120)   # idle: keep the lens content fresh at low cost
-            else:
-                self.timer.stop()
-
-    def _balls(self):
-        speed = math.hypot(self.vel[0].x(), self.vel[0].y())
-        squash = 1.0 + min(0.35, speed * 0.02)
-        balls = []
-        if self.inside:
-            for i in range(self.N):
-                balls.append((self.pts[i].x(), self.pts[i].y(), self.radius[i] * (squash if i == 0 else 1.0)))
-        for s in self.splash:
-            balls.append((s[0], s[1], s[4] * max(0.0, s[5])))
-        return balls
-
-    def _invalidate(self):
-        if not self.img_rect.isNull():
-            self.update(self.img_rect)
-
-    def _render(self):
-        balls = self._balls()
-        old = QRect(self.img_rect)
-        if not balls:
-            self.img, self.img_rect = None, QRect()
-            if not old.isNull():
-                self.update(old)
-            return
-        m = 14
-        x0 = int(min(b[0] - b[2] for b in balls)) - m
-        y0 = int(min(b[1] - b[2] for b in balls)) - m
-        x1 = int(max(b[0] + b[2] for b in balls)) + m
-        y1 = int(max(b[1] + b[2] for b in balls)) + m
-        rect = QRect(x0, y0, x1 - x0, y1 - y0).intersected(self.rect())
-        if rect.isEmpty():
-            self.img, self.img_rect = None, QRect()
-            if not old.isNull():
-                self.update(old)
-            return
-        dpr = self.devicePixelRatioF()
-        local = [((bx - rect.x()) * dpr, (by - rect.y()) * dpr, br * dpr) for bx, by, br in balls]
-        img = renderer().render_glass(self._grab(rect, dpr), local, t=time.perf_counter() - self.t0)
-        img.setDevicePixelRatio(dpr)
-        self.img, self.img_rect = img, rect
-        self.update(old.united(rect) if not old.isNull() else rect)
-
-    def _grab(self, rect: QRect, dpr: float) -> QImage:
-        """What the app looks like under `rect`, without the drops themselves."""
-        from .theme import C
-        bg = QImage(max(1, int(rect.width() * dpr)), max(1, int(rect.height() * dpr)),
-                    QImage.Format_ARGB32_Premultiplied)
-        bg.setDevicePixelRatio(dpr)
-        bg.fill(QColor(C["bg"]))
-        p = QPainter(bg)
-        self._grabbing = True
-        try:
-            self.host.render(p, QPoint(0, 0), QRegion(rect),
-                             QWidget.RenderFlag.DrawWindowBackground | QWidget.RenderFlag.DrawChildren)
-        finally:
-            self._grabbing = False
-            p.end()
-        bg.setDevicePixelRatio(1.0)
-        return bg
-
-    def paintEvent(self, e):
-        if self.img is None or self._grabbing:
-            return
-        p = QPainter(self)
-        p.drawImage(self.img_rect.topLeft(), self.img)
-        p.end()
-
-
 # ======================================================================= animated hero
 class LiquidHero(QWidget):
     """Clear liquid-glass drops drifting and merging over a vibrant gradient. Renders at reduced resolution
     and pauses whenever it isn't visible or ProjectIQ isn't the active window."""
 
-    def __init__(self, parent=None, height: int = 180, blobs: int = 5, scale: float = 0.6, fps: int = 24,
+    def __init__(self, parent=None, height: int = 180, blobs: int = 5, scale: float = 0.45, fps: int = 16,
                  seed: int = 7, radius: float = 16):
         super().__init__(parent)
         self.setMinimumHeight(height)
@@ -569,14 +374,19 @@ class LiquidHero(QWidget):
         p.drawImage(0, 0, glass)
         p.end()
         self.img = img
+        from PySide6.QtGui import QPixmap
+        dpr = self.devicePixelRatioF()
+        self._pm = QPixmap.fromImage(img.scaled(int(w * dpr), int(h * dpr), Qt.IgnoreAspectRatio,
+                                                Qt.SmoothTransformation))
+        self._pm.setDevicePixelRatio(dpr)
         self.update()
 
     def paintEvent(self, e):
-        if self.img is None:
+        pm = getattr(self, "_pm", None)
+        if pm is None:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        p.drawImage(QRectF(self.rect()), self.img)
+        p.drawPixmap(0, 0, pm)
         p.end()
 
 
@@ -625,6 +435,7 @@ class AuroraBackdrop(QWidget):
         super().__init__(parent)
         self.setObjectName("Root")
         self._img: QImage | None = None
+        self._pm = None          # full-size, device-resolution pixmap: painting is a plain copy of the dirty rect
         self._key = None
         self._pending = QTimer(self)
         self._pending.setSingleShot(True)
@@ -646,8 +457,14 @@ class AuroraBackdrop(QWidget):
             return
         try:
             self._img = backdrop_image(self.width(), self.height(), glass=self.glass)
+            from PySide6.QtGui import QPixmap
+            dpr = self.devicePixelRatioF()
+            full = self._img.scaled(int(self.width() * dpr), int(self.height() * dpr), Qt.IgnoreAspectRatio,
+                                    Qt.SmoothTransformation)
+            self._pm = QPixmap.fromImage(full)
+            self._pm.setDevicePixelRatio(dpr)
         except Exception:      # never let decoration break the window
-            self._img = None
+            self._img, self._pm = None, None
         self._key = key
         self.update()
 
@@ -659,9 +476,15 @@ class AuroraBackdrop(QWidget):
             else:
                 self._pending.start()
         p = QPainter(self)
-        if self._img is None:
-            p.fillRect(self.rect(), QColor(C["bg"]))
+        r = e.rect()
+        if self._pm is None:
+            p.fillRect(r, QColor(C["bg"]))
+        elif self._pm.width() < self.width() * self._pm.devicePixelRatio() - 1 or \
+                self._pm.height() < self.height() * self._pm.devicePixelRatio() - 1:
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)   # mid-resize: stretch until the rebuild
+            p.drawPixmap(QRectF(self.rect()), self._pm, QRectF(self._pm.rect()))
         else:
-            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            p.drawImage(QRectF(self.rect()), self._img)
+            dpr = self._pm.devicePixelRatio()
+            p.drawPixmap(r, self._pm, QRect(int(r.x() * dpr), int(r.y() * dpr), int(r.width() * dpr),
+                                             int(r.height() * dpr)))
         p.end()

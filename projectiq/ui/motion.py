@@ -670,3 +670,23 @@ def _end_enter(w):
         w.setGraphicsEffect(None)
     except RuntimeError:
         pass
+
+
+class AppEventHub(QObject):
+    """The only app-wide event filter: one cheap type check per event, then hands button presses to the ripples
+    and hover entries to the light sweeps."""
+
+    def __init__(self, parent, ripple=None, sheen=None):
+        super().__init__(parent)
+        self.ripple, self.sheen = ripple, sheen
+        self._press = QEvent.MouseButtonPress
+        self._enter = QEvent.Enter
+
+    def eventFilter(self, obj, e):
+        et = e.type()
+        if et == self._press:
+            if self.ripple is not None:
+                self.ripple.eventFilter(obj, e)
+        elif et == self._enter and self.sheen is not None:
+            self.sheen.eventFilter(obj, e)
+        return False

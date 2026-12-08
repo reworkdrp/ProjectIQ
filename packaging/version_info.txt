@@ -5,12 +5,12 @@ VSVersionInfo(
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'ProjectIQ'),
       StringStruct('FileDescription', 'ProjectIQ'),
-      StringStruct('FileVersion', '1.4.0'),
+      StringStruct('FileVersion', '1.4.1'),
       StringStruct('InternalName', 'ProjectIQ'),
       StringStruct('LegalCopyright', 'Copyright (c) 2026 ProjectIQ'),
       StringStruct('OriginalFilename', 'ProjectIQ.exe'),
       StringStruct('ProductName', 'ProjectIQ'),
-      StringStruct('ProductVersion', '1.4.0')])]),
+      StringStruct('ProductVersion', '1.4.1')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )

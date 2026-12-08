@@ -83,14 +83,12 @@ class MainWindow(QMainWindow):
         state.notify.connect(self._notify)
         state.settings_changed.connect(self._apply_effects)
 
-        from .liquid import LiquidCursor
         from .motion import RippleFilter
-        self.cursor_fx = LiquidCursor(root)
         self._ripples = RippleFilter(self)
-        from .motion import SheenFilter
+        from .motion import AppEventHub, SheenFilter
         self._sheens = SheenFilter(self)
-        QApplication.instance().installEventFilter(self._ripples)
-        QApplication.instance().installEventFilter(self._sheens)
+        self._hub = AppEventHub(self, self._ripples, self._sheens)
+        QApplication.instance().installEventFilter(self._hub)
         self._apply_effects()
 
         self._quitting = False
@@ -296,7 +294,6 @@ class MainWindow(QMainWindow):
     def _apply_effects(self):
         db = get_db()
         fx = db.get_setting("appearance.effects_3d", True)
-        self.cursor_fx.set_enabled(bool(db.get_setting("appearance.liquid_cursor", True)) and bool(fx))
         from .liquid import LiquidHero
         for hero in self.findChildren(LiquidHero):
             hero.set_animated(bool(fx) and bool(db.get_setting("appearance.animations", True)))
