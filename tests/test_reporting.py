@@ -188,3 +188,35 @@ def test_html_export_contains_everything():
     for f in rep["findings"]:
         f.pop("level")
     assert "Inspected" in report_html(rep)
+
+
+def test_virtual_display_adapters_are_not_gpus():
+    from projectiq.core.hardware import _is_virtual_adapter
+    for n in ("Microsoft Hyper-V Video", "Microsoft Basic Display Adapter", "Parsec Virtual Display Adapter",
+              "Microsoft Remote Display Adapter", "VMware SVGA 3D"):
+        assert _is_virtual_adapter(n), n
+    for n in ("NVIDIA GeForce RTX 4070", "AMD Radeon RX 7800 XT", "Intel(R) Arc(TM) A770 Graphics",
+              "Intel(R) UHD Graphics 770"):
+        assert not _is_virtual_adapter(n), n
+
+
+def test_api_key_is_not_stored_in_plain_text():
+    from projectiq.core.credentials import get_secret, protect, set_secret, unprotect
+    from projectiq.core.db import get_db
+    db = get_db()
+    set_secret(db, "test.key", "  sk-ant-example-123  ")
+    raw = db.get_setting("test.key")
+    if sys.platform == "win32":
+        assert raw.startswith("dpapi:") and "sk-ant" not in raw
+    else:
+        assert raw.startswith("plain:")
+    assert get_secret(db, "test.key") == "sk-ant-example-123"
+    assert unprotect(protect("äöü ✓")) == "äöü ✓"
+    # a v1.0 plain-text value is still readable and is migrated on first read
+    db.set_setting("test.key", "sk-legacy")
+    assert get_secret(db, "test.key") == "sk-legacy"
+    assert db.get_setting("test.key") != "sk-legacy"
+    assert get_secret(db, "test.key") == "sk-legacy"
+    set_secret(db, "test.key", "")
+    assert get_secret(db, "test.key") == ""
+    assert unprotect("dpapi:not-base64!!") == ""

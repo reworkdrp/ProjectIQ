@@ -49,6 +49,16 @@ def _cpu_name() -> str:
     return platform.processor() or "Unknown CPU"
 
 
+_VIRTUAL_ADAPTERS = ("BASIC DISPLAY", "BASIC RENDER", "VIRTUAL", "HYPER-V", "REMOTE DISPLAY", "INDIRECT DISPLAY",
+                     "PARSEC", "IDDSAMPLE", "SPACEDESK", "DISPLAYLINK", "VMWARE SVGA", "CITRIX")
+
+
+def _is_virtual_adapter(name: str) -> bool:
+    """Display adapters that are not real GPUs (remote desktop, VMs, screen-sharing drivers)."""
+    n = name.upper()
+    return any(k in n for k in _VIRTUAL_ADAPTERS)
+
+
 def _gpus() -> list[dict]:
     gpus: list[dict] = []
     # NVIDIA: exact VRAM via nvidia-smi
@@ -91,7 +101,7 @@ def _gpus() -> list[dict]:
                         mem = 0
                 except OSError:
                     continue
-                if any(g["name"] == name for g in gpus) or "Basic Display" in name or "Virtual" in name:
+                if any(g["name"] == name for g in gpus) or _is_virtual_adapter(name):
                     continue
                 vendor = ("NVIDIA" if "NVIDIA" in name.upper() else "AMD" if ("AMD" in name.upper() or "RADEON" in name.upper())
                           else "Intel" if "INTEL" in name.upper() else "Other")

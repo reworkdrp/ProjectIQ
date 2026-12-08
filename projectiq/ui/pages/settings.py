@@ -391,15 +391,18 @@ class SettingsPage(QWidget):
         c.lay.addWidget(label("Scene Doctor can send the analysis summary and the preview image to an AI model for a "
                               "detailed critique. Nothing is sent unless you add a key and click “Ask AI”.",
                               "Faint", wrap=True))
-        key = QLineEdit(db.get_setting("ai.anthropic_key", "") or "")
+        from ...core.credentials import get_secret, set_secret
+        key = QLineEdit(get_secret(db, "ai.anthropic_key"))
         key.setEchoMode(QLineEdit.Password)
         key.setPlaceholderText("Anthropic API key (sk-ant-…)")
-        key.editingFinished.connect(lambda: db.set_setting("ai.anthropic_key", key.text().strip()))
+        key.editingFinished.connect(lambda: set_secret(db, "ai.anthropic_key", key.text()))
         model = QLineEdit(db.get_setting("ai.model", ai.DEFAULT_MODEL) or ai.DEFAULT_MODEL)
         model.editingFinished.connect(lambda: db.set_setting("ai.model", model.text().strip() or ai.DEFAULT_MODEL))
         c.lay.addLayout(hbox(label("API key"), key, spacing=10))
         c.lay.addLayout(hbox(label("Model"), model, spacing=10))
-        c.lay.addWidget(label("Keys are stored locally on this PC in ProjectIQ's database.", "Faint"))
+        c.lay.addWidget(label("Use your own Anthropic API key. It is stored only on this PC, encrypted by Windows for "
+                              "your user account, and is sent only to Anthropic when you click “Ask AI”.",
+                              "Faint", wrap=True))
         self.body.addWidget(c)
 
     # ------------------------------------------------------------------ account

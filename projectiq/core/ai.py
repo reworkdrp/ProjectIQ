@@ -43,7 +43,8 @@ class AnthropicProvider(Provider):
 
     def __init__(self):
         db = get_db()
-        self.key = db.get_setting("ai.anthropic_key") or ""
+        from .credentials import get_secret
+        self.key = get_secret(db, "ai.anthropic_key")
         self.model = db.get_setting("ai.model") or DEFAULT_MODEL
 
     def available(self) -> bool:
