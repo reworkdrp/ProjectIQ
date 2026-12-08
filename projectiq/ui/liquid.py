@@ -319,6 +319,28 @@ class LiquidHero(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(int(1000 / fps))
         self.timer.timeout.connect(self._frame)
+        self._awake_until = 0.0
+        self._t_paused = 0.0      # animation time freezes while resting, so it resumes without a jump
+        self._t_last = None
+        self.setMouseTracking(True)
+
+    AWAKE_SECONDS = 15.0
+
+    def wake(self):
+        """Animate for a while (page shown / hovered); then rest so an idle window costs no CPU."""
+        self._awake_until = time.perf_counter() + self.AWAKE_SECONDS
+        if self.animated and self.isVisible() and not self.timer.isActive():
+            self._t_last = time.perf_counter()
+            self.timer.start()
+
+    def enterEvent(self, e):
+        self.wake()
+        super().enterEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if time.perf_counter() > self._awake_until - self.AWAKE_SECONDS + 1:
+            self.wake()
+        super().mouseMoveEvent(e)
 
     def set_animated(self, on: bool):
         self.animated = on
@@ -330,9 +352,8 @@ class LiquidHero(QWidget):
         self._frame()
 
     def showEvent(self, e):
-        if self.animated:
-            self.timer.start()
         self._frame()
+        self.wake()
         super().showEvent(e)
 
     def hideEvent(self, e):
@@ -365,7 +386,14 @@ class LiquidHero(QWidget):
         if self._bg_key != key:
             self._bg = gradient_tile(key[0], key[1], self.radius * k)
             self._bg_key = key
-        t = time.perf_counter() - self.t0 if self.animated else 2.0
+        now = time.perf_counter()
+        if self.animated and self.timer.isActive():
+            if self._t_last is not None:
+                self._t_paused += now - self._t_last
+            self._t_last = now
+            if now > self._awake_until:
+                self.timer.stop()          # rest: the current frame stays on screen
+        t = self._t_paused if self.animated else 2.0
         balls = [(x * k, y * k, r * k) for x, y, r in self.balls_at(t, w, h)]
         glass = renderer().render_glass(self._bg, balls, t=t, refraction=1.3, dispersion=1.2, light_ui=False)
         img = self._bg.copy()

@@ -165,7 +165,35 @@ steps = [
     ("23_popups", lambda: (win.go("dashboard", False), [win.popups.push(n, win._notice_action) for n in POPUPS])),
     ("24_settings_notifications", lambda: (win.go("settings", False),
                                            win.pages["settings"].show_section("notifications"))),
+    ("25_paywall", lambda: _paywall()),
+    ("26_fix_result", lambda: _fix_result()),
+    ("27_settings_account_free", lambda: (win.go("settings", False), win.pages["settings"].show_section("account"))),
 ]
+
+
+def _paywall():
+    from projectiq.ui.paywall import PaywallDialog
+    d = PaywallDialog(win, "ai_analysis")
+    d.show()
+    app.processEvents()
+    QTimer.singleShot(500, lambda: (d.grab().save(str(OUT / "25b_paywall_dialog.png")), d.close()))
+
+
+def _fix_result():
+    win.go("fix", False)
+    page = win.pages["fix"]
+    page.load(first_blend)
+    page._show_result({"output": "D:/ProjectIQ Optimised/nebula_station_v12/nebula_station_v12_optimised.blend",
+                       "folder": str(tmp), "changes": [
+                           {"action": "instance_duplicate", "target": "Rock.002", "before": "separate copy",
+                            "after": "instance of Rock.001"},
+                           {"action": "kept_original", "target": "Decimate dense meshes", "before": "",
+                            "after": "Not applied: it changed how the scene looks"}],
+                       "before_health": 36, "after_health": 71, "before_tris": 51_000_000, "after_tris": 9_000_000,
+                       "visual": {"similarity": 0.991, "changed_pixels": 0.004},
+                       "look_check": {"status": "passed", "removed": ["Decimate dense meshes"], "note": ""}})
+    QTimer.singleShot(300, lambda: page.findChild(__import__("PySide6.QtWidgets", fromlist=["QScrollArea"]).QScrollArea)
+                      and None)
 
 
 def run(i=0):

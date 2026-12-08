@@ -1,4 +1,4 @@
 """ProjectIQ — creative project intelligence for Blender, DaVinci Resolve and After Effects."""
 
 __app_name__ = "ProjectIQ"
-__version__ = "1.4.1"
+__version__ = "1.5.0"

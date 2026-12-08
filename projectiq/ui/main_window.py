@@ -137,8 +137,8 @@ class MainWindow(QMainWindow):
         brand.setSpacing(11)
         brand.setContentsMargins(6, 0, 0, 0)
         logo = QLabel()
-        logo.setPixmap(_logo_pixmap(36))
-        logo.setFixedSize(36, 36)
+        logo.setPixmap(_logo_pixmap(40))
+        logo.setFixedSize(40, 40)
         brand.addWidget(logo)
         col = QVBoxLayout()
         col.setSpacing(1)
@@ -447,7 +447,7 @@ class MainWindow(QMainWindow):
 def _logo_pixmap(size: int):
     from PySide6.QtGui import QPixmap
     from .liquid import logo_image
-    img = logo_image(size * 3, small=size <= 48)
+    img = logo_image(size * 3, small=size <= 32)
     pm = QPixmap.fromImage(img)
     pm.setDevicePixelRatio(3)
     return pm

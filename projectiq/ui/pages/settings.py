@@ -450,6 +450,38 @@ class SettingsPage(QWidget):
                                          "ProjectIQ", "Notifications are working.")), None))
         self.body.addWidget(c2)
 
+    def _owner_payments_card(self) -> Card:
+        """Only shown with the owner licence: connect this copy to your licence service to test purchases."""
+        from ...core import store as store_mod
+        db = get_db()
+        c = Card(padding=20)
+        c.lay.addLayout(card_header("Payments setup (only you can see this)",
+                                    "Paste your licence service address (https://…workers.dev) to test real "
+                                    "purchases on this PC. Published copies get it built in."))
+        url = QLineEdit(db.get_setting("store.service_url") or store_mod.config()["service_url"])
+        url.setPlaceholderText("https://projectiq-licence.your-name.workers.dev")
+        res = label("", "Faint", wrap=True)
+
+        def save_and_test():
+            u = url.text().strip().rstrip("/")
+            db.set_setting("store.service_url", u or None)
+            if not u:
+                res.setText("Cleared.")
+                return
+            res.setText("Testing…")
+
+            def job(progress=None, cancel=None):
+                import json as _j
+                import urllib.request
+                with urllib.request.urlopen(u + "/", timeout=15, context=store_mod._ctx()) as r:
+                    return _j.loads(r.read())
+            run_bg(job, lambda j: res.setText("Connected to your licence service ✓" if j.get("ok") else
+                                              f"Unexpected answer: {j}"),
+                   lambda m: res.setText("Couldn't reach it: " + m.split("\n")[0]))
+        c.lay.addLayout(hbox(url, button("Save & test", "Primary", on_click=save_and_test), spacing=8))
+        c.lay.addWidget(res)
+        return c
+
     def _recheck(self):
         from ...core import store as store_mod
         if not store_mod.configured():
@@ -674,6 +706,9 @@ class SettingsPage(QWidget):
                                   "whenever you like, once per PC. Subscriptions can be cancelled any time; Pro stays "
                                   "active until the end of the period you paid for.", "Faint", wrap=True))
         self.body.addWidget(price)
+
+        if plan == "owner":
+            self.body.addWidget(self._owner_payments_card())
 
         c3 = Card(padding=20)
         c3.lay.addLayout(card_header("Licence", "Owner licence, or the key from your purchase e-mail (for example "
