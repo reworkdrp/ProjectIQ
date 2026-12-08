@@ -55,9 +55,29 @@ def app_icon() -> QIcon:
     return ic
 
 
+APP_MUTEX = "ProjectIQ_AppMutex"  # must match AppMutex in packaging/ProjectIQ.iss
+_mutex_handles: list = []
+
+
+def _hold_app_mutex() -> None:
+    """Lets the installer and uninstaller see that ProjectIQ is running and ask the user to close it,
+    instead of failing with 'Access is denied' on files that are in use."""
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        for name in (APP_MUTEX, "Global\\" + APP_MUTEX):
+            h = k32.CreateMutexW(None, False, name)
+            if h:
+                _mutex_handles.append(h)  # released by Windows when the process exits
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv
     if sys.platform == "win32":
+        _hold_app_mutex()
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ProjectIQ.Desktop")

@@ -88,6 +88,15 @@ jobs:
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Python|hostedtoolcache' }) -join ';'
           $env:PROJECTIQ_SMOKE_OUT = "$env:RUNNER_TEMP\screenshot.png"
           $p = Start-Process "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe" -ArgumentList '--smoke-test' -PassThru
+          $seen = $false
+          for ($i = 0; $i -lt 100 -and !$p.HasExited -and !$seen; $i++) {
+            $m = $null
+            $seen = [System.Threading.Mutex]::TryOpenExisting("ProjectIQ_AppMutex", [ref]$m)
+            if ($m) { $m.Dispose() }
+            Start-Sleep -Milliseconds 200
+          }
+          if (!$seen) { throw "Running app did not hold ProjectIQ_AppMutex (installer could not detect it)" }
+          "App mutex held while running: installer will ask users to close ProjectIQ before updating"
           if (!$p.WaitForExit(120000)) { $p.Kill(); throw "GUI did not finish smoke test in time" }
           if ($p.ExitCode -ne 0) { Get-Content "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -ErrorAction SilentlyContinue; throw "GUI exit code $($p.ExitCode)" }
           if (!(Test-Path $env:PROJECTIQ_SMOKE_OUT)) { throw "No screenshot captured" }
