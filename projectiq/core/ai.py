@@ -1,96 +1,314 @@
-"""AI Scene Doctor: combines the technical report with a rendered preview.
+"""AI provider layer used by Advanced AI Analysis, AI Scene Doctor Pro and the AI Workflow Assistant.
 
-Two layers:
-  1. Built-in visual inspection (always available in Pro/trial): exposure, contrast, colour cast,
-     saturation and composition measured from the preview image (see preview.py + rules).
-  2. Optional AI critique via a pluggable provider. The bundled provider calls Anthropic's Messages API
-     using the user's own API key (Settings › AI). Nothing is sent anywhere unless a key is configured
-     and the user clicks "Ask AI".
+Providers
+  * Anthropic (Claude) and OpenAI, using the customer's own API key (stored encrypted, see credentials.py).
+  * "ProjectIQ Cloud" is reserved for a future hosted service; it is listed but reports itself unavailable
+    until a hosted endpoint exists — nothing pretends to work.
+
+Privacy: this module never sends anything by itself. The UI asks for consent (showing exactly what will be
+sent) before each request unless the user has chosen otherwise in Settings › AI.
 """
 from __future__ import annotations
 
 import base64
 import json
+import mimetypes
 import ssl
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 from .db import get_db
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
-SYSTEM = (
-    "You are ProjectIQ Scene Doctor, a senior lighting, look-development and compositing supervisor. "
-    "You receive a technical scene report from a creative application plus (optionally) a preview render. "
-    "Give specific, actionable creative and technical recommendations that preserve the artist's intent. "
-    "Never suggest changing the subject matter or style unless asked. Structure the answer as: "
-    "1) What works, 2) Top 5 improvements (each: issue → why it matters → exact steps in the host app), "
-    "3) Performance notes. Be concise and concrete; refer to settings by their exact UI names."
-)
+PROVIDERS = {
+    "anthropic": {"label": "Anthropic Claude", "default_model": "claude-sonnet-5-5", "key_setting": "ai.anthropic_key",
+                  "key_hint": "sk-ant-…", "own_key": True},
+    "openai": {"label": "OpenAI", "default_model": "gpt-5.5", "key_setting": "ai.openai_key",
+               "key_hint": "sk-…", "own_key": True},
+    "cloud": {"label": "ProjectIQ Cloud (coming later)", "default_model": "", "key_setting": "",
+              "key_hint": "", "own_key": False},
+}
+DEFAULT_PROVIDER = "anthropic"
+DEFAULT_MODEL = PROVIDERS["anthropic"]["default_model"]
+MAX_JSON = 60000
+
+# ------------------------------------------------------------------ prompts
+SCENE_DOCTOR = (
+    "You are ProjectIQ Scene Doctor, a senior lighting, look-development and compositing supervisor. You receive a "
+    "technical project report from Blender, DaVinci Resolve or After Effects, measured image statistics and (if "
+    "provided) a rendered image. Assess lighting balance, exposure, contrast, colour grading and colour casts, "
+    "composition and camera framing, material appearance, atmosphere and depth, shadows, visual balance and overall "
+    "coherence. Preserve the artist's intent; never suggest changing subject matter or style unless asked. Use the "
+    "measured statistics as ground truth for exposure and clipping. Structure the answer in Markdown:\n"
+    "## What works\n## Priority improvements\nA numbered list, most important first. For each: the issue → why it "
+    "matters → exact steps in the host application (use real UI names).\n## Materials & atmosphere\n"
+    "## Quick wins\nBe concrete, never vague ('make it better' is not allowed).")
+SCENE_COMPARE = (
+    "You are ProjectIQ Scene Doctor. You receive two renders of the same scene: BEFORE (first image) and AFTER "
+    "(second image), with measured statistics for both. Explain in Markdown what improved, what got worse, and the "
+    "next three concrete steps. Use the measurements as ground truth for exposure, contrast and clipping.")
+DEEP_ANALYSIS = (
+    "You are ProjectIQ's senior technical director for Blender, DaVinci Resolve and After Effects. You receive a "
+    "project analysis report (measured data, estimates clearly marked), the user's hardware profile, the predicted "
+    "slowdown risks and a hardware-prioritised list of findings. Write a deep analysis in Markdown:\n"
+    "## Summary\nTwo or three sentences on the project's health and the single biggest limiter.\n"
+    "## Bottlenecks and why they happen\nFor each real bottleneck: cause → mechanism (what the software actually "
+    "does) → evidence from the report.\n## Prioritised plan for this hardware\nNumbered steps, most impact first, "
+    "each with the expected effect and exact steps in the host app.\n## Predicted slowdowns\nWhen and where the user "
+    "will feel them (viewport, render, playback, export).\n## Keep as is\nExpensive features that look intentional "
+    "and are worth keeping.\nNever invent numbers that are not in the report; say 'estimate' when you use estimates.")
+ASSISTANT = (
+    "You are the ProjectIQ Workflow Assistant: a friendly, expert technical director for Blender, DaVinci Resolve and "
+    "After Effects. Help with troubleshooting, workflow recommendations, performance and quality. When project "
+    "context is attached, ground your answer in it and cite the relevant findings. Give exact UI paths and settings. "
+    "If something depends on information you don't have, say what to check. Use concise Markdown.")
+
+
+class AIError(RuntimeError):
+    pass
+
+
+def _ctx() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:
+        pass
+    return ctx
+
+
+def _post(url: str, headers: dict, body: dict, timeout: int = 180) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={**headers, "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="ignore")
+        try:
+            detail = json.loads(detail).get("error", {}).get("message", detail)
+        except Exception:
+            pass
+        if e.code in (401, 403):
+            raise AIError("The AI service rejected the API key. Check it in Settings › AI.") from e
+        if e.code == 429:
+            raise AIError("The AI service is rate-limiting this key (or its credit ran out). Try again shortly.") from e
+        raise AIError(f"The AI service returned an error ({e.code}): {str(detail)[:300]}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise AIError(f"Couldn't reach the AI service. Check your internet connection. ({e})") from e
+
+
+def _image_b64(path: str) -> tuple[str, str]:
+    p = Path(path)
+    mime = mimetypes.guess_type(p.name)[0] or "image/png"
+    if mime not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+        # convert anything else (tif, bmp, exr previews…) to PNG
+        from PIL import Image
+        import io
+        buf = io.BytesIO()
+        Image.open(p).convert("RGB").save(buf, "PNG")
+        return "image/png", base64.b64encode(buf.getvalue()).decode()
+    return mime, base64.b64encode(p.read_bytes()).decode()
 
 
 class Provider:
-    name = "base"
-
-    def available(self) -> bool:
-        return False
-
-    def critique(self, report_summary: dict, image_path: str | None) -> str:
-        raise NotImplementedError
-
-
-class AnthropicProvider(Provider):
-    name = "Anthropic Claude"
+    key_name = ""
 
     def __init__(self):
         db = get_db()
-        from .credentials import get_secret
-        self.key = get_secret(db, "ai.anthropic_key")
-        self.model = db.get_setting("ai.model") or DEFAULT_MODEL
+        info = PROVIDERS[self.key_name]
+        self.label = info["label"]
+        legacy = db.get_setting("ai.model") if self.key_name == "anthropic" else None   # v1.x setting
+        self.model = db.get_setting(f"ai.model.{self.key_name}") or legacy or info["default_model"]
+        self.key = ""
+        if info["key_setting"]:
+            from .credentials import get_secret
+            self.key = get_secret(db, info["key_setting"])
 
     def available(self) -> bool:
         return bool(self.key)
 
-    def critique(self, report_summary: dict, image_path: str | None) -> str:
-        content: list[dict] = []
-        if image_path and Path(image_path).exists():
-            data = base64.b64encode(Path(image_path).read_bytes()).decode()
-            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
-        content.append({"type": "text", "text": "Scene report (JSON):\n" + json.dumps(report_summary)[:60000]})
-        body = json.dumps({"model": self.model, "max_tokens": 1800, "system": SYSTEM,
-                           "messages": [{"role": "user", "content": content}]}).encode()
-        req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, method="POST", headers={
-            "x-api-key": self.key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    def unavailable_reason(self) -> str:
+        return "" if self.available() else f"Add your {self.label} API key in Settings › AI."
+
+    def chat(self, system: str, messages: list[dict], images: list[str] | None = None,
+             max_tokens: int = 2000) -> str:
+        """messages: [{"role": "user"|"assistant", "content": str}]. images attach to the last user message."""
+        raise NotImplementedError
+
+    def build_request(self, system, messages, images, max_tokens) -> tuple[str, dict, dict]:
+        raise NotImplementedError
+
+
+class AnthropicProvider(Provider):
+    key_name = "anthropic"
+
+    def build_request(self, system, messages, images, max_tokens):
+        msgs = []
+        for i, m in enumerate(messages):
+            content: list[dict] = []
+            if images and i == len(messages) - 1 and m["role"] == "user":
+                for img in images:
+                    mime, data = _image_b64(img)
+                    content.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
+            content.append({"type": "text", "text": m["content"]})
+            msgs.append({"role": m["role"], "content": content})
+        body = {"model": self.model, "max_tokens": max_tokens, "system": system, "messages": msgs}
+        headers = {"x-api-key": self.key, "anthropic-version": "2023-06-01"}
+        return "https://api.anthropic.com/v1/messages", headers, body
+
+    def chat(self, system, messages, images=None, max_tokens=2000):
+        if not self.available():
+            raise AIError(self.unavailable_reason())
+        url, headers, body = self.build_request(system, messages, images, max_tokens)
+        j = _post(url, headers, body)
+        text = "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
+        if not text:
+            raise AIError("The AI service returned an empty answer.")
+        return text
+
+
+class OpenAIProvider(Provider):
+    key_name = "openai"
+
+    def build_request(self, system, messages, images, max_tokens):
+        msgs = [{"role": "system", "content": system}]
+        for i, m in enumerate(messages):
+            if images and i == len(messages) - 1 and m["role"] == "user":
+                parts = [{"type": "text", "text": m["content"]}]
+                for img in images:
+                    mime, data = _image_b64(img)
+                    parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
+                msgs.append({"role": "user", "content": parts})
+            else:
+                msgs.append({"role": m["role"], "content": m["content"]})
+        # newer OpenAI models take max_completion_tokens (max_tokens is rejected) and fixed temperature
+        body = {"model": self.model, "messages": msgs, "max_completion_tokens": max_tokens}
+        headers = {"authorization": f"Bearer {self.key}"}
+        return "https://api.openai.com/v1/chat/completions", headers, body
+
+    def chat(self, system, messages, images=None, max_tokens=2000):
+        if not self.available():
+            raise AIError(self.unavailable_reason())
+        url, headers, body = self.build_request(system, messages, images, max_tokens)
+        j = _post(url, headers, body)
         try:
-            ctx = ssl.create_default_context()
-            try:
-                import certifi
-                ctx.load_verify_locations(certifi.where())
-            except Exception:
-                pass
-            with urllib.request.urlopen(req, timeout=120, context=ctx) as resp:
-                j = json.loads(resp.read())
-        except urllib.error.HTTPError as e:
-            msg = e.read().decode(errors="ignore")
-            raise RuntimeError(f"The AI service returned an error ({e.code}). {msg[:300]}") from e
-        except OSError as e:
-            raise RuntimeError(f"Couldn't reach the AI service: {e}") from e
-        return "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
+            text = j["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError):
+            text = ""
+        if not text:
+            raise AIError("The AI service returned an empty answer.")
+        return text
 
 
-def provider() -> Provider:
-    return AnthropicProvider()
+class CloudProvider(Provider):
+    """Placeholder for a future hosted ProjectIQ AI service. Deliberately unavailable."""
+    key_name = "cloud"
+
+    def available(self) -> bool:
+        return False
+
+    def unavailable_reason(self) -> str:
+        return ("ProjectIQ Cloud isn't available yet. Choose Anthropic or OpenAI in Settings › AI and add your own "
+                "API key.")
+
+    def chat(self, *a, **k):
+        raise AIError(self.unavailable_reason())
 
 
+_CLASSES = {"anthropic": AnthropicProvider, "openai": OpenAIProvider, "cloud": CloudProvider}
+
+
+def provider_name() -> str:
+    name = get_db().get_setting("ai.provider") or DEFAULT_PROVIDER
+    return name if name in _CLASSES else DEFAULT_PROVIDER
+
+
+def provider(name: str | None = None) -> Provider:
+    return _CLASSES[name or provider_name()]()
+
+
+def test_connection(name: str | None = None) -> str:
+    """Sends a tiny request (no project data) and returns the model's short reply."""
+    return provider(name).chat("Reply with exactly: OK", [{"role": "user", "content": "Connection test."}],
+                               max_tokens=16)
+
+
+# ------------------------------------------------------------------ what gets sent
 def summarise_for_ai(report: dict) -> dict:
-    s = report.get("stats", {})
-    out = {"app": report["app"], "health": report["health"], "summary": report.get("summary"),
-           "bottleneck": report.get("bottleneck"),
-           "findings": [{k: f[k] for k in ("severity", "category", "title", "detail")} for f in report["findings"]],
-           "enhance": [{k: f[k] for k in ("category", "title", "detail")} for f in report.get("enhance", [])]}
+    """Compact report summary for AI requests. Includes file names but not folder paths."""
+    s = report.get("stats", {}) or {}
+    out = {"app": report["app"], "project": Path(report["path"].replace("resolve://", "")).name,
+           "health": report["health"], "summary": report.get("summary"),
+           "bottleneck": {k: v for k, v in (report.get("bottleneck") or {}).items() if k != "breakdown"},
+           "findings": [{k: f.get(k) for k in ("level", "severity", "category", "title", "detail", "impact")}
+                        for f in report["findings"]],
+           "enhance": [{k: f.get(k) for k in ("category", "title", "detail")} for f in report.get("enhance", [])],
+           "hardware": {k: (report.get("hardware") or {}).get(k) for k in ("cpu", "ram_gb", "gpus")}}
     if report["app"] == "blender":
         out["render"] = s.get("render")
-        out["cameras"] = s.get("cameras")
+        out["cameras"] = [{k: c.get(k) for k in ("name", "lens", "dof", "fstop", "active")} for c in s.get("cameras") or []]
         out["world"] = s.get("world")
+        out["totals"] = s.get("totals")
         out["lights"] = [{"name": o["name"], **(o.get("light") or {})} for o in s.get("objects", []) if o["type"] == "LIGHT"]
-        out["materials"] = [{"name": m["name"], "nodes": m["nodes"], "volume": m["volume"]} for m in s.get("materials", [])][:60]
+        out["materials"] = [{"name": m["name"], "nodes": m["nodes"], "volume": m["volume"],
+                             "transmission": m.get("transmission"), "displacement": m.get("displacement")}
+                            for m in s.get("materials", [])][:60]
+        out["heaviest_objects"] = [{"name": o["name"], "tris": (o.get("evaluated") or {}).get("tris")}
+                                   for o in sorted(s.get("objects", []), key=lambda o: -((o.get("evaluated") or {})
+                                                                                         .get("tris", 0)))[:12]]
+        out["textures"] = [{"name": i["name"], "size": f"{i['width']}x{i['height']}", "float": i.get("float")}
+                           for i in sorted(s.get("images", []), key=lambda i: -i.get("memory_bytes", 0))[:20]]
+    elif report["app"] == "resolve":
+        out["project_stats"] = {k: s.get(k) for k in ("timelines", "video_tracks", "video_clips", "audio_clips",
+                                                      "transitions", "fusion_comps", "ofx_effects", "color_nodes",
+                                                      "compound_clips", "nested_timelines", "noise_reduction",
+                                                      "proxies", "optimized_media", "render_cache", "codecs",
+                                                      "resolutions")}
+    else:
+        out["project_stats"] = {k: s.get(k) for k in ("comp_count", "layer_count", "effect_instances", "expressions",
+                                                      "footage_count", "bit_depth", "motion_blur_comps", "precomps")}
+        out["expensive_effects"] = (s.get("expensive_effects") or [])[:20]
     return out
+
+
+def payload_preview(payload: dict, images: list[str] | None = None) -> str:
+    """Human-readable description of exactly what a request will contain (shown in the consent dialog)."""
+    text = json.dumps(payload, indent=2)[:MAX_JSON]
+    if images:
+        text += "\n\nImages: " + ", ".join(Path(i).name for i in images)
+    return text
+
+
+def deep_analysis(report: dict, extras: dict) -> tuple[str, dict]:
+    payload = {"report": summarise_for_ai(report), **extras}
+    msg = "Project analysis data (JSON):\n" + json.dumps(payload)[:MAX_JSON]
+    return provider().chat(DEEP_ANALYSIS, [{"role": "user", "content": msg}], max_tokens=2600), payload
+
+
+def scene_critique(report: dict, visual: dict, image: str | None) -> str:
+    payload = {"report": summarise_for_ai(report), "visual_inspection": visual}
+    msg = "Scene data (JSON):\n" + json.dumps(payload)[:MAX_JSON]
+    return provider().chat(SCENE_DOCTOR, [{"role": "user", "content": msg}], images=[image] if image else None,
+                           max_tokens=2200)
+
+
+def scene_compare(before: dict, after: dict, before_img: str, after_img: str) -> str:
+    payload = {"before": before, "after": after}
+    msg = "Measured statistics (JSON):\n" + json.dumps(payload)
+    return provider().chat(SCENE_COMPARE, [{"role": "user", "content": msg}], images=[before_img, after_img],
+                           max_tokens=1600)
+
+
+def assistant_reply(history: list[dict], context: dict | None) -> str:
+    """history: alternating user/assistant messages ending with a user message."""
+    msgs = [dict(m) for m in history[-16:] if m.get("content")]
+    while msgs and msgs[0]["role"] != "user":       # conversations must start with the user
+        msgs.pop(0)
+    if not msgs or msgs[-1]["role"] != "user":
+        raise AIError("Type a question first.")
+    if context:
+        msgs[-1]["content"] = ("Project context (JSON):\n" + json.dumps(context)[:MAX_JSON] + "\n\nQuestion:\n"
+                               + msgs[-1]["content"])
+    return provider().chat(ASSISTANT, msgs, max_tokens=1800)

@@ -227,7 +227,8 @@ class LibraryPage(QWidget):
         head.addWidget(self.search)
         head.addWidget(self.sort)
         cl.addLayout(head)
-        self.scan_bar = QProgressBar()
+        from ..motion import LiquidProgress
+        self.scan_bar = LiquidProgress()
         self.scan_bar.setVisible(False)
         self.scan_lbl = label("", "Faint")
         self.scan_lbl.setVisible(False)

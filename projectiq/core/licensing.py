@@ -1,7 +1,8 @@
 """Licensing: Free tier, 14-day Pro trial, and offline-verifiable Pro licence keys (Ed25519-signed).
 
-Free: Analyse, Enhance recommendations, Library, Insights, hardware-aware reports, single safe fixes.
-Pro:  Smart Optimizer (multi-fix optimised copies with before/after renders), AI Scene Doctor and Compare.
+Free: project analysis and statistics, hardware-aware reports, single safe fixes (Fix), Scene Doctor's measured
+      check, basic comparisons, the asset library (incl. duplicates and missing files), Insights and basic reports.
+Pro:  everything in PRO_FEATURES below. A 14-day Pro trial starts on first launch.
 """
 from __future__ import annotations
 
@@ -13,7 +14,17 @@ from .db import get_db
 
 PUBLIC_KEY_B64 = "bbKr+0qGdc0esHTDzwTAcOnPV2QAMDwWMOgtoZOJxuA="
 TRIAL_DAYS = 14
-PRO_FEATURES = {"smart_optimizer": "Smart Optimizer", "scene_doctor": "AI Scene Doctor", "compare": "Compare"}
+PRO_FEATURES = {
+    "ai_analysis": "Advanced AI Analysis",
+    "scene_doctor_ai": "AI Scene Doctor Pro (AI critique and before/after comparison)",
+    "smart_optimizer": "Smart Optimizer Pro",
+    "batch_optimise": "Batch optimisation",
+    "insights_pro": "Advanced Project Insights",
+    "compare_advanced": "Advanced project comparisons",
+    "pro_reports": "Professional reports",
+    "library_pro": "Premium Asset Library",
+    "assistant": "AI Workflow Assistant",
+}
 
 
 def _b64d(s: str) -> bytes:

@@ -12,8 +12,9 @@ from ...core.findings import LEVEL_LABELS, LEVELS, finding_level
 from ...core.licensing import get_license
 from ..state import state
 from ..theme import APP_COLORS, C, LEVEL_COLORS
-from ..widgets import (Card, HealthRing, IconLabel, Pill, ProLockedCard, button, card_header, clear_layout, hbox,
-                       label, level_pill, page_scaffold, vbox)
+from ..motion import stagger_in
+from ..widgets import (Card, HealthRing, IconLabel, Pill, button, card_header, clear_layout, hbox,
+                       label, level_pill, page_scaffold, pro_tag, vbox)
 
 VERDICT = {"better": ("Better", C["good"]), "worse": ("Worse", C["critical"]), "same": ("Same", C["text3"]),
            "changed": ("Changed", C["info"])}
@@ -24,7 +25,7 @@ class ComparePage(QWidget):
         super().__init__()
         outer, self.body, right = page_scaffold(
             "Compare", "Put two analyses side by side: versions of a project, or a project before and after "
-            "optimising", pro=True)
+            "optimising")
         self.a = QComboBox()
         self.b = QComboBox()
         for cb in (self.a, self.b):
@@ -68,8 +69,6 @@ class ComparePage(QWidget):
 
     def on_show(self):
         self._fill()
-        if not get_license().has("compare"):
-            return self._locked()
         if self.a.currentData() is None and self.b.currentData() is None:
             self._suggest()
         self.run()
@@ -103,20 +102,19 @@ class ComparePage(QWidget):
             self._select(self.b, a)
             self.run()
 
-    def _locked(self):
-        clear_layout(self.content)
-        self.content.addWidget(ProLockedCard(
-            "Compare", "See exactly what changed between two analyses.",
-            ["Any two analyses: versions, branches, or before and after optimising",
-             "Health, memory, geometry, textures and render settings side by side",
-             "Which issues were fixed, which are new and which remain",
-             "Clear better / worse verdict for every metric"],
-            lambda: (state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))))
+    def _upsell(self) -> Card:
+        c = Card(padding=18)
+        c.lay.addLayout(hbox(pro_tag(), label("Advanced comparison", "H2"), None, spacing=8))
+        for b in ("Health, memory, geometry, textures and render settings side by side with better / worse verdicts",
+                  "Which issues were fixed, which are new and which remain",
+                  "Compare many versions of a project at once in Pro Insights"):
+            c.lay.addLayout(hbox(IconLabel("check", C["good"], 14), label(b, "Muted", wrap=True), spacing=8))
+        c.lay.addLayout(hbox(button("Unlock Pro", "Primary", "crown", on_click=lambda: (
+            state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))), None))
+        return c
 
     # ------------------------------------------------------------------ view
     def run(self):
-        if not get_license().has("compare"):
-            return self._locked()
         clear_layout(self.content)
         ida, idb = self.a.currentData(), self.b.currentData()
         if not ida or not idb or ida == idb:
@@ -134,18 +132,34 @@ class ComparePage(QWidget):
         if not ra or not rb:
             return
         res = compare_reports(ra, rb)
-        self.content.addWidget(self._header(ra, rb, res))
+        advanced = get_license().has("compare_advanced")
+        cards = [self._header(ra, rb, res)]
+        self.content.addWidget(cards[0])
         if not res["same_app"]:
             self.content.addWidget(label("These analyses are from different applications, so only health and "
                                          "issues are compared.", "Faint", wrap=True))
         grid = QGridLayout()
         grid.setSpacing(16)
-        grid.addWidget(self._metrics(res), 0, 0)
-        grid.addWidget(self._levels(res), 0, 1)
-        grid.setColumnStretch(0, 3)
-        grid.setColumnStretch(1, 2)
+        lv = self._levels(res)
+        cards.append(lv)
+        if advanced:
+            m = self._metrics(res)
+            cards.append(m)
+            grid.addWidget(m, 0, 0)
+            grid.addWidget(lv, 0, 1)
+            grid.setColumnStretch(0, 3)
+            grid.setColumnStretch(1, 2)
+        else:
+            up = self._upsell()
+            cards.append(up)
+            grid.addWidget(lv, 0, 0)
+            grid.addWidget(up, 0, 1)
         self.content.addLayout(grid)
-        self.content.addWidget(self._issues(res))
+        if advanced:
+            iss = self._issues(res)
+            cards.append(iss)
+            self.content.addWidget(iss)
+        stagger_in(cards)
 
     def _side(self, r: dict, tag: str) -> QWidget:
         w = QFrame()

@@ -3,18 +3,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
-                               QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
                                QStackedWidget, QGridLayout, QAbstractItemView)
 
 from ...core.db import get_db
 from ...core.findings import LEVEL_LABELS, LEVELS, finding_level, fmt_bytes, fmt_num, level_counts
 from ...core.coverage import coverage
 from ...core.inventory import inventory
-from ...core.paths import reports_dir
-from ...core.reporting import report_html
 from ...core.analysis import analyse_file, analyse_resolve_live
 from .. import icons
 from ..state import state
@@ -206,6 +204,8 @@ class ReportView(QWidget):
                                f"{', '.join(g['name'] for g in hw.get('gpus') or []) or 'no GPU detected'} · "
                                f"{hw.get('ram_gb', '?')} GB RAM", "Faint", wrap=True))
         self.v.addStretch(1)
+        from ..motion import stagger_in
+        stagger_in([self.v.itemAt(i).widget() for i in range(self.v.count()) if self.v.itemAt(i).widget()][:8])
 
     def _filter(self, sev: str):
         self._sev = sev
@@ -282,15 +282,15 @@ class ReportView(QWidget):
         return w
 
     def export(self):
-        r = self.report
-        if not r:
-            return
-        default = str(reports_dir() / f"{Path(r['path'].replace('resolve://', '')).stem} - ProjectIQ report.html")
-        f, _ = QFileDialog.getSaveFileName(self, "Export report", default, "HTML report (*.html)")
-        if not f:
-            return
-        Path(f).write_text(report_html(r), encoding="utf-8")
-        state.toast.emit(f"Report exported to {Path(f).name}", "good")
+        if self.report:
+            from ..report_export import export_report
+            ai_md = None
+            row = get_db().one("SELECT data FROM reports WHERE kind='ai_analysis' AND project_id=(SELECT project_id "
+                               "FROM reports WHERE id=?) ORDER BY created_at DESC LIMIT 1", (self.report_id,))
+            if row:
+                import json as _json
+                ai_md = _json.loads(row["data"]).get("ai")
+            export_report(self, self.report, ai_md)
 
 
 class CoverageCard(Card):
@@ -450,11 +450,14 @@ class AnalysePage(QWidget):
         pc = Card(padding=28, spacing=14)
         self.p_title = label("Analysing…", "H2")
         self.p_file = label("", "Mono")
-        self.p_bar = QProgressBar()
+        from ..liquid import LiquidHero
+        from ..motion import LiquidProgress
+        self.p_bar = LiquidProgress(height=16)
         self.p_bar.setRange(0, 100)
         self.p_stage = label("", "Muted")
-        pc.add(hbox(IconBadge("analyse", C["accent"], 40, 21), vbox(self.p_title, self.p_file, spacing=2), None,
-                    button("Cancel", on_click=self.cancel), spacing=14), self.p_bar, self.p_stage)
+        scan = LiquidHero(height=130, blobs=4, seed=3)
+        pc.add(scan, hbox(IconBadge("analyse", C["accent"], 40, 21), vbox(self.p_title, self.p_file, spacing=2), None,
+                          button("Cancel", on_click=self.cancel), spacing=14), self.p_bar, self.p_stage)
         pp.setLayout(vbox(pc, None))
         self.stack.addWidget(pp)
         # report page
@@ -559,6 +562,8 @@ class AnalysePage(QWidget):
         name = Path(report["path"].replace("resolve://", "")).name
         state.toast.emit(f"{name}: health {report['health']}/100", "good" if report["health"] >= 80 else "info")
         state.notify.emit("Analysis complete", f"{name} — health {report['health']}/100")
+        from ..motion import burst
+        QTimer.singleShot(120, lambda: burst(self.report_view, "Analysis complete"))
 
     def _failed(self, msg: str):
         self.worker = None

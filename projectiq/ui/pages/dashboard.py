@@ -162,6 +162,12 @@ class DashboardPage(QWidget):
     # ------------------------------------------------------------------ data
     def on_show(self):
         self.refresh()
+        # motion: numbers count up and cards rise in when the Dashboard is opened
+        from ..motion import count_up, stagger_in
+        for key, (num, fmt) in getattr(self, "_nums", {}).items():
+            count_up(self.stats[key].value, num, fmt)
+        stagger_in([self.hero, self.recent_card, self.apps_card, self.hw_card, self.attention_card, self.opt_card,
+                    self.trend_card, self.analyses_card, self.assets_card])
 
     def refresh(self):
         db = get_db()
@@ -181,6 +187,10 @@ class DashboardPage(QWidget):
         self.stats["assets"].set(f"{cnt:,}", f"{roots} folder(s)")
         opt = db.one("SELECT COUNT(*) n FROM optimisations")["n"]
         self.stats["saved"].set(str(opt), "safe copies created")
+        self._nums = {"projects": (n, lambda v: f"{v:,.0f}"), "issues": (issues, lambda v: f"{v:,.0f}"),
+                      "assets": (cnt, lambda v: f"{v:,.0f}"), "saved": (opt, lambda v: f"{v:,.0f}")}
+        if avg is not None:
+            self._nums["health"] = (avg, lambda v: f"{v:.0f}")
 
         clear_layout(self.recent_box)
         if not projects:

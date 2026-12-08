@@ -174,20 +174,29 @@ def test_resolve_inventory(tmp_path):
     assert secs["media"]["rows"][0][2] in ("Missing", "Linked")
 
 
-def test_html_export_contains_everything():
+def test_html_export_basic_and_professional():
     d, F, rep = _blend_report()
     rep["findings"][0]["title"] = "<script>alert(1)</script>"
-    out = report_html(rep)
-    assert "<script>alert(1)</script>" not in out and "&lt;script&gt;" in out
-    for text in ("What this report is based on", "Project inventory", "Not accessible", "Informational".lower(),
-                 "Likely impact", "skin_8k.png"):
-        assert text in out, text
+    basic = report_html(rep)
+    assert "<script>alert(1)</script>" not in basic and "&lt;script&gt;" in basic
+    for text in ("What this report is based on", "Not accessible", "What to do"):
+        assert text in basic, text
+    for text in ("Project inventory", "Prioritised plan", "Likely impact"):
+        assert text not in basic, text                       # professional-only sections
+    from projectiq.core.predict import predict_slowdowns, prioritise, render_recommendations
+    extras = {"priorities": prioritise(rep), "predictions": predict_slowdowns(rep),
+              "render_recs": render_recommendations(rep), "ai_html": "<p>AI says hi</p>"}
+    pro = report_html(rep, pro=True, extras=extras)
+    for text in ("Professional report", "Project inventory", "Prioritised plan for this hardware",
+                 "Predicted slowdowns", "Render settings for this PC", "AI deep analysis", "AI says hi",
+                 "Likely impact", "skin_8k.png", "informational", "Creative recommendations"):
+        assert text in pro, text
     # an old report (no coverage/levels stored) still exports
     rep.pop("coverage")
     rep.pop("levels")
     for f in rep["findings"]:
         f.pop("level")
-    assert "Inspected" in report_html(rep)
+    assert "Inspected" in report_html(rep) and "Inspected" in report_html(rep, pro=True)
 
 
 def test_virtual_display_adapters_are_not_gpus():

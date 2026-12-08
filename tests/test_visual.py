@@ -14,7 +14,7 @@ os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_test_"))
 import pytest  # noqa: E402
 from PySide6.QtCore import QPointF  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 from test_core import HW_SMALL, blend_data  # noqa: E402
 from projectiq.core import rules_blender  # noqa: E402
@@ -180,9 +180,13 @@ def test_pro_pages_unlocked_during_trial(app):
 
 def test_pro_pages_locked_on_free_plan(app):
     from projectiq.core.licensing import get_license
+    from projectiq.ui.pages.ai_analysis import AIAnalysisPage
+    from projectiq.ui.pages.assistant import AssistantPage
     from projectiq.ui.pages.compare import ComparePage
     from projectiq.ui.pages.enhance import EnhancePage
     from projectiq.ui.pages.fix import FixPage
+    from projectiq.ui.pages.insights_pro import InsightsProPage
+    from projectiq.ui.pages.library_pro import LibraryProPage
     from projectiq.ui.widgets import ProLockedCard
     a, b = _seed_reports()
     _set_plan("free")
@@ -192,12 +196,26 @@ def test_pro_pages_locked_on_free_plan(app):
         opt.load(a)
         assert opt.findChildren(ProLockedCard)
         opt.run()                                               # no-op when locked
+        for page in (AIAnalysisPage(), InsightsProPage(), LibraryProPage(), AssistantPage()):
+            if hasattr(page, "load") and isinstance(page, AIAnalysisPage):
+                page.load(a)
+            else:
+                page.on_show()
+            assert page.findChildren(ProLockedCard), type(page).__name__
+        # Scene Doctor: the measured check stays free, the AI critique / comparison buttons are Pro
         doc = EnhancePage("doctor")
         doc.load(a)
-        assert doc.findChildren(ProLockedCard)
+        assert not doc.findChildren(ProLockedCard)
+        doc._show_doctor({"preview": None, "stats": {"mean": 0.4, "contrast": 0.2, "saturation": 0.3, "clip_high": 0,
+                                                     "clip_low": 0, "cast": "neutral", "cast_strength": 0},
+                          "visual": []})
+        texts = {b_.text(): b_.isEnabled() for b_ in doc.findChildren(QPushButton)}
+        assert texts.get("AI critique") is False and texts.get("Compare before / after…") is False
+        # Compare: basic comparison is free, the advanced metrics are Pro
         cmp = ComparePage()
         cmp.compare_ids(a, b)
-        assert cmp.findChildren(ProLockedCard)
+        labels = [l.text() for l in cmp.findChildren(QLabel)]
+        assert "Issues by level" in labels and "Advanced comparison" in labels and "Metrics" not in labels
         free_fix = FixPage("fix")                               # the free workspace still works
         free_fix.load(a)
         assert not free_fix.findChildren(ProLockedCard) and free_fix.checks
@@ -215,7 +233,8 @@ def test_main_window_has_pro_tabs_and_effects(app):
         assert key in w.pages and key in w.nav_buttons
         w.go(key, animate=False)
         assert w.stack.currentWidget() is w.pages[key]
-    assert set(w.pro_tags) == {"smart_optimizer", "scene_doctor", "compare"}
+    assert set(w.pro_tags) == {"ai_analysis", "scene_doctor_ai", "smart_optimizer", "insights_pro",
+                               "compare_advanced", "library_pro", "assistant"}
     assert all(t.text() == "PRO" for t in w.pro_tags.values())
     from projectiq.core.db import get_db
     get_db().set_setting("appearance.liquid_cursor", False)
@@ -224,6 +243,14 @@ def test_main_window_has_pro_tabs_and_effects(app):
     get_db().set_setting("appearance.liquid_cursor", True)
     w._apply_effects()
     assert w.cursor_fx.enabled
+    _set_plan("free")
+    try:
+        w._update_plan()
+        assert w.pro_tags["ai_analysis"].text() == "🔒 PRO"
+        assert w.pro_tags["scene_doctor_ai"].text() == "PRO"     # partly free
+    finally:
+        _set_plan("trial")
+        w._update_plan()
     w.close()
 
 

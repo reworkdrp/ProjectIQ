@@ -134,7 +134,7 @@ QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['
 QFrame#Sidebar {{ background: {m['sidebar']}; border-right: 1px solid {m['edge']}; }}
 QLabel#Brand {{ font-size: 16px; font-weight: 700; letter-spacing: 2.2px; }}
 QLabel#BrandSub {{ color: {C['text3']}; font-size: 9px; font-weight: 600; letter-spacing: 1.6px; }}
-QPushButton#NavButton {{ text-align: left; padding: 9px 12px; border-radius: 12px; border: 1px solid transparent;
+QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 12px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
 QPushButton#NavButton:hover {{ background: {m['hover']}; color: {C['text']}; }}
 QPushButton#NavButton:checked {{ color: {C['text']}; font-weight: 600; border: 1px solid {m['edge']};

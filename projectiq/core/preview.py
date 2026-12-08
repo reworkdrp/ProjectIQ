@@ -72,3 +72,31 @@ def compare(before: str | Path, after: str | Path) -> dict:
     n = sum(hist) or 1
     changed = sum(hist[20:]) / n
     return {"similarity": round(1 - mean_diff, 4), "changed_pixels": round(changed, 4)}
+
+
+def compare_image_stats(a: dict, b: dict) -> list[dict]:
+    """Before/after rows for two image_stats() results with a better/worse/same verdict.
+
+    Exposure and contrast are judged by distance from a balanced target; clipping and colour cast by lower-is-better.
+    """
+    def closer(va, vb, target, tol):
+        da, db = abs(va - target), abs(vb - target)
+        return "same" if abs(da - db) < tol else ("better" if db < da else "worse")
+
+    def lower(va, vb, tol):
+        return "same" if abs(va - vb) < tol else ("better" if vb < va else "worse")
+
+    rows = [
+        ("Brightness", f"{a['mean'] * 100:.0f}%", f"{b['mean'] * 100:.0f}%", closer(a["mean"], b["mean"], 0.45, 0.01)),
+        ("Contrast", f"{a['contrast']:.2f}", f"{b['contrast']:.2f}", closer(a["contrast"], b["contrast"], 0.21, 0.005)),
+        ("Clipped highlights", f"{a['clip_high'] * 100:.1f}%", f"{b['clip_high'] * 100:.1f}%",
+         lower(a["clip_high"], b["clip_high"], 0.001)),
+        ("Crushed shadows", f"{a['clip_low'] * 100:.1f}%", f"{b['clip_low'] * 100:.1f}%",
+         lower(a["clip_low"], b["clip_low"], 0.001)),
+        ("Saturation", f"{a['saturation'] * 100:.0f}%", f"{b['saturation'] * 100:.0f}%",
+         closer(a["saturation"], b["saturation"], 0.42, 0.01)),
+        ("Colour cast", f"{a['cast'].split(' /')[0]} ({a.get('cast_strength', 0):.2f})",
+         f"{b['cast'].split(' /')[0]} ({b.get('cast_strength', 0):.2f})",
+         lower(a.get("cast_strength", 0), b.get("cast_strength", 0), 0.005)),
+    ]
+    return [{"label": r[0], "a": r[1], "b": r[2], "verdict": r[3]} for r in rows]

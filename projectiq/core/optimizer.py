@@ -69,8 +69,57 @@ def optimise(project_id: int, before_report_id: int, report: dict, fixes: list[d
     db.save_optimisation(project_id, src, result.get("output") or str(folder), before_report_id, after_id,
                          result.get("changes", []))
     result["folder"] = str(folder)
+    result["before_report_id"] = before_report_id
+    result["after_report_id"] = after_id
     p(100, "Done")
     return result
+
+
+def default_fixes(report: dict) -> list[dict]:
+    """The recommended (pre-selected) fixes of a report, de-duplicated — used by batch optimisation."""
+    seen, out = set(), []
+    for f in report.get("findings", []):
+        fx = f.get("fix")
+        if fx and fx.get("default") and (fx["kind"], fx["label"]) not in seen:
+            seen.add((fx["kind"], fx["label"]))
+            out.append(fx)
+    return out
+
+
+def batch_optimise(items: list[tuple[int, int]], progress: Progress | None = None,
+                   cancel: threading.Event | None = None) -> list[dict]:
+    """items: [(project_id, report_id)]. Applies each project's recommended fixes to a new copy, one after another.
+    A failure in one project is recorded and the batch continues. Originals are never modified."""
+    p = progress or (lambda *_: None)
+    db = get_db()
+    results = []
+    n = max(1, len(items))
+    for i, (pid, rid) in enumerate(items):
+        if cancel is not None and cancel.is_set():
+            break
+        rep = db.report_data(rid)
+        name = Path(rep["path"].replace("resolve://", "")).name if rep else f"report {rid}"
+        base = int(i * 100 / n)
+
+        def sub(v, m, base=base, name=name):
+            p(base + int(v / n), f"{name}: {m}")
+        entry = {"project": name, "report_id": rid, "ok": False}
+        try:
+            if not rep:
+                raise RunError("The analysis for this project no longer exists.")
+            fixes = default_fixes(rep)
+            if not fixes:
+                entry.update(ok=True, skipped=True, note="No recommended fixes", changes=0)
+            else:
+                res = optimise(pid, rid, rep, fixes, compare_renders=False, progress=sub, cancel=cancel)
+                entry.update(ok=True, output=res.get("output"), changes=len(res.get("changes", [])),
+                             before_health=res.get("before_health"), after_health=res.get("after_health"),
+                             after_report_id=res.get("after_report_id"))
+        except Exception as exc:  # keep going with the next project
+            entry["error"] = str(exc).split("\n")[0]
+        results.append(entry)
+    p(100, "Batch finished")
+    return results
 
 
 # ------------------------------------------------------------------ Blender

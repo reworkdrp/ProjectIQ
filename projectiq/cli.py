@@ -38,8 +38,11 @@ def run(argv: list[str]) -> int:
             st = report["stats"]
             html_out = _arg(argv, "--html")
             if html_out:
+                from .core.predict import predict_slowdowns, prioritise, render_recommendations
+                extras = {"priorities": prioritise(report), "predictions": predict_slowdowns(report),
+                          "render_recs": render_recommendations(report)}
                 with open(html_out, "w", encoding="utf-8") as fh:
-                    fh.write(report_html(report))
+                    fh.write(report_html(report, pro=True, extras=extras))
             result = {"ok": True, "report_id": rid, "health": report["health"], "counts": report["counts"],
                       "levels": report["levels"],
                       "finding_levels": {f["id"]: f["level"] for f in report["findings"]},

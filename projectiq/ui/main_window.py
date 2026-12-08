@@ -1,9 +1,9 @@
 """Main window: permanent sidebar + animated workspace stack."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QScrollArea, QWidget,
                                QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout)
 
 from ..core.db import get_db
@@ -21,10 +21,15 @@ NAV = [
     ("library", "Library", "library"),
     ("insights", "Insights", "insights"),
 ]
+# (key, label, icon, licence feature, fully locked on Free?)
 PRO_NAV = [
-    ("optimizer", "Smart Optimizer", "bolt", "smart_optimizer"),
-    ("doctor", "Scene Doctor", "sparkle", "scene_doctor"),
-    ("compare", "Compare", "compare", "compare"),
+    ("ai_analysis", "AI Analysis", "analyse", "ai_analysis", True),
+    ("doctor", "Scene Doctor", "sparkle", "scene_doctor_ai", False),
+    ("optimizer", "Smart Optimizer", "bolt", "smart_optimizer", True),
+    ("insights_pro", "Pro Insights", "insights", "insights_pro", True),
+    ("compare", "Compare", "compare", "compare_advanced", False),
+    ("library_pro", "Library Pro", "library", "library_pro", True),
+    ("assistant", "Assistant", "sparkle", "assistant", True),
 ]
 
 
@@ -55,10 +60,16 @@ class MainWindow(QMainWindow):
         from .pages.insights import InsightsPage
         from .pages.settings import SettingsPage
         from .pages.compare import ComparePage
+        from .pages.ai_analysis import AIAnalysisPage
+        from .pages.insights_pro import InsightsProPage
+        from .pages.library_pro import LibraryProPage
+        from .pages.assistant import AssistantPage
         self.pages = {
             "dashboard": DashboardPage(), "analyse": AnalysePage(), "fix": FixPage(),
             "enhance": EnhancePage(), "library": LibraryPage(), "insights": InsightsPage(),
-            "optimizer": FixPage("optimizer"), "doctor": EnhancePage("doctor"), "compare": ComparePage(),
+            "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
+            "insights_pro": InsightsProPage(), "compare": ComparePage(), "library_pro": LibraryProPage(),
+            "assistant": AssistantPage(),
             "settings": SettingsPage(),
         }
         for p in self.pages.values():
@@ -75,7 +86,11 @@ class MainWindow(QMainWindow):
         state.settings_changed.connect(self._apply_effects)
 
         from .liquid import LiquidCursor
+        from .motion import RippleFilter
         self.cursor_fx = LiquidCursor(root)
+        self._ripples = RippleFilter(self)
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().installEventFilter(self._ripples)
         self._apply_effects()
 
         self.tray = QSystemTrayIcon(app_icon or QIcon(), self) if QSystemTrayIcon.isSystemTrayAvailable() else None
@@ -113,13 +128,23 @@ class MainWindow(QMainWindow):
         brand.addLayout(col)
         brand.addStretch(1)
         v.addLayout(brand)
-        v.addSpacing(26)
+        v.addSpacing(20)
+        # navigation scrolls if the window is short; plan card and Settings stay pinned at the bottom
+        holder = QWidget()
+        nv = QVBoxLayout(holder)
+        nv.setContentsMargins(0, 0, 0, 0)
+        nv.setSpacing(2)
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        nav_scroll.setWidget(holder)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
         self.pro_tags: dict[str, QLabel] = {}
 
-        def add(key, text, ic, tip):
+        def add(key, text, ic, tip, lay=nv):
             b = QPushButton("  " + text)
             b.setObjectName("NavButton")
             b.setCheckable(True)
@@ -131,17 +156,18 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, k=key: self.go(k))
             self.nav_group.addButton(b)
             self.nav_buttons[key] = b
-            v.addWidget(b)
+            lay.addWidget(b)
             return b
 
-        v.addWidget(label("WORKSPACES", "SectionLabel"))
-        v.addSpacing(6)
+        nv.addWidget(label("WORKSPACES", "SectionLabel"))
+        nv.addSpacing(4)
         for i, (key, text, ic) in enumerate(NAV):
             add(key, text, ic, f"{text}  (Ctrl+{i + 1})")
-        v.addSpacing(18)
-        v.addWidget(label("PRO", "SectionLabel"))
-        v.addSpacing(6)
-        for i, (key, text, ic, feature) in enumerate(PRO_NAV):
+        nv.addSpacing(12)
+        nv.addWidget(label("PRO", "SectionLabel"))
+        nv.addSpacing(4)
+        self.pro_locked: dict[str, bool] = {}
+        for i, (key, text, ic, feature, locked) in enumerate(PRO_NAV):
             b = add(key, text, ic, f"{text}  (Ctrl+Shift+{i + 1})")
             hl = QHBoxLayout(b)
             hl.setContentsMargins(0, 0, 10, 0)
@@ -151,10 +177,13 @@ class MainWindow(QMainWindow):
             tag.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             hl.addWidget(tag, 0, Qt.AlignVCenter)
             self.pro_tags[feature] = tag
-        v.addStretch(1)
+            self.pro_locked[feature] = locked
+        nv.addStretch(1)
+        v.addWidget(nav_scroll, 1)
+        v.addSpacing(8)
         v.addWidget(self._plan_card())
-        v.addSpacing(10)
-        add("settings", "Settings", "settings", "Settings  (Ctrl+,)")
+        v.addSpacing(8)
+        add("settings", "Settings", "settings", "Settings  (Ctrl+,)", v)
         return sb
 
     def _plan_card(self) -> QFrame:
@@ -181,8 +210,11 @@ class MainWindow(QMainWindow):
         plan = lic.plan
         for feature, tag in getattr(self, "pro_tags", {}).items():
             unlocked = lic.has(feature)
-            tag.setText("PRO" if unlocked else "🔒 PRO")
-            tag.setToolTip("Included in your plan" if unlocked else "Unlock with ProjectIQ Pro")
+            partly_free = not self.pro_locked.get(feature, True)
+            tag.setText("PRO" if unlocked or partly_free else "🔒 PRO")
+            tag.setToolTip("Included in your plan" if unlocked else
+                           "Basic version free · advanced features with ProjectIQ Pro" if partly_free else
+                           "Unlock with ProjectIQ Pro")
         self.plan_title.setText({"pro": "ProjectIQ Pro", "trial": "Pro trial", "free": "Free plan"}[plan])
         self.plan_sub.setText({"pro": "All features unlocked", "trial": f"{lic.trial_days_left()} days left",
                                "free": "Unlock the PRO tabs"}[plan])
@@ -198,17 +230,9 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         if hasattr(page, "on_show"):
             QTimer.singleShot(0, page.on_show)
-        if animate and get_db().get_setting("appearance.animations", True):
-            eff = QGraphicsOpacityEffect(page)
-            page.setGraphicsEffect(eff)
-            a = QPropertyAnimation(eff, b"opacity", page)
-            a.setDuration(180)
-            a.setStartValue(0.0)
-            a.setEndValue(1.0)
-            a.setEasingCurve(QEasingCurve.OutCubic)
-            a.finished.connect(lambda: page.setGraphicsEffect(None))
-            a.start()
-            page._fade = a
+        if animate:
+            from .motion import slide_in
+            slide_in(page)
 
     def _apply_effects(self):
         db = get_db()

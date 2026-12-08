@@ -9,10 +9,11 @@ import ssl
 import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QApplication)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLineEdit,
+                               QMessageBox, QPushButton, QRadioButton, QVBoxLayout, QWidget, QApplication)
 
 from ... import __version__
 from ...core import ai
@@ -423,24 +424,63 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------ AI
     def _s_ai(self):
         db = get_db()
-        self._title("AI", "Optional written critiques for Scene Doctor. Visual inspection works without this.")
-        c = Card(padding=18)
-        c.lay.addWidget(label("Scene Doctor can send the analysis summary and the preview image to an AI model for a "
-                              "detailed critique. Nothing is sent unless you add a key and click “Ask AI”.",
-                              "Faint", wrap=True))
         from ...core.credentials import get_secret, set_secret
-        key = QLineEdit(get_secret(db, "ai.anthropic_key"))
-        key.setEchoMode(QLineEdit.Password)
-        key.setPlaceholderText("Anthropic API key (sk-ant-…)")
-        key.editingFinished.connect(lambda: set_secret(db, "ai.anthropic_key", key.text()))
-        model = QLineEdit(db.get_setting("ai.model", ai.DEFAULT_MODEL) or ai.DEFAULT_MODEL)
-        model.editingFinished.connect(lambda: db.set_setting("ai.model", model.text().strip() or ai.DEFAULT_MODEL))
-        c.lay.addLayout(hbox(label("API key"), key, spacing=10))
-        c.lay.addLayout(hbox(label("Model"), model, spacing=10))
-        c.lay.addWidget(label("Use your own Anthropic API key. It is stored only on this PC, encrypted by Windows for "
-                              "your user account, and is sent only to Anthropic when you click “Ask AI”.",
+        self._title("AI", "Powers Advanced AI Analysis, AI Scene Doctor Pro and the Workflow Assistant (Pro)")
+        c = Card(padding=20)
+        c.lay.addLayout(card_header("AI provider", "Use your own API key. You pay the provider directly for usage."))
+        cur = ai.provider_name()
+        self.ai_group = []
+        for key, info in ai.PROVIDERS.items():
+            rb = QRadioButton(info["label"])
+            rb.setChecked(key == cur)
+            rb.setEnabled(key != "cloud")
+            # rebuild after the click has finished (the button is replaced by the rebuild)
+            rb.toggled.connect(lambda on, k=key: on and (db.set_setting("ai.provider", k),
+                                                         QTimer.singleShot(0, lambda: self.show_section("ai"))))
+            c.lay.addWidget(rb)
+            self.ai_group.append(rb)
+        c.lay.addWidget(label("ProjectIQ Cloud is planned as an option that needs no API key. It isn't available yet.",
                               "Faint", wrap=True))
         self.body.addWidget(c)
+
+        info = ai.PROVIDERS[cur]
+        c2 = Card(padding=20)
+        c2.lay.addLayout(card_header(f"{info['label']} key and model"))
+        keyed = QLineEdit(get_secret(db, info["key_setting"]))
+        keyed.setEchoMode(QLineEdit.Password)
+        keyed.setPlaceholderText(f"API key ({info['key_hint']})")
+        keyed.editingFinished.connect(lambda: set_secret(db, info["key_setting"], keyed.text()))
+        model = QLineEdit(ai.provider(cur).model)
+        model.setPlaceholderText(info["default_model"])
+        model.editingFinished.connect(
+            lambda: db.set_setting(f"ai.model.{cur}", model.text().strip() or info["default_model"]))
+        c2.lay.addLayout(hbox(label("API key"), keyed, spacing=10))
+        c2.lay.addLayout(hbox(label("Model"), model, spacing=10))
+        self.ai_test_lbl = label("", "Faint", wrap=True)
+
+        def test():
+            set_secret(db, info["key_setting"], keyed.text())
+            db.set_setting(f"ai.model.{cur}", model.text().strip() or info["default_model"])
+            self.ai_test_lbl.setText("Testing…")
+            run_bg(lambda progress, cancel: ai.test_connection(cur),
+                   lambda r: self.ai_test_lbl.setText(f"Connected. The model replied: {r.strip()[:60]}"),
+                   lambda m: self.ai_test_lbl.setText(m.split(chr(10))[0]))
+        c2.lay.addLayout(hbox(button("Test connection", icon_name="refresh", on_click=test), self.ai_test_lbl, None,
+                              spacing=10))
+        c2.lay.addWidget(label("Your key is stored only on this PC, encrypted by Windows for your user account. The "
+                               "test sends a one-line message and no project data.", "Faint", wrap=True))
+        self.body.addWidget(c2)
+
+        c3 = Card(padding=20)
+        c3.lay.addLayout(card_header("Privacy"))
+        ask = QCheckBox("Show me exactly what will be sent and ask before every AI request")
+        ask.setChecked(db.get_setting("ai.ask_before_sending", True))
+        ask.toggled.connect(lambda v: db.set_setting("ai.ask_before_sending", v))
+        c3.lay.addWidget(ask)
+        c3.lay.addWidget(label("Only the analysis summary (file names, statistics and findings, but not folder paths) "
+                               "and any image you choose are sent, and only when you start an AI action. Nothing is "
+                               "sent in the background.", "Faint", wrap=True))
+        self.body.addWidget(c3)
 
     # ------------------------------------------------------------------ account
     def _s_account(self):
@@ -466,20 +506,55 @@ class SettingsPage(QWidget):
                                    label(lic.describe(), "Faint"), spacing=2), None,
                               Pill("Active" if plan != "free" else "Free", C["good"] if plan != "free" else C["text3"]),
                               spacing=12))
-        grid = vbox(spacing=6)
-        for feat, free, pro in (("Project analysis & hardware-aware reports", True, True),
-                                ("Creative recommendations (Enhance)", True, True),
-                                ("Library, tags, collections, duplicates, dependencies", True, True),
-                                ("Insights & history", True, True),
-                                ("Single safe fix per optimised copy", True, True),
-                                ("Smart Optimizer — combined fixes + before/after renders", False, True),
-                                ("AI Scene Doctor — visual inspection & AI critique", False, True)):
-            grid.addLayout(hbox(label(feat), None,
-                                IconLabel("check" if free else "x", C["good"] if free else C["text3"], 15), 40,
-                                IconLabel("check", C["good"], 15), spacing=8))
-        c2.lay.addLayout(hbox(None, label("Free", "Faint"), 30, label("Pro", "Faint"), spacing=0))
-        c2.lay.addLayout(grid)
+        c2.lay.addWidget(label(SELLING_POINT, "Muted", wrap=True))
+        g = QGridLayout()
+        g.setHorizontalSpacing(24)
+        g.setVerticalSpacing(7)
+        for j, h in enumerate(("FEATURE", "FREE", "PRO")):
+            g.addWidget(label(h, "StatLabel"), 0, j)
+        for i, (feat, free, pro) in enumerate(FREE_VS_PRO, start=1):
+            g.addWidget(label(feat), i, 0)
+            fl = label(free, "Muted" if free != "—" else "Faint")
+            g.addWidget(fl, i, 1)
+            pl = label(pro, "H3")
+            pl.setStyleSheet(f"color:{C['accent']}")
+            g.addWidget(pl, i, 2)
+        g.setColumnStretch(0, 1)
+        c2.lay.addLayout(g)
+        c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse projects, see statistics, fix issues "
+                               "one at a time, organise assets and compare versions without paying. Pro saves time, "
+                               "goes deeper and unlocks the advanced tools. Every Pro modification still works on a "
+                               "copy; originals are never overwritten.", "Faint", wrap=True))
         self.body.addWidget(c2)
+
+        feats = Card(padding=20)
+        feats.lay.addLayout(card_header("ProjectIQ Pro — Premium",
+                                        "Advanced tools for serious 3D artists, video editors and motion designers"))
+        fg = QGridLayout()
+        fg.setSpacing(12)
+        for i, (title, bullets, page) in enumerate(PRO_GROUPS):
+            box = QFrame()
+            box.setObjectName("Inset")
+            bl = vbox(spacing=5, margins=(14, 12, 14, 12))
+            bl.addLayout(hbox(label(f"{i + 1}. {title}", "H3"), None,
+                              button("Open", "Ghost", "external", on_click=lambda _=False, k=page:
+                                     state.navigate.emit(k)), spacing=6))
+            for b in bullets:
+                bl.addLayout(hbox(IconLabel("check", C["good"], 13), label(b, "Muted", wrap=True), spacing=6))
+            bl.addStretch(1)
+            box.setLayout(bl)
+            fg.addWidget(box, i // 2, i % 2)
+        feats.lay.addLayout(fg)
+        self.body.addWidget(feats)
+
+        price = Card(padding=20)
+        price.lay.addLayout(card_header("Plans"))
+        for title, text in (("Free", "Permanent access to the core ProjectIQ features."),
+                            ("Pro", "Paid subscription or licence key, activated offline on this PC."),
+                            ("14-day Pro trial", "Starts automatically on first launch so you can try every Pro "
+                                                 "feature before paying.")):
+            price.lay.addLayout(hbox(label(title, "H3"), 20, label(text, "Muted", wrap=True), None, spacing=0))
+        self.body.addWidget(price)
 
         c3 = Card(padding=20)
         c3.lay.addLayout(card_header("Licence key"))
@@ -505,6 +580,54 @@ class SettingsPage(QWidget):
                 c3.lay.addLayout(hbox(button("Get ProjectIQ Pro", icon_name="external",
                                              on_click=lambda: QDesktopServices.openUrl(QUrl(store))), None))
         self.body.addWidget(c3)
+
+
+SELLING_POINT = ("ProjectIQ Pro turns ProjectIQ from a project-monitoring tool into an AI-powered creative "
+                 "workflow optimisation platform.")
+
+FREE_VS_PRO = [
+    ("Basic project analysis", "Yes", "Yes"),
+    ("Basic performance statistics", "Yes", "Advanced"),
+    ("Smart Optimizer", "Basic", "Advanced"),
+    ("AI Scene Doctor", "Limited", "Advanced"),
+    ("AI project analysis", "—", "Full"),
+    ("Project comparisons", "Basic", "Advanced"),
+    ("Asset Library", "Basic", "Advanced"),
+    ("Batch optimisation", "—", "Yes"),
+    ("Detailed reports", "Basic", "Professional"),
+    ("AI Workflow Assistant", "—", "Yes"),
+]
+
+PRO_GROUPS = [
+    ("Advanced AI Analysis", ["Deep AI-powered analysis of Blender, DaVinci Resolve and After Effects projects",
+                              "Detects complex performance bottlenecks and explains why they happen",
+                              "Prioritised recommendations based on your hardware",
+                              "Predicts potential render and processing slowdowns",
+                              "Detailed project health reports"], "ai_analysis"),
+    ("AI Scene Doctor Pro", ["Upload a rendered image for advanced AI visual analysis",
+                             "Analyses lighting, composition, exposure, contrast and colour grading",
+                             "Identifies weaknesses in materials, atmosphere and scene presentation",
+                             "Detailed, actionable suggestions to improve your scene",
+                             "Compare your render before and after improvements"], "doctor"),
+    ("Smart Optimizer Pro", ["Advanced Blender optimisation recommendations",
+                             "More control over texture resolution, subdivision levels and mesh optimisation",
+                             "Advanced render-setting recommendations",
+                             "Resolve and After Effects proxy optimisation",
+                             "Batch optimisation for multiple projects",
+                             "Detailed before-and-after performance comparisons",
+                             "Always works on copies; never silently overwrites originals"], "optimizer"),
+    ("Advanced Project Insights", ["Detailed performance analytics", "Historical project health tracking",
+                                   "Compare multiple project versions", "Track optimisation improvements",
+                                   "Hardware-specific recommendations",
+                                   "Exportable professional analysis reports"], "insights_pro"),
+    ("Premium Asset Library", ["Advanced asset organisation and filtering", "Automatic duplicate detection",
+                               "Dependency and missing-file analysis", "Advanced collections and tagging",
+                               "More detailed asset previews and browsing tools"], "library_pro"),
+    ("AI Workflow Assistant", ["Ask questions about your projects",
+                               "Get help troubleshooting Blender, Resolve and After Effects",
+                               "Receive workflow recommendations",
+                               "Get suggestions for improving project performance and quality"], "assistant"),
+]
 
 
 def _restart():

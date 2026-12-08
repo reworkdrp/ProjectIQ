@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QMessageBox, QProgressBar,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QMessageBox,
+                               QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView)
 
 from ...core.apps import detect_apps
 from ...core.db import get_db
@@ -17,9 +16,10 @@ from ...core.findings import finding_level, fmt_num
 from ...core.licensing import get_license
 from ...core.optimizer import optimise
 from ..state import state
-from ..theme import APP_COLORS, C, SEV_COLORS, health_color
+from ..theme import APP_COLORS, C, health_color
+from ..motion import LiquidProgress, burst
 from ..widgets import (Card, IconBadge, IconLabel, Pill, StatTile, button, card_header, clear_layout, hbox,
-                       label, level_pill, page_scaffold, run_bg, vbox)
+                       label, level_pill, page_scaffold, pro_tag, run_bg, vbox)
 
 
 class CompareSlider(QWidget):
@@ -167,6 +167,8 @@ class FixPage(QWidget):
         if self._show_locked():
             return
         clear_layout(self.content)
+        if self.multi:
+            self.content.addWidget(self._batch_card())
         c = Card(padding=28)
         c.add(label("Nothing to optimise yet", "H2"),
               label("Analyse a project first. ProjectIQ will list the safe optimisations it can apply.", "Muted"),
@@ -209,6 +211,7 @@ class FixPage(QWidget):
             "Each one explains what it preserves. Recommended options are pre-selected." if self.multi else
             "Choose one. Each explains what it preserves."))
         self.checks: list[tuple[QCheckBox, dict]] = []
+        self.param_getters: dict = {}
         picked_default = False
         seen = set()
         for f in fixes:
@@ -223,18 +226,30 @@ class FixPage(QWidget):
             rl.setContentsMargins(14, 12, 14, 12)
             rl.setSpacing(12)
             cb = QCheckBox()
-            if self.multi:
+            pro_only = not self.multi and fx["kind"] in PRO_ONLY_KINDS
+            if pro_only:
+                cb.setEnabled(False)
+                cb.setToolTip("Proxy optimisation is part of Smart Optimizer Pro.")
+            elif self.multi:
                 cb.setChecked(bool(fx.get("default")))
             elif fx.get("default") and not picked_default:
                 cb.setChecked(True)
                 picked_default = True
             cb.toggled.connect(lambda on, c=cb: self._toggled(c, on))
             rl.addWidget(cb, 0, Qt.AlignTop)
-            rl.addLayout(vbox(hbox(label(fx["label"], "H3"), None, level_pill(finding_level(f)), spacing=8),
-                              label(f["title"] + " — " + f["detail"], "Faint", wrap=True),
-                              hbox(IconLabel("shield", C["good"], 13),
-                                   label("Preserves: " + fx.get("preserves", ""), "Faint", wrap=True), spacing=6),
-                              spacing=4), 1)
+            head = hbox(label(fx["label"], "H3"), None, level_pill(finding_level(f)), spacing=8)
+            if pro_only:
+                head.insertWidget(1, pro_tag())
+            col = vbox(head, label(f["title"] + " — " + f["detail"], "Faint", wrap=True),
+                       hbox(IconLabel("shield", C["good"], 13),
+                            label("Preserves: " + fx.get("preserves", ""), "Faint", wrap=True), spacing=6),
+                       spacing=4)
+            if self.multi:
+                editor, getter = param_editors(fx)
+                if editor is not None:
+                    col.addWidget(editor)
+                    self.param_getters[id(fx)] = getter
+            rl.addLayout(col, 1)
             card.lay.addWidget(row)
             self.checks.append((cb, fx))
         self.content.addWidget(card)
@@ -258,17 +273,107 @@ class FixPage(QWidget):
             opts.lay.addWidget(label("Blender wasn't found — set its location in Settings › Connected apps.",
                                      "Faint"))
         self.run_btn = button("Create optimised copy", "Primary", "bolt", on_click=self.run)
-        self.prog = QProgressBar()
+        self.prog = LiquidProgress()
         self.prog.setVisible(False)
         self.prog_lbl = label("", "Muted")
         opts.lay.addLayout(hbox(self.run_btn, None))
         opts.lay.addWidget(self.prog)
         opts.lay.addWidget(self.prog_lbl)
         self.content.addWidget(opts)
+        if self.multi:
+            from ...core.predict import render_recommendations
+            recs = render_recommendations(data)
+            if recs:
+                self.content.addWidget(_render_recs_card(recs))
         self.result_box = vbox(spacing=16)
         self.content.addLayout(self.result_box)
         self._show_history()
+        if self.multi:
+            self.content.addWidget(self._batch_card())
         self._update_run()
+
+    def _compare(self, before_id: int, after_id: int):
+        state.navigate.emit("compare")
+        page = self.window().pages.get("compare")
+        if page is not None:
+            page.compare_ids(before_id, after_id)
+
+    # ------------------------------------------------------------------ batch (Pro)
+    def _batch_card(self) -> Card:
+        c = Card(padding=18)
+        c.lay.addLayout(card_header("Batch optimisation", "Apply each project's recommended fixes to new copies, "
+                                                          "one project after another"))
+        allowed = get_license().has("batch_optimise")
+        rows = get_db().query(
+            "SELECT r.id, r.project_id, p.name, p.app, r.health FROM reports r JOIN projects p ON p.id=r.project_id "
+            "JOIN (SELECT project_id, MAX(created_at) m FROM reports WHERE kind='analysis' GROUP BY project_id) x "
+            "ON x.project_id=r.project_id AND x.m=r.created_at ORDER BY p.name")
+        self.batch_checks = []
+        if not rows:
+            c.lay.addWidget(label("Analyse a few projects first; they'll be listed here.", "Faint"))
+        for r in rows:
+            cb = QCheckBox(f"{r['name']}   ·   {r['app'].title()}   ·   health {r['health']}")
+            cb.setEnabled(allowed)
+            c.lay.addWidget(cb)
+            self.batch_checks.append((cb, r["project_id"], r["id"]))
+        self.batch_btn = button("Optimise selected projects", "Primary", "bolt", on_click=self._run_batch)
+        self.batch_btn.setEnabled(allowed and bool(rows))
+        self.batch_prog = LiquidProgress()
+        self.batch_prog.setVisible(False)
+        self.batch_lbl = label("", "Muted", wrap=True)
+        c.lay.addLayout(hbox(self.batch_btn, None))
+        if not allowed:
+            c.lay.addLayout(hbox(pro_tag(), label("Batch optimisation is part of ProjectIQ Pro.", "Faint"), None,
+                                 spacing=8))
+        c.lay.addWidget(self.batch_prog)
+        c.lay.addWidget(self.batch_lbl)
+        self.batch_results = vbox(spacing=6)
+        c.lay.addLayout(self.batch_results)
+        return c
+
+    def _run_batch(self):
+        if self.worker or not get_license().has("batch_optimise"):
+            return
+        items = [(pid, rid) for cb, pid, rid in self.batch_checks if cb.isChecked()]
+        if not items:
+            self.batch_lbl.setText("Tick at least one project.")
+            return
+        from ...core.optimizer import batch_optimise
+        self.batch_btn.setEnabled(False)
+        self.batch_prog.setVisible(True)
+        self.batch_prog.setValue(0)
+        clear_layout(self.batch_results)
+
+        def prog(v, m):
+            self.batch_prog.setValue(v)
+            self.batch_lbl.setText(m)
+
+        def done(results):
+            self.worker = None
+            self.batch_btn.setEnabled(True)
+            self.batch_prog.setVisible(False)
+            ok = sum(1 for r in results if r["ok"] and not r.get("skipped"))
+            self.batch_lbl.setText(f"Finished: {ok} optimised copy(ies) created. Originals were not modified.")
+            for r in results:
+                if r.get("error"):
+                    txt, col = f"Failed: {r['error']}", C["critical"]
+                elif r.get("skipped"):
+                    txt, col = r.get("note", "Skipped"), C["text3"]
+                else:
+                    hb, ha = r.get("before_health"), r.get("after_health")
+                    txt = f"{r['changes']} change(s)" + (f" · health {hb} → {ha}" if ha is not None else "")
+                    col = C["good"]
+                self.batch_results.addLayout(hbox(label(r["project"], "H3"), None, Pill(txt, col), spacing=8))
+            state.reports_changed.emit()
+            if ok:
+                burst(self.batch_btn, f"{ok} project(s) optimised")
+
+        def failed(msg):
+            self.worker = None
+            self.batch_btn.setEnabled(True)
+            self.batch_prog.setVisible(False)
+            self.batch_lbl.setText(msg.split("\n")[0])
+        self.worker = run_bg(batch_optimise, done, failed, prog, items)
 
     def _to_optimizer(self):
         state.navigate.emit("optimizer")
@@ -295,8 +400,21 @@ class FixPage(QWidget):
             self.prog_lbl.setText(f"{len(sel)} optimisation(s) selected." if self.multi else "1 optimisation selected.")
 
     # ------------------------------------------------------------------ run
+    def selected_fixes(self) -> list[dict]:
+        """Checked fixes, with any parameters the user adjusted in Smart Optimizer applied."""
+        out = []
+        for cb, fx in self.checks:
+            if not cb.isChecked():
+                continue
+            fx2 = dict(fx)
+            getter = self.param_getters.get(id(fx)) if self.multi else None
+            if getter:
+                fx2["params"] = {**(fx.get("params") or {}), **getter()}
+            out.append(fx2)
+        return out
+
     def run(self):
-        sel = [fx for cb, fx in self.checks if cb.isChecked()]
+        sel = self.selected_fixes()
         if not sel or (not self.multi and len(sel) != 1) or self._locked():
             return
         self.run_btn.setEnabled(False)
@@ -327,6 +445,7 @@ class FixPage(QWidget):
         state.toast.emit("Optimised copy created", "good")
         state.notify.emit("Optimisation complete", Path(res.get("output", "")).name)
         self._show_result(res)
+        burst(self.run_btn, "Optimised copy created")
 
     def _show_result(self, res: dict):
         clear_layout(self.result_box)
@@ -380,6 +499,10 @@ class FixPage(QWidget):
         if out.endswith(".blend"):
             acts.addWidget(button("Analyse optimised copy", icon_name="analyse",
                                   on_click=lambda: state.analyse_path.emit(out)))
+        if res.get("before_report_id") and res.get("after_report_id"):
+            cmp = button("Compare before / after in detail", "Primary", "compare",
+                         on_click=lambda: self._compare(res["before_report_id"], res["after_report_id"]))
+            acts.addWidget(cmp)
         acts.addStretch(1)
         c.lay.addLayout(acts)
         self.result_box.addWidget(c)
@@ -407,3 +530,89 @@ class FixPage(QWidget):
 def _open(path: str | None):
     if path and os.path.exists(path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+# ------------------------------------------------------------------ Smart Optimizer Pro controls
+PRO_ONLY_KINDS = {"make_proxies", "ae_proxy_heavy"}   # Resolve / After Effects proxy optimisation is Pro
+
+
+def param_editors(fx: dict):
+    """Inline controls for a fix's parameters. Returns (widget or None, getter returning the edited params)."""
+    kind = fx["kind"]
+    p = fx.get("params") or {}
+    w = QWidget()
+    l = QHBoxLayout(w)
+    l.setContentsMargins(0, 4, 0, 0)
+    l.setSpacing(8)
+    getters = {}
+
+    def combo(key, text, options, current):
+        cb = QComboBox()
+        for lab, val in options:
+            cb.addItem(lab, val)
+        i = cb.findData(current)
+        cb.setCurrentIndex(i if i >= 0 else 0)
+        l.addWidget(label(text, "Faint"))
+        l.addWidget(cb)
+        getters[key] = cb.currentData
+
+    def spin(key, text, lo, hi, current, step=1, decimals=0):
+        sb = QDoubleSpinBox() if decimals else QSpinBox()
+        if decimals:
+            sb.setDecimals(decimals)
+        sb.setRange(lo, hi)
+        sb.setSingleStep(step)
+        sb.setValue(current)
+        l.addWidget(label(text, "Faint"))
+        l.addWidget(sb)
+        getters[key] = sb.value
+
+    if kind == "downscale_textures":
+        combo("max_size", "Max texture size", [("1024 px", 1024), ("2048 px", 2048), ("4096 px", 4096),
+                                                ("8192 px", 8192)], int(p.get("max_size", 2048)))
+    elif kind == "cap_subdivision":
+        spin("render_max", "Render level ≤", 0, 6, int(p.get("render_max", 3)))
+        spin("viewport_max", "Viewport level ≤", 0, 6, int(p.get("viewport_max", 2)))
+    elif kind == "decimate":
+        spin("ratio", "Keep", 0.05, 0.95, float(p.get("ratio", 0.5)), 0.05, 2)
+        l.addWidget(label("of the triangles", "Faint"))
+    elif kind == "render_settings":
+        if "samples" in p:
+            spin("samples", "Samples", 16, 16384, int(p["samples"]), 64)
+        if "max_bounces" in p:
+            spin("max_bounces", "Max bounces", 1, 128, int(p["max_bounces"]))
+        if "volume_bounces" in p:
+            spin("volume_bounces", "Volume bounces", 0, 32, int(p["volume_bounces"]))
+    elif kind == "volume_step":
+        spin("step_rate", "Volume step rate", 0.5, 16.0, float(p.get("step_rate", 2.0)), 0.5, 1)
+    elif kind == "make_proxies":
+        combo("codec", "Codec", [("ProRes Proxy", "prores_proxy"), ("DNxHR LB", "dnxhr_lb")],
+              p.get("codec", "prores_proxy"))
+        combo("max_height", "Height", [("540p", 540), ("720p", 720), ("1080p", 1080)], int(p.get("max_height", 1080)))
+    if not getters:
+        return None, None
+    l.addStretch(1)
+    return w, (lambda: {k: g() for k, g in getters.items()})
+
+
+def _render_recs_card(recs: list[dict]) -> Card:
+    c = Card(padding=18)
+    c.lay.addLayout(card_header("Advanced render-setting recommendations",
+                                "For this scene on this PC. Settings ProjectIQ can change are in the list above."))
+    g = QGridLayout()
+    g.setHorizontalSpacing(14)
+    g.setVerticalSpacing(8)
+    for j, h in enumerate(("SETTING", "CURRENT", "RECOMMENDED", "WHY", "")):
+        g.addWidget(label(h, "StatLabel"), 0, j)
+    for i, x in enumerate(recs, start=1):
+        g.addWidget(label(x["setting"], "H3"), i, 0)
+        g.addWidget(label(x["current"], "Muted"), i, 1)
+        rec = label(x["recommended"], "H3")
+        rec.setStyleSheet(f"color:{C['good']}")
+        g.addWidget(rec, i, 2)
+        g.addWidget(label(x["why"], "Faint", wrap=True), i, 3)
+        g.addWidget(Pill("Automatic" if x.get("fix") else "Manual", C["info"] if x.get("fix") else C["text3"],
+                         filled=False), i, 4)
+    g.setColumnStretch(3, 1)
+    c.lay.addLayout(g)
+    return c
