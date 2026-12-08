@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
-                               QStackedWidget, QGridLayout, QAbstractItemView)
+                               QStackedWidget, QGridLayout, QAbstractItemView, QInputDialog, QMessageBox)
 
 from ...core.db import get_db
 from ...core.findings import LEVEL_LABELS, LEVELS, finding_level, fmt_bytes, fmt_num, level_counts
@@ -41,11 +41,19 @@ class DropZone(QFrame):
         l.addWidget(label("Drop a project here", "H2"), 0, Qt.AlignCenter)
         l.addWidget(label("Blender .blend  ·  DaVinci Resolve .drp  ·  After Effects .aep / .aepx", "Faint"),
                     0, Qt.AlignCenter)
-        row = hbox(None, button("Browse files…", "Primary", "folder", on_click=self.browse),
-                   button("Analyse open Resolve project", icon_name="resolve", on_click=self.live,
-                          tip="Connects to a running DaVinci Resolve via its scripting API"), None)
+        row = hbox(None, button("Browse files…", "Primary", "folder", on_click=self.browse), None)
         l.addSpacing(4)
         l.addLayout(row)
+        open_row = hbox(None, label("Analyse the project that's open in", "Faint"), spacing=8)
+        for app_id, text, tip in (("blender", "Blender", "The .blend file open in Blender (its last saved version)"),
+                                  ("resolve", "DaVinci Resolve", "Connects to a running DaVinci Resolve via its "
+                                                                 "scripting API"),
+                                  ("aftereffects", "After Effects", "The project open in After Effects (its last "
+                                                                    "saved version)")):
+            open_row.addWidget(button(text, icon_name=app_id, tip=tip,
+                                      on_click=lambda _=False, a=app_id: self.analyse_open(a)))
+        open_row.addStretch(1)
+        l.addLayout(open_row)
         l.addWidget(label("Projects are opened read-only in a background process. Embedded scripts are never run.",
                           "Faint"), 0, Qt.AlignCenter)
         self.live_requested = None
@@ -60,6 +68,44 @@ class DropZone(QFrame):
     def live(self):
         if self.live_requested:
             self.live_requested()
+
+    def analyse_open(self, app_id: str):
+        """Find the project currently open in Blender / After Effects (window titles, read-only) and analyse it;
+        Resolve projects live in its database, so they go through Resolve's scripting connection."""
+        if app_id == "resolve":
+            return self.live()
+        from ...core import activity
+        label_ = {"blender": "Blender", "aftereffects": "After Effects"}[app_id]
+        snap = activity.scan_open_projects()
+        items = [i for i in snap["items"] if i["app"] == app_id]
+        with_path = [i for i in items if i.get("path")]
+        if not items:
+            QMessageBox.information(self, "Analyse open project",
+                                    f"{label_} isn't running, or no project is open in it.\n\nOpen your project in "
+                                    f"{label_}, or use Browse files.")
+            return
+        if not with_path:
+            QMessageBox.information(self, "Analyse open project",
+                                    f"The project open in {label_} hasn't been saved yet (or its location isn't "
+                                    "visible). Save it once, then try again — or use Browse files.")
+            return
+        pick = with_path[0]
+        if len(with_path) > 1:
+            names = [f"{i['name']}  —  {i['path']}" for i in with_path]
+            choice, ok = QInputDialog.getItem(self, "Analyse open project", f"Several {label_} projects are open:",
+                                              names, 0, False)
+            if not ok:
+                return
+            pick = with_path[names.index(choice)]
+        if pick.get("basis") == "estimate" and QMessageBox.question(
+                self, "Analyse open project",
+                f"After Effects doesn't show which project is open, so ProjectIQ took the most recent one from its "
+                f"recent list:\n\n{pick['path']}\n\nAnalyse this project?") != QMessageBox.Yes:
+            return
+        if pick.get("unsaved"):
+            state.toast.emit(f"{pick['name']} has unsaved changes — analysing its last saved version. Save in "
+                             f"{label_} (Ctrl+S) to include them.", "info")
+        self.dropped.emit(pick["path"])
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():

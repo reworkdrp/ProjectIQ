@@ -5,7 +5,8 @@ import sys
 
 mode, path = sys.argv[1], sys.argv[2]
 r = json.load(open(path, encoding="utf-8"))
-assert r.get("ok"), r.get("error")
+if mode != "blocked":
+    assert r.get("ok"), r.get("error")
 
 if mode == "analyse":
     ids = set(r["finding_ids"])
@@ -46,7 +47,16 @@ elif mode == "optimise":
     print("visual similarity", r["visual"])
     assert r["visual"]["similarity"] >= 0.97, f"optimised copy looks different: {r['visual']}"
     assert r["visual"]["changed_pixels"] <= 0.05, f"too many pixels changed: {r['visual']}"
+    lc = r.get("look_check") or {}
+    assert lc.get("status") == "passed", f"look guard did not pass: {lc}"
+    print("look guard:", lc)
     print(f"E2E optimise OK — health {r['before_health']} -> {r['after_health']}, {len(r['changes'])} changes")
+
+elif mode == "blocked":
+    # the installed app on the Free plan must refuse Smart Optimizer (several fixes at once)
+    assert not r.get("ok"), "Pro optimisation ran without a Pro plan!"
+    assert "part of ProjectIQ Pro" in (r.get("error") or ""), r.get("error")
+    print("E2E gating OK — refused on the Free plan:", r["error"])
 
 elif mode == "activity":
     scene = os.path.normcase(os.path.normpath(sys.argv[3]))

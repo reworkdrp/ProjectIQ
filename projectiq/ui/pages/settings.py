@@ -450,6 +450,19 @@ class SettingsPage(QWidget):
                                          "ProjectIQ", "Notifications are working.")), None))
         self.body.addWidget(c2)
 
+    def _recheck(self):
+        from ...core import store as store_mod
+        if not store_mod.configured():
+            state.toast.emit("Payments aren't set up in this copy of ProjectIQ yet", "info")
+            return
+
+        def done(paid):
+            state.license_changed.emit()
+            state.toast.emit("Purchase confirmed — Pro is active" if paid else "No completed purchase found for this "
+                             "PC yet", "good" if paid else "info")
+        run_bg(lambda progress=None, cancel=None: store_mod.check_purchase(), done,
+               lambda m: state.toast.emit(m.split("\n")[0], "critical"))
+
     # ------------------------------------------------------------------ updates
     def _s_updates(self):
         db = get_db()
@@ -576,12 +589,22 @@ class SettingsPage(QWidget):
         self.body.addWidget(c)
 
         plan = lic.plan
+        from ...core.licensing import PRICES, TRIAL_DAYS
+        from ..paywall import PaywallDialog
+        names = {"owner": "Owner licence", "pro": "ProjectIQ Pro", "trial": "Pro trial", "free": "Free plan"}
         c2 = Card(padding=20)
+        right = hbox(spacing=8)
+        if plan in ("free", "trial"):
+            right.addWidget(button("Get Pro", "Primary", "crown", on_click=lambda: PaywallDialog(self).exec()))
+        if lic.can_start_trial():
+            def trial():
+                if lic.start_trial():
+                    state.license_changed.emit()
+                    state.toast.emit(f"Your {TRIAL_DAYS}-day Pro trial has started", "good")
+            right.addWidget(button(f"Start {TRIAL_DAYS}-day trial", icon_name="sparkle", on_click=trial))
         c2.lay.addLayout(hbox(IconBadge("crown", C["accent"], 40, 21),
-                              vbox(label({"pro": "ProjectIQ Pro", "trial": "Pro trial", "free": "Free plan"}[plan], "H2"),
-                                   label(lic.describe(), "Faint"), spacing=2), None,
-                              Pill("Active" if plan != "free" else "Free", C["good"] if plan != "free" else C["text3"]),
-                              spacing=12))
+                              vbox(label(names[plan], "H2"), label(lic.describe(), "Faint"), spacing=2), None,
+                              right, spacing=12))
         c2.lay.addWidget(label(SELLING_POINT, "Muted", wrap=True))
         g = QGridLayout()
         g.setHorizontalSpacing(24)
@@ -599,13 +622,13 @@ class SettingsPage(QWidget):
         c2.lay.addLayout(g)
         c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse projects, see statistics, fix issues "
                                "one at a time, organise assets and time your projects without paying. Pro adds three "
-                               "tools: AI Analysis, Smart Optimizer and the AI Assistant. Every Pro modification still works on a "
-                               "copy; originals are never overwritten.", "Faint", wrap=True))
+                               "tools: AI Analysis, Smart Optimizer and the AI Assistant. Every change still goes into "
+                               "a copy; originals are never overwritten.", "Faint", wrap=True))
         self.body.addWidget(c2)
 
         feats = Card(padding=20)
-        feats.lay.addLayout(card_header("ProjectIQ Pro — Premium",
-                                        "Advanced tools for serious 3D artists, video editors and motion designers"))
+        feats.lay.addLayout(card_header("What's in ProjectIQ Pro",
+                                        "Advanced tools for 3D artists, video editors and motion designers"))
         fg = QGridLayout()
         fg.setSpacing(12)
         for i, (title, bullets, page) in enumerate(PRO_GROUPS):
@@ -615,8 +638,8 @@ class SettingsPage(QWidget):
             bl.addLayout(hbox(label(f"{i + 1}. {title}", "H3"), None,
                               button("Open", "Ghost", "external", on_click=lambda _=False, k=page:
                                      state.navigate.emit(k)), spacing=6))
-            for b in bullets:
-                bl.addLayout(hbox(IconLabel("check", C["good"], 13), label(b, "Muted", wrap=True), spacing=6))
+            for b_ in bullets:
+                bl.addLayout(hbox(IconLabel("check", C["good"], 13), label(b_, "Muted", wrap=True), spacing=6))
             bl.addStretch(1)
             box.setLayout(bl)
             fg.addWidget(box, 0, i)
@@ -624,37 +647,65 @@ class SettingsPage(QWidget):
         self.body.addWidget(feats)
 
         price = Card(padding=20)
-        price.lay.addLayout(card_header("Plans"))
-        for title, text in (("Free", "Permanent access to the core ProjectIQ features."),
-                            ("Pro", "Paid subscription or licence key, activated offline on this PC."),
-                            ("14-day Pro trial", "Starts automatically on first launch so you can try every Pro "
-                                                 "feature before paying.")):
-            price.lay.addLayout(hbox(label(title, "H3"), 20, label(text, "Muted", wrap=True), None, spacing=0))
+        price.lay.addLayout(card_header("Pricing", "Pay securely in the app — Pro unlocks the moment the payment "
+                                                   "is confirmed"))
+        prow = hbox(spacing=12)
+        for key_, name_, amount, per, note in PRICES:
+            box = QFrame()
+            box.setObjectName("Inset")
+            bl = vbox(spacing=2, margins=(16, 14, 16, 14))
+            bl.addLayout(hbox(label(name_, "H3"), None, label(note, "Faint"), spacing=6))
+            big = label(amount)
+            big.setStyleSheet("font-size: 24px; font-weight: 700;")
+            bl.addWidget(big)
+            bl.addWidget(label(per, "Faint"))
+            box.setLayout(bl)
+            prow.addWidget(box, 1)
+        price.lay.addLayout(prow)
+        price.lay.addWidget(label(f"Free forever: the core of ProjectIQ. {TRIAL_DAYS}-day Pro trial: start it "
+                                  "whenever you like, once per PC. Subscriptions can be cancelled any time; Pro stays "
+                                  "active until the end of the period you paid for.", "Faint", wrap=True))
         self.body.addWidget(price)
 
         c3 = Card(padding=20)
-        c3.lay.addLayout(card_header("Licence key"))
-        if plan == "pro":
-            c3.lay.addLayout(hbox(label("Pro is active on this PC."), None,
-                                  button("Deactivate", "Ghost", on_click=lambda: (lic.deactivate(),
-                                                                                  state.license_changed.emit()))))
+        c3.lay.addLayout(card_header("Licence", "Owner licence, or the key from your purchase e-mail (for example "
+                                                "to move Pro to a new PC)"))
+        if plan in ("owner", "pro"):
+            def deactivate():
+                if QMessageBox.question(self, "Deactivate", "Remove Pro from this PC?") == QMessageBox.Yes:
+                    lic.deactivate()
+                    state.license_changed.emit()
+            c3.lay.addLayout(hbox(label(f"{names[plan]} is active on this PC.", "H3"), None,
+                                  button("Check purchase now", icon_name="refresh", on_click=self._recheck)
+                                  if plan == "pro" and lic.store_data else None,
+                                  button("Deactivate", "Ghost", on_click=deactivate), spacing=8))
         else:
             key = QLineEdit()
-            key.setPlaceholderText("PIQ-…")
+            key.setPlaceholderText("Paste your licence key")
             msg = label("", "Faint", wrap=True)
 
             def activate():
                 ok, text = lic.activate(key.text())
-                msg.setText(text)
                 if ok:
+                    msg.setText(text)
                     state.license_changed.emit()
                     state.toast.emit(text, "good")
+                    return
+                from ...core import store as store_mod
+                if not store_mod.configured():
+                    msg.setText(text)
+                    return
+                msg.setText("Checking your key…")
+
+                def done(_):
+                    state.license_changed.emit()
+                    state.toast.emit("ProjectIQ Pro is active on this PC", "good")
+                run_bg(lambda progress=None, cancel=None: store_mod.activate_key(key.text()), done,
+                       lambda m: msg.setText(m.split("\n")[0]))
             c3.lay.addLayout(hbox(key, button("Activate", "Primary", on_click=activate), spacing=8))
             c3.lay.addWidget(msg)
-            store = db.get_setting("store.url", "")
-            if store:
-                c3.lay.addLayout(hbox(button("Get ProjectIQ Pro", icon_name="external",
-                                             on_click=lambda: QDesktopServices.openUrl(QUrl(store))), None))
+            c3.lay.addLayout(hbox(button("I paid but Pro isn't unlocked — check now", icon_name="refresh",
+                                         on_click=self._recheck), None))
         self.body.addWidget(c3)
 
 

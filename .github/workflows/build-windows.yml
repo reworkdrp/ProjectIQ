@@ -120,6 +120,30 @@ jobs:
           & $env:BLENDER_EXE -b --factory-startup --python tests\make_test_scene.py -- "$env:RUNNER_TEMP\heavy_scene.blend"
           if (!(Test-Path "$env:RUNNER_TEMP\heavy_scene.blend")) { throw "test scene not created" }
 
+      - name: Pro features are locked on a fresh install (nothing runs without a plan)
+        shell: pwsh
+        run: |
+          $exe = "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe"
+          $out = "$env:RUNNER_TEMP\plan.json"
+          Start-Process $exe -ArgumentList '--plan-cli','--out',$out -Wait | Out-Null
+          Get-Content $out
+          if ((Get-Content $out | ConvertFrom-Json).plan -ne "free") { throw "a fresh install is not on the Free plan" }
+          $blocked = "$env:RUNNER_TEMP\blocked.json"
+          Start-Process $exe -ArgumentList '--optimise-cli',"$env:RUNNER_TEMP\heavy_scene.blend",'--blender',$env:BLENDER_EXE,'--out',$blocked -Wait | Out-Null
+          Get-Content $blocked
+          python tests\check_e2e.py blocked $blocked
+          $bad = "$env:RUNNER_TEMP\badkey.json"
+          Start-Process $exe -ArgumentList '--activate-cli','PIQ-eyJwbGFuIjoib3duZXIifQ.AAAA','--out',$bad -Wait | Out-Null
+          if ((Get-Content $bad | ConvertFrom-Json).plan -ne "free") { throw "a forged key unlocked Pro" }
+          $trial = "$env:RUNNER_TEMP\trial.json"
+          Start-Process $exe -ArgumentList '--start-trial-cli','--out',$trial -Wait | Out-Null
+          Get-Content $trial
+          if ((Get-Content $trial | ConvertFrom-Json).plan -ne "trial") { throw "the 7-day trial did not start" }
+          $again = "$env:RUNNER_TEMP\trial2.json"
+          Start-Process $exe -ArgumentList '--start-trial-cli','--out',$again -Wait | Out-Null
+          if ((Get-Content $again | ConvertFrom-Json).ok) { throw "the trial could be started twice" }
+          "licence gating ok"
+
       - name: Installed app analyses the scene via Blender
         shell: pwsh
         run: |

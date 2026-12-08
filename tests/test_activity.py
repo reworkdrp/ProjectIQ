@@ -377,3 +377,36 @@ def test_estimated_and_app_level_sessions_say_so(fresh_db):
     starts = [n for n in out if n.kind == "session_start"]
     assert starts and "recent list" in starts[0].body
     assert {s["basis"] for s in tr.live.values()} == {"app", "estimate"}
+
+
+def test_analyse_open_project_buttons(app, fresh_db, tmp_path, monkeypatch):
+    """Drop zone: Browse files + 'Analyse the project that's open in' Blender / Resolve / After Effects."""
+    from PySide6.QtWidgets import QMessageBox, QPushButton
+    from projectiq.core import activity
+    from projectiq.ui.pages.analyse import DropZone
+    dz = DropZone()
+    texts = {b.text() for b in dz.findChildren(QPushButton)}
+    assert {"Browse files…", "Blender", "DaVinci Resolve", "After Effects"} <= texts
+    got, live, infos = [], [], []
+    dz.dropped.connect(got.append)
+    dz.live_requested = lambda: live.append(1)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: infos.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    f = tmp_path / "shot.blend"
+    f.write_bytes(b"x")
+    snaps = {"items": []}
+    monkeypatch.setattr(activity, "scan_open_projects", lambda db=None: snaps)
+    dz.analyse_open("blender")
+    assert not got and "isn't running" in infos[-1]
+    snaps["items"] = [{"app": "blender", "name": "untitled", "path": None, "unsaved": True, "basis": "app"}]
+    dz.analyse_open("blender")
+    assert not got and "hasn't been saved" in infos[-1]
+    snaps["items"] = [{"app": "blender", "name": "shot.blend", "path": str(f), "unsaved": False, "basis": "title"}]
+    dz.analyse_open("blender")
+    assert got == [str(f)]
+    snaps["items"] = [{"app": "aftereffects", "name": "promo.aep", "path": str(f), "unsaved": None,
+                       "basis": "estimate"}]
+    dz.analyse_open("aftereffects")
+    assert got[-1] == str(f)
+    dz.analyse_open("resolve")
+    assert live == [1]

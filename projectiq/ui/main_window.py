@@ -107,6 +107,12 @@ class MainWindow(QMainWindow):
         self.activity = ActivityMonitor(self)
         self.activity.notice.connect(self._on_notice)
         state.activity_changed.connect(self._update_bell)
+        # purchases: pick up a payment finished while ProjectIQ was closed, renewals and cancellations
+        self._store_timer = QTimer(self)
+        self._store_timer.setInterval(3 * 3600 * 1000)
+        self._store_timer.timeout.connect(self._refresh_purchase)
+        self._store_timer.start()
+        QTimer.singleShot(5000, self._refresh_purchase)
         state.settings_changed.connect(self.activity.apply_settings)
         QApplication.instance().aboutToQuit.connect(self.activity.stop)
         self._update_bell()
@@ -239,6 +245,26 @@ class MainWindow(QMainWindow):
         f.mouseReleaseEvent = lambda e: self._plan_clicked()
         self._update_plan()
         return f
+
+    def _refresh_purchase(self):
+        from ..core import store
+        if not store.configured():
+            return
+        before = get_license().plan
+        pending = bool(get_db().get_setting("store.pending_since"))
+
+        def job(progress=None, cancel=None):
+            store.refresh_if_due(force=pending)
+
+        def done(_):
+            after = get_license().plan
+            if after != before:
+                state.license_changed.emit()
+                if after == "pro":
+                    get_db().set_setting("store.pending_since", None)
+                    state.toast.emit("Your purchase is confirmed — ProjectIQ Pro is unlocked", "good")
+        from .widgets import run_bg
+        run_bg(job, done, lambda m: None)
 
     def _plan_clicked(self):
         if get_license().is_paid() or get_license().plan == "trial":

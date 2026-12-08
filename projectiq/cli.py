@@ -27,6 +27,18 @@ def run(argv: list[str]) -> int:
             set_app_path("blender", blender)
         if "--version-cli" in argv:
             result = {"ok": True, "version": __version__}
+        elif "--activate-cli" in argv:
+            from .core.licensing import get_license
+            ok, text = get_license().activate(_arg(argv, "--activate-cli") or "")
+            result = {"ok": ok, "message": text, "plan": get_license().plan}
+        elif "--start-trial-cli" in argv:
+            from .core.licensing import get_license
+            ok = get_license().start_trial()
+            result = {"ok": ok, "plan": get_license().plan,
+                      **({} if ok else {"error": "The free trial was already used on this PC."})}
+        elif "--plan-cli" in argv:
+            from .core.licensing import get_license
+            result = {"ok": True, "plan": get_license().plan}
         elif "--activity-cli" in argv:
             from .core import activity
             result = {"ok": True, "snapshot": activity.scan_open_projects(), "windows": activity.raw_titles()}
@@ -45,7 +57,9 @@ def run(argv: list[str]) -> int:
                 extras = {"priorities": prioritise(report), "predictions": predict_slowdowns(report),
                           "render_recs": render_recommendations(report)}
                 with open(html_out, "w", encoding="utf-8") as fh:
-                    fh.write(report_html(report, pro=True, extras=extras))
+                    from .core.licensing import get_license
+                    pro = get_license().has("pro_reports")
+                    fh.write(report_html(report, pro=pro, extras=extras if pro else None))
             result = {"ok": True, "report_id": rid, "health": report["health"], "counts": report["counts"],
                       "levels": report["levels"],
                       "finding_levels": {f["id"]: f["level"] for f in report["findings"]},
@@ -64,7 +78,8 @@ def run(argv: list[str]) -> int:
             res = optimise(pid, rid, report, fixes, compare_renders="--compare" in argv)
             result = {"ok": True, "before_health": res.get("before_health"), "after_health": res.get("after_health"),
                       "output": res.get("output"), "changes": res.get("changes"),
-                      "visual": res.get("visual"), "fixes_applied": [f["kind"] for f in fixes]}
+                      "visual": res.get("visual"), "look_check": res.get("look_check"),
+                      "fixes_applied": [f["kind"] for f in fixes]}
         else:
             result = {"ok": False, "error": "unknown command"}
     except Exception as exc:
@@ -80,7 +95,7 @@ def run(argv: list[str]) -> int:
 
 def wants_cli(argv: list[str]) -> bool:
     return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--version-cli", "--hardware-cli",
-                                         "--activity-cli"))
+                                         "--activity-cli", "--activate-cli", "--start-trial-cli", "--plan-cli"))
 
 
 if __name__ == "__main__":
