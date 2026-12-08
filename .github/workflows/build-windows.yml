@@ -173,10 +173,13 @@ jobs:
       - name: Silent uninstall
         shell: pwsh
         run: |
+          reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ProjectIQ /t REG_SZ /d "`"$env:ProgramFiles\ProjectIQ\ProjectIQ.exe`" --background" /f | Out-Null
           $u = "$env:ProgramFiles\ProjectIQ\unins000.exe"
           $p = Start-Process $u -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           Start-Sleep 5
           if (Test-Path "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe") { throw "Uninstall left the app behind" }
+          $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name ProjectIQ -ErrorAction SilentlyContinue
+          if ($run) { throw "Uninstall left the start-with-Windows entry behind" }
           "Uninstalled cleanly"
 
       - name: Publish tested installer to the 'release' branch

@@ -54,6 +54,8 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; Val
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aep"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".aepx"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+; "Start ProjectIQ with Windows" is switched on from Settings; uninstalling removes it
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ProjectIQ"; Flags: dontcreatekey uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.blend\OpenWithList\{#AppExe}"; ValueType: none; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\.drp\OpenWithList\{#AppExe}"; ValueType: none; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\.aep\OpenWithList\{#AppExe}"; ValueType: none; Flags: uninsdeletekey
