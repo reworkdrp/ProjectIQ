@@ -126,7 +126,7 @@ def test_assistant_history_and_context(fresh_db, monkeypatch):
     assert ai.assistant_reply(hist, {"app": "blender"}) == "ok"
     msgs = captured["body"]["messages"]
     assert msgs[0]["role"] == "user" and len(msgs) == 1                  # leading assistant turn dropped
-    assert "Project context" in msgs[0]["content"][0]["text"] and "Why slow?" in msgs[0]["content"][0]["text"]
+    assert "Context (JSON)" in msgs[0]["content"][0]["text"] and "Why slow?" in msgs[0]["content"][0]["text"]
     with pytest.raises(ai.AIError):
         ai.assistant_reply([{"role": "assistant", "content": "x"}], None)
 
@@ -297,3 +297,47 @@ def test_pdf_export(app, tmp_path):
     write_pdf(html, str(out))
     data = out.read_bytes()
     assert data[:4] == b"%PDF" and len(data) > 5000
+
+
+def test_ai_payload_fit_keeps_valid_json():
+    import json as _j
+    from projectiq.core import ai
+    big = {"report": {"materials": [{"name": f"m{i}", "nodes": "x" * 200} for i in range(900)],
+                      "textures": [{"name": f"t{i}"} for i in range(500)], "health": 40}}
+    text = ai.fit(big, 20000)
+    data = _j.loads(text)                     # never cut mid-way
+    assert len(text) <= 20000 and data["report"]["health"] == 40
+    assert 3 <= len(data["report"]["materials"]) < 900
+
+
+def test_ai_retries_temporary_errors(monkeypatch):
+    from projectiq.core import ai
+    calls = []
+
+    def flaky(url, headers, body, timeout):
+        calls.append(1)
+        if len(calls) < 3:
+            raise ai._Retryable("busy", wait=0.01)
+        return {"content": [{"type": "text", "text": "fine"}]}
+    monkeypatch.setattr(ai, "_post_once", flaky)
+    assert ai._post("u", {}, {})["content"][0]["text"] == "fine" and len(calls) == 3
+    calls.clear()
+    monkeypatch.setattr(ai, "_post_once", lambda *a: (_ for _ in ()).throw(ai._Retryable("busy", wait=0.01)))
+    import pytest as _pt
+    with _pt.raises(ai.AIError, match="busy"):
+        ai._post("u", {}, {}, retries=1)
+
+
+def test_assistant_knows_hardware_and_projects(fresh_db, monkeypatch):
+    from test_core import HW_SMALL
+    from projectiq.core import ai
+    fresh_db.save_hardware(HW_SMALL)
+    fresh_db.upsert_project("C:/p/hero.blend", "blender")
+    sent = {}
+    monkeypatch.setattr(ai.AnthropicProvider, "chat",
+                        lambda self, system, msgs, images=None, max_tokens=0: sent.update(msgs=msgs) or "ok")
+    monkeypatch.setattr(ai.AnthropicProvider, "available", lambda self: True)
+    fresh_db.set_setting("ai.provider", "anthropic")
+    assert ai.assistant_reply([{"role": "user", "content": "why so slow?"}], None) == "ok"
+    first = sent["msgs"][-1]["content"]
+    assert "hero" in first and "ram_gb" in first and first.endswith("why so slow?")

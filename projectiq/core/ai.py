@@ -43,7 +43,9 @@ SCENE_DOCTOR = (
     "measured statistics as ground truth for exposure and clipping. Structure the answer in Markdown:\n"
     "## What works\n## Priority improvements\nA numbered list, most important first. For each: the issue → why it "
     "matters → exact steps in the host application (use real UI names).\n## Materials & atmosphere\n"
-    "## Quick wins\nBe concrete, never vague ('make it better' is not allowed).")
+    "## Quick wins\nBe concrete, never vague ('make it better' is not allowed). Give numbers the artist can type in "
+    "(e.g. 'raise the key light from 800 W to 1200 W', 'Filmic → AgX, Look: Medium High Contrast'). If no image is "
+    "attached, say your critique is based on the measurements and project data only.")
 SCENE_COMPARE = (
     "You are ProjectIQ Scene Doctor. You receive two renders of the same scene: BEFORE (first image) and AFTER "
     "(second image), with measured statistics for both. Explain in Markdown what improved, what got worse, and the "
@@ -57,12 +59,18 @@ DEEP_ANALYSIS = (
     "does) → evidence from the report.\n## Prioritised plan for this hardware\nNumbered steps, most impact first, "
     "each with the expected effect and exact steps in the host app.\n## Predicted slowdowns\nWhen and where the user "
     "will feel them (viewport, render, playback, export).\n## Keep as is\nExpensive features that look intentional "
-    "and are worth keeping.\nNever invent numbers that are not in the report; say 'estimate' when you use estimates.")
+    "and are worth keeping.\n## What ProjectIQ can do for you\nWhich of these issues the Fix or Smart Optimizer "
+    "workspaces can apply automatically to a safe copy.\nNever invent numbers that are not in the report; say "
+    "'estimate' when you use estimates. Refer to settings by their exact names in the user's application version.")
 ASSISTANT = (
     "You are the ProjectIQ Workflow Assistant: a friendly, expert technical director for Blender, DaVinci Resolve and "
     "After Effects. Help with troubleshooting, workflow recommendations, performance and quality. When project "
     "context is attached, ground your answer in it and cite the relevant findings. Give exact UI paths and settings. "
-    "If something depends on information you don't have, say what to check. Use concise Markdown.")
+    "If something depends on information you don't have, say what to check — or ask one short clarifying question "
+    "when the answer would genuinely differ. Be honest when something isn't possible. Where it helps, point to "
+    "ProjectIQ itself: Analyse (full inspection), Fix / Smart Optimizer (changes applied to a safe copy, look-checked), "
+    "Scene Doctor (render check), Library and Activity. Use concise Markdown: short paragraphs, numbered steps for "
+    "procedures, and the user's hardware when performance is involved.")
 
 
 class AIError(RuntimeError):
@@ -79,7 +87,29 @@ def _ctx() -> ssl.SSLContext:
     return ctx
 
 
-def _post(url: str, headers: dict, body: dict, timeout: int = 180) -> dict:
+RETRY_CODES = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+
+
+def _post(url: str, headers: dict, body: dict, timeout: int = 180, retries: int = 2) -> dict:
+    """POST with automatic retries for temporary problems (rate limits, overloaded or restarting servers)."""
+    import time as _t
+    for attempt in range(retries + 1):
+        try:
+            return _post_once(url, headers, body, timeout)
+        except _Retryable as e:
+            if attempt == retries:
+                raise AIError(str(e)) from e
+            _t.sleep(min(20.0, e.wait or 2.0 * (attempt + 1) ** 2))
+    raise AIError("The AI service didn't answer.")
+
+
+class _Retryable(Exception):
+    def __init__(self, msg, wait=None):
+        super().__init__(msg)
+        self.wait = wait
+
+
+def _post_once(url: str, headers: dict, body: dict, timeout: int) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={**headers, "content-type": "application/json"})
     try:
@@ -93,9 +123,22 @@ def _post(url: str, headers: dict, body: dict, timeout: int = 180) -> dict:
             pass
         if e.code in (401, 403):
             raise AIError("The AI service rejected the API key. Check it in Settings › AI.") from e
-        if e.code == 429:
-            raise AIError("The AI service is rate-limiting this key (or its credit ran out). Try again shortly.") from e
+        if e.code == 400 and "credit" in str(detail).lower():
+            raise AIError("Your AI account is out of credit. Add credit with your AI provider, then try again.") from e
+        if e.code == 404 and "model" in str(detail).lower():
+            raise AIError("The AI model set in Settings › AI isn't available on your account. Choose another model "
+                          "or reset it to the default.") from e
+        if e.code in RETRY_CODES:
+            try:
+                wait = float(e.headers.get("retry-after") or 0) or None
+            except (TypeError, ValueError):
+                wait = None
+            msg = ("The AI service is busy or rate-limiting this key (or its credit ran out). Try again shortly."
+                   if e.code == 429 else f"The AI service is temporarily unavailable ({e.code}). Try again shortly.")
+            raise _Retryable(msg, wait) from e
         raise AIError(f"The AI service returned an error ({e.code}): {str(detail)[:300]}") from e
+    except TimeoutError as e:
+        raise _Retryable("The AI service took too long to answer. Try again.") from e
     except (urllib.error.URLError, OSError) as e:
         raise AIError(f"Couldn't reach the AI service. Check your internet connection. ({e})") from e
 
@@ -282,17 +325,47 @@ def payload_preview(payload: dict, images: list[str] | None = None) -> str:
     return text
 
 
+def fit(payload: dict, limit: int = MAX_JSON) -> str:
+    """JSON that always stays valid: long lists are shortened (largest first) until it fits, never cut mid-way."""
+    import copy
+    p = copy.deepcopy(payload)
+    text = json.dumps(p)
+    guard = 0
+    while len(text) > limit and guard < 400:
+        guard += 1
+        lists = []
+
+        def walk(o):
+            if isinstance(o, dict):
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                if len(o) > 3:
+                    lists.append(o)
+                for v in o:
+                    walk(v)
+        walk(p)
+        if not lists:
+            break
+        biggest = max(lists, key=lambda lst: len(json.dumps(lst)))
+        del biggest[max(3, len(biggest) * 2 // 3):]
+        text = json.dumps(p)
+    if len(text) > limit:   # still too big (huge strings): fall back to a summary-only payload
+        text = json.dumps({"note": "Data shortened to fit.", "summary": str(payload)[:limit - 200]})
+    return text
+
+
 def deep_analysis(report: dict, extras: dict) -> tuple[str, dict]:
     require("ai_analysis")
     payload = {"report": summarise_for_ai(report), **extras}
-    msg = "Project analysis data (JSON):\n" + json.dumps(payload)[:MAX_JSON]
+    msg = "Project analysis data (JSON):\n" + fit(payload)
     return provider().chat(DEEP_ANALYSIS, [{"role": "user", "content": msg}], max_tokens=2600), payload
 
 
 def scene_critique(report: dict, visual: dict, image: str | None) -> str:
     require("scene_doctor_ai")
     payload = {"report": summarise_for_ai(report), "visual_inspection": visual}
-    msg = "Scene data (JSON):\n" + json.dumps(payload)[:MAX_JSON]
+    msg = "Scene data (JSON):\n" + fit(payload)
     return provider().chat(SCENE_DOCTOR, [{"role": "user", "content": msg}], images=[image] if image else None,
                            max_tokens=2200)
 
@@ -313,7 +386,26 @@ def assistant_reply(history: list[dict], context: dict | None) -> str:
         msgs.pop(0)
     if not msgs or msgs[-1]["role"] != "user":
         raise AIError("Type a question first.")
-    if context:
-        msgs[-1]["content"] = ("Project context (JSON):\n" + json.dumps(context)[:MAX_JSON] + "\n\nQuestion:\n"
-                               + msgs[-1]["content"])
+    context = {**(workspace_context()), **(context or {})}
+    msgs[-1]["content"] = ("Context (JSON):\n" + fit(context, MAX_JSON // 2) + "\n\nQuestion:\n"
+                           + msgs[-1]["content"])
     return provider().chat(ASSISTANT, msgs, max_tokens=1800)
+
+
+def workspace_context() -> dict:
+    """What the Assistant always knows: this PC's hardware and the user's analysed projects (names only)."""
+    db = get_db()
+    out: dict = {}
+    try:
+        row = db.one("SELECT data FROM hardware_profiles ORDER BY created_at DESC LIMIT 1")
+        if row:
+            hw = json.loads(row["data"])
+            out["hardware"] = {k: hw.get(k) for k in ("cpu", "cpu_cores", "cpu_threads", "ram_gb", "gpus", "os")}
+    except Exception:
+        pass
+    try:
+        out["analysed_projects"] = [{"name": r["name"], "app": r["app"], "health": r["last_health"]}
+                                    for r in db.recent_projects(12)]
+    except Exception:
+        pass
+    return out

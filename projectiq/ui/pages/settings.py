@@ -514,7 +514,7 @@ class SettingsPage(QWidget):
     def _s_ai(self):
         db = get_db()
         from ...core.credentials import get_secret, set_secret
-        self._title("AI", "Powers Advanced AI Analysis, AI Scene Doctor Pro and the Workflow Assistant (Pro)")
+        self._title("AI", "Powers AI Analysis, AI Scene Doctor and the AI Assistant (Pro)")
         c = Card(padding=20)
         c.lay.addLayout(card_header("AI provider", "Use your own API key. You pay the provider directly for usage."))
         cur = ai.provider_name()
@@ -543,6 +543,14 @@ class SettingsPage(QWidget):
         model.setPlaceholderText(info["default_model"])
         model.editingFinished.connect(
             lambda: db.set_setting(f"ai.model.{cur}", model.text().strip() or info["default_model"]))
+        key_urls = {"anthropic": "https://console.anthropic.com/settings/keys",
+                    "openai": "https://platform.openai.com/api-keys"}
+        if cur in key_urls:
+            c2.lay.addLayout(hbox(label("Don't have a key yet? Create one in a minute, add a little credit, then paste "
+                                        "it here.", "Faint", wrap=True), None,
+                                  button(f"Get a {info['label'].split()[0]} key", icon_name="external",
+                                         on_click=lambda: QDesktopServices.openUrl(QUrl(key_urls[cur]))),
+                                  spacing=8))
         c2.lay.addLayout(hbox(label("API key"), keyed, spacing=10))
         c2.lay.addLayout(hbox(label("Model"), model, spacing=10))
         self.ai_test_lbl = label("", "Faint", wrap=True)

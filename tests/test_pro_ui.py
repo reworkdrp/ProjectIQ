@@ -82,7 +82,7 @@ def test_assistant_flow(app, fresh_db, mocked_ai):
     page._ask("Why is it slow?")
     assert _wait(app, lambda: page.worker is None and len(page.messages) == 2)
     assert page.messages[1]["content"].endswith("Reply number 1")
-    assert "Project context" in mocked_ai[0]["messages"][0]["content"][0]["text"]
+    assert "selected_project" in mocked_ai[0]["messages"][0]["content"][0]["text"]
     page._ask("And the textures?")
     assert _wait(app, lambda: page.worker is None and len(page.messages) == 4)
     assert [m["role"] for m in mocked_ai[1]["messages"]] == ["user", "assistant", "user"]

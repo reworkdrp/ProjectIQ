@@ -271,12 +271,13 @@ class AssistantPage(QWidget):
         if rid:
             rep = get_db().report_data(rid)
             if rep:
-                context = ai.summarise_for_ai(rep)
+                context = {"selected_project": ai.summarise_for_ai(rep)}
         history = self.messages + [{"role": "user", "content": text}]
         preview = ai.payload_preview({"question": text, "earlier_messages": len(self.messages),
-                                      "project_context": context})
-        if not ask_consent(self, "The assistant will send your question" +
-                           (" and the selected project's analysis summary." if context else "."), preview):
+                                      **ai.workspace_context(), **(context or {})})
+        if not ask_consent(self, "The assistant will send your question, your PC's specs and the names of your "
+                           "analysed projects" + (", plus the selected project's analysis summary." if context
+                                                  else "."), preview):
             return
         self.messages = history
         self.input.clear()
