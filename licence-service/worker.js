@@ -15,9 +15,9 @@
 //   DODO_API_KEY          secret  Dodo Payments → Developer → API Keys
 //   DODO_WEBHOOK_SECRET   secret  Dodo Payments → Developer → Webhooks (starts with whsec_)
 //   DODO_API_BASE         text    https://live.dodopayments.com   (https://test.dodopayments.com while testing)
-//   PRODUCT_MONTHLY       text    Dodo product id of the $5/month subscription
-//   PRODUCT_YEARLY        text    Dodo product id of the $39/year subscription
-//   PRODUCT_LIFETIME      text    Dodo product id of the $79 one-time product
+//   PRODUCT_MONTHLY       text    Dodo product id of the $2.99/month subscription
+//   PRODUCT_YEARLY        text    Dodo product id of the $19/year subscription
+//   PRODUCT_LIFETIME      text    Dodo product id of the $39 one-time product
 // KV namespace binding:  LICENSES
 
 const GRACE = 3 * 86400;          // keep Pro a few days past a renewal date while the payment goes through
