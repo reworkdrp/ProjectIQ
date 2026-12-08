@@ -1,4 +1,4 @@
-"""Design tokens + Qt stylesheet: liquid glass over a light, airy backdrop (dark mode optional)."""
+"""Design tokens + Qt stylesheet: liquid glass, dark by default (light mode optional)."""
 from __future__ import annotations
 
 import sys
@@ -12,7 +12,7 @@ GRADIENTS = {
     "Citrus": ("#1FC97B", "#A6D81F", "#FFA23D", "#2DB7F2"),
 }
 DEFAULT_ACCENT = "Aurora"
-DEFAULT_MODE = "light"
+DEFAULT_MODE = "dark"
 ACCENTS = {k: v[0] for k, v in GRADIENTS.items()}
 
 # Colour tokens per appearance mode. "M" tokens describe the glass material.
@@ -37,9 +37,9 @@ MODES = {
               "surface3": "#2C2C33", "border": "#2A2A31", "border2": "#36363F", "text": "#F2F1F6",
               "text2": "#ADACB9", "text3": "#767582", "critical": "#FF5A68", "warning": "#FFB547",
               "info": "#4FB4FF", "good": "#3DDC97", "high": "#FF8A5B"},
-        "M": {"glass": "rgba(255,255,255,0.035)", "glass_hover": "rgba(255,255,255,0.055)",
+        "M": {"glass": "rgba(255,255,255,0.03)", "glass_hover": "rgba(255,255,255,0.05)",
               "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.065)",
-              "edge": "rgba(255,255,255,0.09)", "edge_top": "rgba(255,255,255,0.20)",
+              "edge": "rgba(255,255,255,0.075)", "edge_top": "rgba(255,255,255,0.11)",
               "sidebar": "rgba(255,255,255,0.025)", "hover": "rgba(255,255,255,0.05)",
               "btn": "rgba(255,255,255,0.055)", "btn_hover": "rgba(255,255,255,0.09)", "btn_press": "rgba(255,255,255,0.035)",
               "btn_edge": "rgba(255,255,255,0.10)", "input": "rgba(8,8,11,0.55)", "track": "rgba(255,255,255,0.07)",
@@ -58,8 +58,43 @@ APP_COLORS = {"blender": "#E87D0D", "resolve": "#3D8FE0", "aftereffects": "#7E7E
 APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects"}
 
 
+CHOICES = {"light": "Light", "dark": "Dark", "system": "Match Windows"}
+
+
 def mode_name(name: str | None) -> str:
     return name if name in MODES else DEFAULT_MODE
+
+
+def choice_name(name: str | None) -> str:
+    """The saved appearance choice: light, dark or system (follow Windows)."""
+    return name if name in CHOICES else DEFAULT_MODE
+
+
+def resolve(choice: str | None) -> str:
+    """light / dark to actually use for a saved choice; 'system' follows Windows' app mode."""
+    choice = choice_name(choice)
+    if choice != "system":
+        return choice
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+        if QGuiApplication.instance() is not None:
+            scheme = QGuiApplication.styleHints().colorScheme()
+            if scheme == Qt.ColorScheme.Dark:
+                return "dark"
+            if scheme == Qt.ColorScheme.Light:
+                return "light"
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                return "light" if winreg.QueryValueEx(k, "AppsUseLightTheme")[0] else "dark"
+        except OSError:
+            pass
+    return DEFAULT_MODE
 
 
 def set_mode(name: str | None) -> None:
@@ -132,24 +167,23 @@ QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['
 
 /* ---------- sidebar: floating glass ---------- */
 QFrame#Sidebar {{ background: {m['sidebar']}; border-right: 1px solid {m['edge']}; }}
-QLabel#Brand {{ font-size: 16px; font-weight: 700; letter-spacing: 2.2px; }}
-QLabel#BrandSub {{ color: {C['text3']}; font-size: 9px; font-weight: 600; letter-spacing: 1.6px; }}
-QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 12px; border: 1px solid transparent;
+QLabel#Brand {{ font-size: 15px; font-weight: 600; letter-spacing: 3.2px; }}
+QLabel#BrandSub {{ color: {C['text3']}; font-size: 9px; font-weight: 600; letter-spacing: 1.8px; }}
+QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
 QPushButton#NavButton:hover {{ background: {m['hover']}; color: {C['text']}; }}
 QPushButton#NavButton:checked {{ color: {C['text']}; font-weight: 600; background: transparent; }}
 QPushButton#NavButton:checked:hover {{ background: transparent; }}
 QPushButton#NavButton[static="true"]:checked {{ color: {C['text']}; font-weight: 600; border: 1px solid {m['edge']};
     border-top-color: {m['edge_top']};
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {rgba(a, 0.20)}, stop:0.55 {rgba(b, 0.07)},
-                                stop:1 {m['glass_hover']}); }}
+    background: {rgba(a, 0.14)}; }}
 QLabel#SectionLabel {{ color: {C['text3']}; font-size: 10px; font-weight: 700; letter-spacing: 1.8px;
     padding: 0 12px; }}
 QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-spacing: 1px; padding: 2px 7px;
-    border-radius: 6px; background: {grad(0.95)}; }}
+    border-radius: 5px; background: {a}; }}
 
 /* ---------- typography ---------- */
-QLabel#H1 {{ font-size: 26px; font-weight: 600; letter-spacing: -0.4px; }}
+QLabel#H1 {{ font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }}
 QLabel#H2 {{ font-size: 15px; font-weight: 600; }}
 QLabel#H3 {{ font-size: 13px; font-weight: 600; }}
 QLabel#Muted {{ color: {C['text2']}; }}
@@ -160,48 +194,47 @@ QLabel#StatLabel {{ color: {C['text3']}; font-size: 10px; font-weight: 700; lett
 
 /* ---------- surfaces: liquid glass ---------- */
 QFrame#Card {{ background: {m['glass']}; border: 1px solid {m['edge']}; border-top-color: {m['edge_top']};
-    border-radius: 18px; }}
+    border-radius: 12px; }}
 QFrame#Card[hover="true"]:hover {{ background: {m['glass_hover']}; }}
 QFrame#Inset {{ background: {m['inset']}; border: 1px solid {m['inset_edge']}; border-top-color: {m['edge_top']};
-    border-radius: 13px; }}
+    border-radius: 9px; }}
 QFrame#Divider {{ background: {m['edge']}; max-height: 1px; min-height: 1px; }}
-QFrame#DropZone {{ background: {m['glass']}; border: 1px dashed {C['border2']}; border-radius: 20px; }}
+QFrame#DropZone {{ background: {m['glass']}; border: 1px dashed {C['border2']}; border-radius: 12px; }}
 QFrame#DropZone[active="true"] {{ border-color: {a}; background: {rgba(a, 0.10)}; }}
 
 /* ---------- buttons: glass capsules ---------- */
 QPushButton {{ background: {m['btn']}; border: 1px solid {m['btn_edge']}; border-top-color: {m['edge_top']};
-    border-radius: 15px; padding: 7px 15px; font-weight: 500; }}
+    border-radius: 8px; padding: 7px 14px; font-weight: 500; }}
 QPushButton:hover {{ background: {m['btn_hover']}; }}
 QPushButton:pressed {{ background: {m['btn_press']}; }}
 QPushButton:disabled {{ color: {C['text3']}; background: {m['inset']}; border-color: {m['inset_edge']}; }}
-QPushButton#Primary {{ background: {grad()}; border: 1px solid {rgba(a, 0.35)}; border-top-color: rgba(255,255,255,0.6);
-    color: {on_accent}; font-weight: 600; }}
-QPushButton#Primary:hover {{ background: {grad(0.88)}; }}
-QPushButton#Primary:pressed {{ background: {grad(0.75)}; }}
-QPushButton#Primary:disabled {{ background: {grad(0.32)}; color: rgba(255,255,255,0.75); }}
+QPushButton#Primary {{ background: {a}; border: 1px solid {a}; color: {on_accent}; font-weight: 600; }}
+QPushButton#Primary:hover {{ background: {rgba(a, 0.86)}; }}
+QPushButton#Primary:pressed {{ background: {rgba(a, 0.72)}; }}
+QPushButton#Primary:disabled {{ background: {rgba(a, 0.32)}; border-color: transparent; color: rgba(255,255,255,0.7); }}
 QPushButton#Ghost {{ background: transparent; border: 1px solid transparent; color: {C['text2']}; }}
 QPushButton#Ghost:hover {{ background: {m['hover']}; color: {C['text']}; }}
-QPushButton#Chip {{ background: {m['inset']}; border: 1px solid {m['btn_edge']}; border-radius: 13px;
+QPushButton#Chip {{ background: {m['inset']}; border: 1px solid {m['btn_edge']}; border-radius: 8px;
     padding: 4px 12px; color: {C['text2']}; font-size: 12px; }}
 QPushButton#Chip:hover {{ color: {C['text']}; background: {m['btn_hover']}; }}
-QPushButton#Chip:checked {{ background: {grad(0.20)}; border-color: {rgba(a, 0.6)}; color: {C['text']}; }}
-QPushButton#ListItem {{ text-align: left; background: transparent; border: none; border-radius: 10px;
+QPushButton#Chip:checked {{ background: {rgba(a, 0.18)}; border-color: {rgba(a, 0.7)}; color: {C['text']}; }}
+QPushButton#ListItem {{ text-align: left; background: transparent; border: none; border-radius: 7px;
     padding: 6px 10px; color: {C['text2']}; }}
 QPushButton#ListItem:hover {{ background: {m['hover']}; color: {C['text']}; }}
 QPushButton#ListItem:checked {{ background: {rgba(a, 0.16)}; color: {C['text']}; }}
 
 /* ---------- inputs ---------- */
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{ background: {m['input']};
-    border: 1px solid {m['btn_edge']}; border-radius: 13px; padding: 7px 12px;
+    border: 1px solid {m['btn_edge']}; border-radius: 8px; padding: 7px 11px;
     selection-background-color: {rgba(a, 0.35)}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {rgba(a, 0.85)}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox QAbstractItemView {{ background: {m['popup']}; border: 1px solid {C['border2']};
     selection-background-color: {rgba(a, 0.18)}; selection-color: {C['text']}; padding: 4px; border-radius: 10px; }}
 QCheckBox {{ spacing: 8px; }}
-QCheckBox::indicator {{ width: 17px; height: 17px; border-radius: 6px; border: 1px solid {C['border2']};
+QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1px solid {C['border2']};
     background: {m['input']}; }}
-QCheckBox::indicator:checked {{ background: {grad()}; border-color: {rgba(a, 0.5)}; image: url(:/check.svg); }}
+QCheckBox::indicator:checked {{ background: {a}; border-color: {a}; image: url(:/check.svg); }}
 QCheckBox::indicator:disabled {{ border-color: {C['border']}; }}
 QRadioButton::indicator {{ width: 15px; height: 15px; border-radius: 8px; border: 1px solid {C['border2']};
     background: {m['input']}; }}
@@ -210,7 +243,7 @@ QRadioButton::indicator:checked {{ border: 4px solid {a}; }}
 /* ---------- progress ---------- */
 QProgressBar {{ background: {m['track']}; border: none; border-radius: 4px; max-height: 8px; min-height: 8px;
     text-align: center; color: transparent; }}
-QProgressBar::chunk {{ background: {grad()}; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {a}; border-radius: 4px; }}
 
 /* ---------- scrollbars ---------- */
 QScrollArea {{ border: none; background: transparent; }}

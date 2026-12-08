@@ -26,13 +26,15 @@ def _env() -> dict:
     return env
 
 
-def run_blender(blender: str, blend: str, script: Path, script_args: list[str], timeout: int = 900,
-                on_line: Callable[[str], None] | None = None, cancel: threading.Event | None = None) -> str:
-    """Run Blender headless with auto-run scripts DISABLED and factory settings (no user add-ons)."""
+def run_blender(blender: str, blend: str | None, script: Path, script_args: list[str], timeout: int = 900,
+                on_line: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
+                factory: bool = True) -> str:
+    """Run Blender headless with auto-run scripts DISABLED and factory settings (no user add-ons).
+    factory=False keeps the user's own preferences (only used to add ProjectIQ's asset library to them)."""
     if not blender or not Path(blender).exists():
         raise RunError("Blender was not found. Set its location in Settings › Connected apps.")
-    cmd = [blender, "--background", "--factory-startup", "--disable-autoexec", blend,
-           "--python", str(script), "--", *script_args]
+    cmd = [blender, "--background", *(["--factory-startup"] if factory else []), "--disable-autoexec",
+           *([blend] if blend else []), "--python", str(script), "--", *script_args]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             errors="replace", creationflags=_NO_WINDOW, env=_env())
     out_lines: list[str] = []
@@ -58,7 +60,7 @@ def run_blender(blender: str, blend: str, script: Path, script_args: list[str], 
     return "".join(out_lines[-200:])
 
 
-def blender_json(blender: str, blend: str, script: Path, extra: list[str] | None = None, **kw) -> dict:
+def blender_json(blender: str, blend: str | None, script: Path, extra: list[str] | None = None, **kw) -> dict:
     with tempfile.TemporaryDirectory(prefix="piq_") as td:
         out = os.path.join(td, "out.json")
         log = run_blender(blender, blend, script, [*(extra or []), out] if extra else [out], **kw)

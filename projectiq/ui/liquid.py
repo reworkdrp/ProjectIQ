@@ -297,8 +297,9 @@ def logo_image(size: int, palette: str = DEFAULT_PALETTE, small: bool | None = N
 
 # ======================================================================= animated hero
 class LiquidHero(QWidget):
-    """Clear liquid-glass drops drifting and merging over a vibrant gradient. Renders at reduced resolution
-    and pauses whenever it isn't visible or ProjectIQ isn't the active window."""
+    """Hero illustration: a calm node graph with signals travelling along its wires (the kind of graph Blender
+    and Fusion users work in all day). Animates for a while after it's shown or hovered, then rests; pauses
+    whenever it isn't visible or ProjectIQ isn't the active window."""
 
     def __init__(self, parent=None, height: int = 180, blobs: int = 5, scale: float = 0.45, fps: int = 16,
                  seed: int = 7, radius: float = 16):
@@ -375,17 +376,11 @@ class LiquidHero(QWidget):
         return out
 
     def _frame(self):
-        from .theme import C
-        w, h = self.width(), self.height()
-        if w < 8 or h < 8:
+        """Advance the animation clock and repaint (vector drawing: crisp at any size, almost free to draw)."""
+        if self.width() < 8 or self.height() < 8:
             return
         if self.animated and self.img is not None and not self.window().isActiveWindow():
             return  # don't burn CPU while ProjectIQ is in the background
-        k = self.devicePixelRatioF() * self.scale
-        key = (int(w * k), int(h * k), C["accent"])
-        if self._bg_key != key:
-            self._bg = gradient_tile(key[0], key[1], self.radius * k)
-            self._bg_key = key
         now = time.perf_counter()
         if self.animated and self.timer.isActive():
             if self._t_last is not None:
@@ -393,33 +388,128 @@ class LiquidHero(QWidget):
             self._t_last = now
             if now > self._awake_until:
                 self.timer.stop()          # rest: the current frame stays on screen
-        t = self._t_paused if self.animated else 2.0
-        balls = [(x * k, y * k, r * k) for x, y, r in self.balls_at(t, w, h)]
-        glass = renderer().render_glass(self._bg, balls, t=t, refraction=1.3, dispersion=1.2, light_ui=False)
-        img = self._bg.copy()
-        p = QPainter(img)
-        p.setCompositionMode(QPainter.CompositionMode_SourceAtop)
-        p.drawImage(0, 0, glass)
-        p.end()
-        self.img = img
-        from PySide6.QtGui import QPixmap
-        dpr = self.devicePixelRatioF()
-        self._pm = QPixmap.fromImage(img.scaled(int(w * dpr), int(h * dpr), Qt.IgnoreAspectRatio,
-                                                Qt.SmoothTransformation))
-        self._pm.setDevicePixelRatio(dpr)
+        self.img = True                    # a frame exists
         self.update()
 
+    # ------------------------------------------------------------------ node-graph illustration
+    def _layout(self, w: float, h: float):
+        """Nodes in three columns wired left to right, placed from the seed so each panel looks different."""
+        rnd = random.Random(len(self.blobs) * 31 + int(self.blobs[0][0] * 1000))
+        nw = min(118.0, w * 0.2)
+        fit = max(1, int((h - 16) // 70))           # how many nodes stack in a column with room between
+        cols = [w * 0.16, w * 0.5, w * 0.84]
+        nodes = []
+        for ci, cx in enumerate(cols):
+            count = min(fit, 2 if ci != 1 else 1 + rnd.randint(1, 2))
+            nh = min(58.0, (h - 16) / count - 22)
+            for k in range(count):
+                jitter = max(0.0, (h / (count + 1) - nh) / 2 - 4)
+                cy = h * (k + 1) / (count + 1) + rnd.uniform(-jitter, jitter)
+                nodes.append((ci, QRectF(cx - nw / 2, cy - nh / 2, nw, nh), rnd.randint(1, 3)))
+        wires = []
+        for a in nodes:
+            for b in nodes:
+                if b[0] == a[0] + 1 and rnd.random() < 0.75:
+                    wires.append((a[1], b[1], rnd.uniform(0, 1)))
+        return nodes, wires
+
     def paintEvent(self, e):
-        pm = getattr(self, "_pm", None)
-        if pm is None:
+        from PySide6.QtGui import QLinearGradient, QPainterPath, QPen
+        from .theme import C, MODE
+        w, h = self.width(), self.height()
+        if w < 8 or h < 8:
             return
+        t = self._t_paused if self.animated else 2.0
+        acc = QColor(C["accent"])
         p = QPainter(self)
-        p.drawPixmap(0, 0, pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(0.5, 0.5, w - 1, h - 1)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, self.radius * 0.75, self.radius * 0.75)
+        p.setClipPath(clip)
+        bg = QLinearGradient(0, 0, w, h)
+        base = QColor(C["surface"])
+        tint = QColor(C["surface2"])
+        bg.setColorAt(0, base)
+        bg.setColorAt(1, tint)
+        p.fillPath(clip, bg)
+        glow = QColor(acc)
+        glow.setAlphaF(0.10 if MODE == "dark" else 0.07)
+        from PySide6.QtGui import QRadialGradient
+        rg = QRadialGradient(QPointF(w * 0.5, h * 0.5), max(w, h) * 0.55)
+        rg.setColorAt(0, glow)
+        g2 = QColor(acc)
+        g2.setAlphaF(0.0)
+        rg.setColorAt(1, g2)
+        p.fillRect(r, rg)
+        # dot grid, like a node editor
+        dot = QColor(C["text3"])
+        dot.setAlphaF(0.22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(dot)
+        step = 18
+        for yy in range(step // 2, int(h), step):
+            for xx in range(step // 2, int(w), step):
+                p.drawEllipse(QPointF(xx, yy), 0.9, 0.9)
+        nodes, wires = self._layout(w, h)
+        # wires and travelling signals
+        for a, b, ph in wires:
+            p0 = QPointF(a.right(), a.center().y())
+            p3 = QPointF(b.left(), b.center().y())
+            dx = (p3.x() - p0.x()) * 0.5
+            path = QPainterPath(p0)
+            path.cubicTo(QPointF(p0.x() + dx, p0.y()), QPointF(p3.x() - dx, p3.y()), p3)
+            wc = QColor(acc)
+            wc.setAlphaF(0.45)
+            p.setPen(QPen(wc, 1.8))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+            u = (t * 0.22 + ph) % 1.0
+            pt = path.pointAtPercent(u)
+            for rad, al in ((6.0, 0.18), (2.6, 0.95)):
+                c = QColor(acc).lighter(130)
+                c.setAlphaF(al)
+                p.setPen(Qt.NoPen)
+                p.setBrush(c)
+                p.drawEllipse(pt, rad, rad)
+        # nodes
+        edge = QColor(C["text"])
+        edge.setAlphaF(0.10)
+        body = QColor(C["surface3"])
+        for ci, rect, rows in nodes:
+            p.setPen(QPen(edge, 1))
+            p.setBrush(body)
+            p.drawRoundedRect(rect, 7, 7)
+            head = QRectF(rect.left(), rect.top(), rect.width(), 12)
+            hp = QPainterPath()
+            hp.addRoundedRect(rect, 7, 7)
+            hc = QColor(acc)
+            hc.setAlphaF(0.85 if ci == 1 else 0.55)
+            p.save()
+            p.setClipRect(head)
+            p.fillPath(hp, hc)
+            p.restore()
+            bar = QColor(C["text2"])
+            bar.setAlphaF(0.35)
+            p.setPen(Qt.NoPen)
+            p.setBrush(bar)
+            for k in range(rows):
+                bw = rect.width() * (0.62 - 0.14 * k)
+                p.drawRoundedRect(QRectF(rect.left() + 10, rect.top() + 20 + k * 10, bw, 4), 2, 2)
+            sock = QColor(acc).lighter(120)
+            p.setBrush(sock)
+            if ci > 0:
+                p.drawEllipse(QPointF(rect.left(), rect.center().y()), 3.6, 3.6)
+            if ci < 2:
+                p.drawEllipse(QPointF(rect.right(), rect.center().y()), 3.6, 3.6)
+        p.setClipping(False)
+        p.setPen(QPen(edge, 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r, self.radius * 0.75, self.radius * 0.75)
         p.end()
 
 
-# ======================================================================= backdrop
-def backdrop_image(w: int, h: int, scale: float = 0.45, glass: bool = True) -> QImage:
+def backdrop_image(w: int, h: int, scale: float = 0.45, glass: bool = False) -> QImage:
     """Pale (or dark) base with soft colour washes and a few large liquid-glass shapes refracting them."""
     from PySide6.QtGui import QLinearGradient, QRadialGradient
     from .theme import C, M, MODE
@@ -432,9 +522,8 @@ def backdrop_image(w: int, h: int, scale: float = 0.45, glass: bool = True) -> Q
     base.setColorAt(1, QColor(C["bg2"]))
     p.fillRect(QRectF(0, 0, sw, sh), base)
     cols = [C["accent"], C["accent2"], C["accent3"], C["rim"]]
-    glow = M.get("glow", 0.25)
-    for (fx, fy, fr, ci, al) in ((0.92, 0.04, 0.42, 1, 1.0), (0.70, 0.18, 0.30, 0, 0.8), (0.05, 0.95, 0.45, 3, 0.9),
-                                 (0.30, 1.05, 0.35, 2, 0.8), (0.55, 0.55, 0.30, 0, 0.35)):
+    glow = M.get("glow", 0.25) * 0.45      # calm: one soft accent light, nothing competing with the content
+    for (fx, fy, fr, ci, al) in ((0.95, -0.05, 0.55, 0, 1.0), (0.02, 1.05, 0.45, 0, 0.45)):
         rg = QRadialGradient(QPointF(sw * fx, sh * fy), max(sw, sh) * fr)
         c0 = QColor(cols[ci])
         c0.setAlphaF(min(1.0, glow * al))
@@ -469,7 +558,7 @@ class AuroraBackdrop(QWidget):
         self._pending.setSingleShot(True)
         self._pending.setInterval(160)
         self._pending.timeout.connect(self._rebuild)
-        self.glass = True
+        self.glass = False        # no floating glass shapes: a calm, flat backdrop
 
     def invalidate(self):
         self._key = None

@@ -49,6 +49,11 @@ class Worker(QRunnable):
 _LIVE_WORKERS: set = set()  # keeps workers (and their signal objects) alive until they report back
 
 
+def busy() -> bool:
+    """True while a background task (analysis, optimisation, AI...) is running."""
+    return bool(_LIVE_WORKERS)
+
+
 def run_bg(fn: Callable, on_done=None, on_fail=None, on_progress=None, *args, **kwargs) -> Worker:
     w = Worker(fn, *args, **kwargs)
     pool = QThreadPool.globalInstance()
@@ -134,9 +139,11 @@ def clear_layout(layout):
         item = layout.takeAt(0)
         w = item.widget()
         if w is not None:
+            w.hide()           # gone from view at once, not only when Qt gets round to deleting it
             w.deleteLater()
         elif item.layout() is not None:
             clear_layout(item.layout())
+            item.layout().deleteLater()
 
 
 class Card(QFrame):

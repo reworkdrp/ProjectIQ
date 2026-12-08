@@ -109,10 +109,11 @@ class SettingsPage(QWidget):
         self._title("Appearance", "Make ProjectIQ feel like yours")
         c = Card(padding=20)
         mode_card = Card(padding=20)
-        mode_card.lay.addLayout(card_header("Appearance", "Light liquid glass, or a darker look for night work"))
+        mode_card.lay.addLayout(card_header("Light or dark", "Light liquid glass, a darker look for night work, or "
+                                                             "follow Windows"))
         mrow = hbox(spacing=10)
-        cur_mode = theme.mode_name(db.get_setting("appearance.mode", theme.DEFAULT_MODE))
-        for key, text in (("light", "Light"), ("dark", "Dark")):
+        cur_mode = theme.choice_name(db.get_setting("appearance.mode", theme.DEFAULT_MODE))
+        for key, text in theme.CHOICES.items():
             mb = QPushButton(text)
             mb.setObjectName("Chip")
             mb.setCheckable(True)
@@ -122,9 +123,8 @@ class SettingsPage(QWidget):
             mrow.addWidget(mb)
         mrow.addStretch(1)
         mode_card.lay.addLayout(mrow)
-        if theme.MODE != cur_mode:
-            mode_card.lay.addLayout(hbox(label("Restart ProjectIQ to switch to the new look.", "Faint"), None,
-                                         button("Restart now", "Primary", "refresh", on_click=_restart), spacing=8))
+        mode_card.lay.addWidget(label("Switching reopens ProjectIQ on this page in a second or two. The moon / sun "
+                                      "button at the top of the sidebar does the same.", "Faint", wrap=True))
         self.body.addWidget(mode_card)
         c.lay.addLayout(card_header("Colour palette", "Drives the gradients, the 3D liquid and the glass tints"))
         row = hbox(spacing=10)
@@ -167,7 +167,11 @@ class SettingsPage(QWidget):
         self.body.addWidget(c2)
 
     def _set_mode(self, key: str):
-        get_db().set_setting("appearance.mode", key)
+        win = self.window()
+        if hasattr(win, "switch_theme"):
+            win.switch_theme(key)
+        else:
+            get_db().set_setting("appearance.mode", key)
         self.show_section("appearance")
 
     def _set_accent(self, name):
@@ -677,10 +681,11 @@ class SettingsPage(QWidget):
             g.addWidget(pl, i, 2)
         g.setColumnStretch(0, 1)
         c2.lay.addLayout(g)
-        c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse projects, see statistics, fix issues "
-                               "two at a time, organise assets and time your projects without paying. Pro adds three "
-                               "tools: AI Analysis, Smart Optimizer and the AI Assistant. Every change still goes into "
-                               "a copy; originals are never overwritten.", "Faint", wrap=True))
+        c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse and inspect projects, watch live "
+                               "performance, enhance scenes, keep presets and versions, queue renders and pack "
+                               "projects without paying. Pro adds AI Analysis, Smart Optimizer and the AI Assistant, "
+                               "and makes every tool stronger. Changes always go into a copy; originals are never "
+                               "overwritten.", "Faint", wrap=True))
         self.body.addWidget(c2)
 
         feats = Card(padding=20)
@@ -774,14 +779,18 @@ SELLING_POINT = ("ProjectIQ Pro turns ProjectIQ from a project-monitoring tool i
 
 FREE_VS_PRO = [
     ("Project analysis & health score", "Yes", "Yes"),
-    ("Performance statistics & hardware checks", "Yes", "Yes"),
+    ("Resolve & After Effects inspectors", "Yes", "+ AI colour & expression help"),
+    ("Live CPU / RAM / GPU / VRAM monitor", "Live", "+ history & AI advice"),
     ("Safe fixes per optimised copy", "Up to 2", "Unlimited"),
-    ("Project timers & stat pop-ups", "Yes", "Yes"),
-    ("Asset Library", "Yes", "Yes"),
+    ("Scene Enhance", "Looks or 2 enhancements", "AI Enhance, any mix, variations"),
+    ("Colour palettes", "Extract & export", "+ AI mood & grading advice"),
+    ("Presets & Nodes library", "Yes", "Yes"),
+    ("Render queue", f"Up to 3 waiting", "Unlimited, scheduled, auto shut-down"),
+    ("Auto version backups", "Last 10 per project", "Unlimited + labels"),
+    ("Pack & share", "Yes", "Yes"),
     ("Scene Doctor", "Measured check", "+ AI critique"),
     ("AI project analysis", "—", "Yes"),
     ("Smart Optimizer & batch optimising", "—", "Yes"),
-    ("Reports", "Basic", "Professional"),
     ("AI Workflow Assistant", "—", "Yes"),
 ]
 

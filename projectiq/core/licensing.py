@@ -38,6 +38,15 @@ PRO_FEATURES = {
     "batch_optimise": "Batch optimisation",
     # 3. AI Assistant
     "assistant": "AI Workflow Assistant",
+    # Pro upgrades inside the free tools
+    "scene_enhance_pro": "Scene Enhance Pro (AI Enhance, any mix, strengths, variations)",
+    "colour_assistant": "AI Colour Grading Assistant",
+    "expression_ai": "AI expression fixes",
+    "monitor_pro": "Live monitor history, recordings and AI advice",
+    "render_queue_pro": "Unlimited render queue, scheduled start and after-render actions",
+    "versions_pro": "Unlimited version history and labels",
+    "palette_ai": "AI palette mood and grading advice",
+    "radial_ai": "AI actions in the radial toolbar",
 }
 
 

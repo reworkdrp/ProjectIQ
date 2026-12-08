@@ -141,6 +141,29 @@ def _listen(win, state) -> object:
     return server
 
 
+def restart_app(win, page: str | None = None) -> bool:
+    """Reopen ProjectIQ (used to switch light/dark): the new window comes back on the same page, without the
+    splash screen. The running copy lets go of its single-instance channel first so the new one starts fresh."""
+    from PySide6.QtCore import QProcess
+    from PySide6.QtNetwork import QLocalServer
+    args = [a for a in (sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv)
+            if a not in ("--background", "--no-splash")]
+    if "--page" in args:
+        i = args.index("--page")
+        del args[i:i + 2]
+    args += ["--no-splash"] + (["--page", page] if page else [])
+    server = getattr(win, "_instance_server", None)
+    if server is not None:
+        server.close()
+        QLocalServer.removeServer(_instance_name())
+    if not QProcess.startDetached(sys.executable, args):
+        if server is not None:
+            server.listen(_instance_name())
+        return False
+    win.quit_app()
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv
     if sys.platform == "win32":
@@ -169,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
     db = get_db()
-    theme.set_mode(db.get_setting("appearance.mode", theme.DEFAULT_MODE))
+    theme.set_mode(theme.resolve(db.get_setting("appearance.mode", theme.DEFAULT_MODE)))
     theme.set_accent(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
     apply_style(app)
     icon = app_icon()
@@ -178,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     background = "--background" in argv and not smoke
     splash = None
     sp = resource_root() / "assets" / "splash.png"
-    if sp.exists() and not background:
+    if sp.exists() and not background and "--no-splash" not in argv:
         splash = QSplashScreen(QPixmap(str(sp)))
         splash.show()
         app.processEvents()
@@ -187,6 +210,9 @@ def main(argv: list[str] | None = None) -> int:
     from .state import state
     win = MainWindow(icon)
     start = (db.get_setting("appearance.start_page", "Dashboard") or "Dashboard").lower()
+    if "--page" in argv:  # reopened after switching light/dark: back on the page the user was on
+        i = argv.index("--page")
+        start = argv[i + 1] if i + 1 < len(argv) else start
     win.go(start if start in win.pages else "dashboard", animate=False)
     if not smoke:
         win._instance_server = _listen(win, state)

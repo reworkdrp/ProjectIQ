@@ -71,9 +71,12 @@ def test_logo_and_hero_render(app):
     h.show()
     app.processEvents()
     h._frame()
-    assert h.img is not None and not h.img.isNull()
-    for x, y, r in h.balls_at(3.0, 400, 120):
-        assert r <= x <= 400 - r and r <= y <= 120 - r              # drops stay inside the frame
+    shot = h.grab().toImage()
+    assert h.img and not shot.isNull()
+    nodes, wires = h._layout(400, 120)
+    assert len(nodes) >= 3 and wires                                  # a little node graph, wired up
+    for _, rect, _rows in nodes:
+        assert 0 <= rect.left() and rect.right() <= 400 and 0 <= rect.top() and rect.bottom() <= 120
     h.set_animated(False)
     assert not h.timer.isActive()
 
@@ -193,15 +196,17 @@ def test_main_window_has_pro_tabs_and_effects(app):
     w.close()
 
 
-def test_light_is_default_and_dark_switches(app):
+def test_dark_is_default_and_light_switches(app):
     from projectiq.ui import theme
-    assert theme.DEFAULT_MODE == "light"
-    theme.set_mode("dark")
-    dark_css, dark_hi = theme.stylesheet(), theme.LEVEL_COLORS["high"]
-    theme.set_mode("bogus")                     # unknown values fall back to light
-    assert theme.MODE == "light"
-    assert theme.stylesheet() != dark_css and theme.LEVEL_COLORS["high"] != dark_hi
+    assert theme.DEFAULT_MODE == "dark"
+    theme.set_mode("light")
+    light_css, light_hi = theme.stylesheet(), theme.LEVEL_COLORS["high"]
+    theme.set_mode("bogus")                     # unknown values fall back to dark
+    assert theme.MODE == "dark"
+    assert theme.stylesheet() != light_css and theme.LEVEL_COLORS["high"] != light_hi
     assert theme.SEV_COLORS["critical"] == theme.C["critical"]
+    assert theme.resolve(None) == "dark" and theme.resolve("light") == "light"
+    assert theme.resolve("system") in ("light", "dark") and theme.choice_name("system") == "system"
 
 
 def test_backdrop_and_logo(app):

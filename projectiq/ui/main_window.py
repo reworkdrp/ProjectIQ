@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
                                QScrollArea, QWidget, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout)
 
 from ..core.db import get_db
@@ -20,6 +20,7 @@ NAV = [
     ("fix", "Fix", "fix"),
     ("enhance", "Enhance", "enhance"),
     ("library", "Library", "library"),
+    ("nodes", "Node Library", "nodes"),
     ("insights", "Insights", "insights"),
     ("activity", "Activity", "clock"),
 ]
@@ -62,9 +63,10 @@ class MainWindow(QMainWindow):
         from .pages.ai_analysis import AIAnalysisPage
         from .pages.assistant import AssistantPage
         from .pages.activity import ActivityPage
+        from .pages.nodes import NodesPage
         self.pages = {
             "dashboard": DashboardPage(), "analyse": AnalysePage(), "fix": FixPage(),
-            "enhance": EnhancePage(), "library": LibraryPage(), "insights": InsightsPage(),
+            "enhance": EnhancePage(), "library": LibraryPage(), "nodes": NodesPage(), "insights": InsightsPage(),
             "activity": ActivityPage(),
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
             "assistant": AssistantPage(),
@@ -136,10 +138,11 @@ class MainWindow(QMainWindow):
         brand = QHBoxLayout()
         brand.setSpacing(11)
         brand.setContentsMargins(6, 0, 0, 0)
+        from .brand import mark_pixmap
         logo = QLabel()
-        logo.setPixmap(_logo_pixmap(40))
-        logo.setFixedSize(40, 40)
-        brand.addWidget(logo)
+        logo.setPixmap(mark_pixmap(30, C["accent"]))
+        logo.setFixedSize(30, 30)
+        brand.addWidget(logo, 0, Qt.AlignVCenter)
         col = QVBoxLayout()
         col.setSpacing(1)
         col.addWidget(label("PROJECTIQ", "Brand"))
@@ -164,6 +167,20 @@ class MainWindow(QMainWindow):
         self.bell_badge.hide()
         self.bell.move(244 - 14 - 32 + 6, 22)
         self.bell.raise_()
+        # light / dark switch, next to the bell
+        from . import theme as _theme
+        self.theme_btn = QPushButton()
+        self.theme_btn.setObjectName("ThemeButton")
+        dark = _theme.MODE == "dark"
+        self.theme_btn.setIcon(icons.icon("sun" if dark else "moon", C["text2"], C["text"]))
+        self.theme_btn.setIconSize(icons.qsize(17))
+        self.theme_btn.setFixedSize(34, 34)
+        self.theme_btn.setCursor(Qt.PointingHandCursor)
+        self.theme_btn.setToolTip("Switch to light mode" if dark else "Switch to dark mode")
+        self.theme_btn.setStyleSheet("QPushButton#ThemeButton{background:transparent;border:none;border-radius:17px;}"
+                                     f"QPushButton#ThemeButton:hover{{background:{C['surface3']};}}")
+        self.theme_btn.clicked.connect(lambda: self.switch_theme("light" if _theme.MODE == "dark" else "dark"))
+
         v.addLayout(brand)
         v.addSpacing(20)
         # navigation scrolls if the window is short; plan card and Settings stay pinned at the bottom
@@ -223,8 +240,13 @@ class MainWindow(QMainWindow):
         v.addSpacing(8)
         v.addWidget(self._plan_card())
         v.addSpacing(8)
-        sb_btn = add("settings", "Settings", "settings", "Settings  (Ctrl+,)", v)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(6)
+        sb_btn = add("settings", "Settings", "settings", "Settings  (Ctrl+,)", bottom)
         sb_btn.setProperty("static", "true")  # outside the liquid indicator: keeps its own checked style
+        bottom.setStretch(0, 1)
+        bottom.addWidget(self.theme_btn, 0, Qt.AlignVCenter)
+        v.addLayout(bottom)
         return sb
 
     def _plan_card(self) -> QFrame:
@@ -288,7 +310,7 @@ class MainWindow(QMainWindow):
                                  "free": "Free plan"}[plan])
         self.plan_sub.setText({"owner": "Everything unlocked", "pro": "All features unlocked",
                                "trial": f"{lic.trial_days_left()} days left",
-                               "free": "Get Pro · from $2.99/month"}[plan])
+                               "free": "Get Pro · from $2.99/mo"}[plan])
 
     # ------------------------------------------------------------------ navigation
     def go(self, key: str, animate: bool = True):
@@ -310,6 +332,28 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, page.on_show)
         if animate:
             page_transition(self.stack, snap, page)
+
+    def current_key(self) -> str:
+        cur = self.stack.currentWidget()
+        return next((k for k, p in self.pages.items() if p is cur), "dashboard")
+
+    def switch_theme(self, choice: str) -> bool:
+        """Save light / dark / system and reopen ProjectIQ in it, on the same page (takes a second or two)."""
+        from . import theme as _theme
+        from .widgets import busy
+        choice = _theme.choice_name(choice)
+        db = get_db()
+        if _theme.resolve(choice) == _theme.MODE:
+            db.set_setting("appearance.mode", choice)
+            return False  # already looks like that: nothing to reopen
+        if busy() and QMessageBox.question(
+                self, "Switch appearance",
+                "ProjectIQ reopens to switch the look, which stops the task that's running now.\n\nSwitch now?") \
+                != QMessageBox.Yes:
+            return False
+        db.set_setting("appearance.mode", choice)
+        from .app import restart_app
+        return restart_app(self, self.current_key())
 
     def _move_indicator(self, btn, animate=True):
         ind = getattr(self, "nav_indicator", None)
@@ -333,7 +377,6 @@ class MainWindow(QMainWindow):
         from .liquid import LiquidHero
         for hero in self.findChildren(LiquidHero):
             hero.set_animated(bool(fx) and bool(db.get_setting("appearance.animations", True)))
-        self.centralWidget().glass = bool(fx)
         self.centralWidget().invalidate()
 
     def _notify(self, title: str, body: str):

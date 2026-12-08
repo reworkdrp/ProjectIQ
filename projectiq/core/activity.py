@@ -365,6 +365,7 @@ class ActivityTracker:
         self.db = db or get_db()
         self.live: dict[str, dict] = {}
         self.pending: dict[str, int] = {}   # key → consecutive polls seen, before a session starts
+        self.to_backup: list[str] = []      # project files saved (or just opened) since the last drain
         self.last_poll: float | None = None
         # sessions left open by a crash or shutdown end where they were last seen
         self.db.execute("UPDATE work_sessions SET ended_at=last_seen WHERE ended_at IS NULL")
@@ -406,6 +407,8 @@ class ActivityTracker:
                 recent = self.db.one("SELECT MAX(ended_at) AS t FROM work_sessions WHERE project_key=?", (k,))
                 resumed = bool(recent and recent["t"] and now - float(recent["t"]) < RESUME_GAP)
                 s = self._start(k, it, now)
+                if s["path"] and not resumed:
+                    self.to_backup.append(s["path"])      # the project as it was when opened
                 if setting(db, "notify.session_start") and not resumed and it.get("basis") != "estimate":
                     notices.append(self._start_notice(s))
                 continue
@@ -422,6 +425,7 @@ class ActivityTracker:
                 size, mtime = st
                 if s["mtime"] is not None and mtime > s["mtime"] + 0.5:
                     s["saves"] += 1
+                    self.to_backup.append(s["path"])
                     s["active_since_save"] = 0.0
                     s["last_save_nag"] = None
                 s["size"], s["mtime"] = size, mtime
@@ -442,6 +446,10 @@ class ActivityTracker:
         if setting(db, "notify.dnd"):
             return []
         return notices
+
+    def drain_backups(self) -> list[str]:
+        out, self.to_backup = list(dict.fromkeys(self.to_backup)), []
+        return out
 
     def _start(self, k: str, it: dict, now: float) -> dict:
         st = _file_stat(it.get("path"))

@@ -325,7 +325,23 @@ class ActivityMonitor(QObject):
         self.updated.emit()
         if out:
             state.activity_changed.emit()
+        self._backup(self.tracker.drain_backups())
         return out
+
+    def _backup(self, paths: list[str]):
+        """Auto version backups, copied on a background thread so a big project never freezes the window."""
+        from ..core import versions
+        if not paths or not versions.enabled():
+            return
+        from .widgets import run_bg
+
+        def job(progress=None, cancel=None):
+            return [p for p in paths if versions.snapshot(p)]
+
+        def done(made):
+            if made:
+                state.versions_changed.emit()
+        run_bg(job, done, lambda msg: logging.warning("version backup failed: %s", msg))
 
     def stop(self):
         self.timer.stop()

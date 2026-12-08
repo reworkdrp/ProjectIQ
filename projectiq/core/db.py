@@ -112,6 +112,19 @@ CREATE TABLE IF NOT EXISTS notifications (
     level TEXT,
     read INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS node_items (
+    id INTEGER PRIMARY KEY,
+    app TEXT NOT NULL,              -- blender | fusion
+    kind TEXT NOT NULL,             -- GeometryNodeTree, ShaderNodeTree, CompositorNodeTree, Material, fusion
+    name TEXT NOT NULL,
+    file TEXT NOT NULL,
+    source TEXT,
+    nodes INTEGER DEFAULT 0,
+    summary TEXT,
+    tags TEXT DEFAULT '',
+    uses INTEGER DEFAULT 0,
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS optimisations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,

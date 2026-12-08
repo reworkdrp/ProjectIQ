@@ -18,6 +18,9 @@ class AppState(QObject):
     toast = Signal(str, str)               # text, kind
     notify = Signal(str, str)              # title, body (system notification)
     activity_changed = Signal()            # work sessions / notification history changed
+    versions_changed = Signal()            # an auto version backup was made
+    renders_changed = Signal()             # render queue changed
+    nodes_changed = Signal()               # presets & nodes library changed
     open_project = Signal(str)             # show a tracked project on the Activity page
 
 
