@@ -8,7 +8,8 @@ from pathlib import Path
 
 os.environ["PROJECTIQ_TEST"] = "1"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_test_"))
+# always a throwaway data folder: never touch the real %LOCALAPPDATA%\\ProjectIQ of the PC running the tests
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="piq_test_")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
