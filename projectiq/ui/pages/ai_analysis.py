@@ -17,7 +17,7 @@ from ..motion import ThinkingDrops, burst, stagger_in
 from ..state import state
 from ..theme import APP_COLORS, C
 from ..widgets import (Card, HealthRing, IconLabel, Pill, ProLockedCard, button, card_header, clear_layout, hbox,
-                       label, level_pill, page_scaffold, run_bg, vbox)
+                       label, level_pill, page_scaffold, SubNav, run_bg, vbox)
 
 RISK_COLORS = {"High": "critical", "Medium": "warning", "Low": "good"}
 
@@ -30,7 +30,7 @@ class AIAnalysisPage(QWidget):
         self.worker = None
         outer, self.body, right = page_scaffold(
             "AI Analysis", "Deep, hardware-aware analysis: what limits this project on your PC, why, and what to do "
-            "first", pro=True)
+            "first", pro=True, switch=SubNav([("ai_analysis", "Project analysis"), ("doctor", "Scene Doctor")], "ai_analysis"))
         self.picker = QComboBox()
         self.picker.setMinimumWidth(320)
         self.picker.activated.connect(lambda i: self.picker.itemData(i) and self.load(self.picker.itemData(i)))

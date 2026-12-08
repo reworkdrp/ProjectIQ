@@ -292,12 +292,6 @@ class FixPage(QWidget):
             self.content.addWidget(self._batch_card())
         self._update_run()
 
-    def _compare(self, before_id: int, after_id: int):
-        state.navigate.emit("compare")
-        page = self.window().pages.get("compare")
-        if page is not None:
-            page.compare_ids(before_id, after_id)
-
     # ------------------------------------------------------------------ batch (Pro)
     def _batch_card(self) -> Card:
         c = Card(padding=18)
@@ -499,10 +493,6 @@ class FixPage(QWidget):
         if out.endswith(".blend"):
             acts.addWidget(button("Analyse optimised copy", icon_name="analyse",
                                   on_click=lambda: state.analyse_path.emit(out)))
-        if res.get("before_report_id") and res.get("after_report_id"):
-            cmp = button("Compare before / after in detail", "Primary", "compare",
-                         on_click=lambda: self._compare(res["before_report_id"], res["after_report_id"]))
-            acts.addWidget(cmp)
         acts.addStretch(1)
         c.lay.addLayout(acts)
         self.result_box.addWidget(c)

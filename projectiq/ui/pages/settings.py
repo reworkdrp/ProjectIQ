@@ -346,7 +346,7 @@ class SettingsPage(QWidget):
             return
         db = get_db()
         for t in ("collection_assets", "collections", "assets", "library_roots", "optimisations", "reports",
-                  "projects", "hardware_profiles", "conversations", "smart_collections", "work_sessions",
+                  "projects", "hardware_profiles", "conversations", "work_sessions",
                   "notifications"):
             db.execute(f"DELETE FROM {t}")
         mon = getattr(self.window(), "activity", None)
@@ -602,8 +602,8 @@ class SettingsPage(QWidget):
         g.setColumnStretch(0, 1)
         c2.lay.addLayout(g)
         c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse projects, see statistics, fix issues "
-                               "one at a time, organise assets and compare versions without paying. Pro saves time, "
-                               "goes deeper and unlocks the advanced tools. Every Pro modification still works on a "
+                               "one at a time, organise assets and time your projects without paying. Pro adds three "
+                               "tools: AI Analysis, Smart Optimizer and the AI Assistant. Every Pro modification still works on a "
                                "copy; originals are never overwritten.", "Faint", wrap=True))
         self.body.addWidget(c2)
 
@@ -623,7 +623,7 @@ class SettingsPage(QWidget):
                 bl.addLayout(hbox(IconLabel("check", C["good"], 13), label(b, "Muted", wrap=True), spacing=6))
             bl.addStretch(1)
             box.setLayout(bl)
-            fg.addWidget(box, i // 2, i % 2)
+            fg.addWidget(box, 0, i)
         feats.lay.addLayout(fg)
         self.body.addWidget(feats)
 
@@ -666,47 +666,32 @@ SELLING_POINT = ("ProjectIQ Pro turns ProjectIQ from a project-monitoring tool i
                  "workflow optimisation platform.")
 
 FREE_VS_PRO = [
-    ("Basic project analysis", "Yes", "Yes"),
-    ("Basic performance statistics", "Yes", "Advanced"),
-    ("Smart Optimizer", "Basic", "Advanced"),
-    ("AI Scene Doctor", "Limited", "Advanced"),
-    ("AI project analysis", "—", "Full"),
-    ("Project comparisons", "Basic", "Advanced"),
-    ("Asset Library", "Basic", "Advanced"),
-    ("Batch optimisation", "—", "Yes"),
-    ("Detailed reports", "Basic", "Professional"),
+    ("Project analysis & health score", "Yes", "Yes"),
+    ("Performance statistics & hardware checks", "Yes", "Yes"),
+    ("Safe one-at-a-time fixes", "Yes", "Yes"),
+    ("Project timers & stat pop-ups", "Yes", "Yes"),
+    ("Asset Library", "Yes", "Yes"),
+    ("Scene Doctor", "Measured check", "+ AI critique"),
+    ("AI project analysis", "—", "Yes"),
+    ("Smart Optimizer & batch optimising", "—", "Yes"),
+    ("Reports", "Basic", "Professional"),
     ("AI Workflow Assistant", "—", "Yes"),
 ]
 
 PRO_GROUPS = [
-    ("Advanced AI Analysis", ["Deep AI-powered analysis of Blender, DaVinci Resolve and After Effects projects",
-                              "Detects complex performance bottlenecks and explains why they happen",
-                              "Prioritised recommendations based on your hardware",
-                              "Predicts potential render and processing slowdowns",
-                              "Detailed project health reports"], "ai_analysis"),
-    ("AI Scene Doctor Pro", ["Upload a rendered image for advanced AI visual analysis",
-                             "Analyses lighting, composition, exposure, contrast and colour grading",
-                             "Identifies weaknesses in materials, atmosphere and scene presentation",
-                             "Detailed, actionable suggestions to improve your scene",
-                             "Compare your render before and after improvements"], "doctor"),
-    ("Smart Optimizer Pro", ["Advanced Blender optimisation recommendations",
-                             "More control over texture resolution, subdivision levels and mesh optimisation",
-                             "Advanced render-setting recommendations",
-                             "Resolve and After Effects proxy optimisation",
-                             "Batch optimisation for multiple projects",
-                             "Detailed before-and-after performance comparisons",
-                             "Always works on copies; never silently overwrites originals"], "optimizer"),
-    ("Advanced Project Insights", ["Detailed performance analytics", "Historical project health tracking",
-                                   "Compare multiple project versions", "Track optimisation improvements",
-                                   "Hardware-specific recommendations",
-                                   "Exportable professional analysis reports"], "insights_pro"),
-    ("Premium Asset Library", ["Advanced asset organisation and filtering", "Automatic duplicate detection",
-                               "Dependency and missing-file analysis", "Advanced collections and tagging",
-                               "More detailed asset previews and browsing tools"], "library_pro"),
+    ("AI Analysis & Scene Doctor", ["Deep AI analysis of Blender, DaVinci Resolve and After Effects projects",
+                                    "Explains complex bottlenecks and why they happen on your hardware",
+                                    "Prioritised fixes and predicted render slowdowns",
+                                    "AI critique of your render: lighting, composition, exposure, colour",
+                                    "Before/after render comparison and professional PDF reports"], "ai_analysis"),
+    ("Smart Optimizer", ["Choose texture sizes, subdivision levels and render settings yourself",
+                         "Resolve and After Effects proxy optimisation",
+                         "Batch-optimise many projects at once",
+                         "Before-and-after performance comparison",
+                         "Always works on copies; never overwrites originals"], "optimizer"),
     ("AI Workflow Assistant", ["Ask questions about your projects",
-                               "Get help troubleshooting Blender, Resolve and After Effects",
-                               "Receive workflow recommendations",
-                               "Get suggestions for improving project performance and quality"], "assistant"),
+                               "Troubleshooting help for Blender, Resolve and After Effects",
+                               "Workflow and performance recommendations"], "assistant"),
 ]
 
 

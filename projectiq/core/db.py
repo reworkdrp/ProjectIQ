@@ -85,11 +85,6 @@ CREATE TABLE IF NOT EXISTS conversations (
     project_id INTEGER,
     messages TEXT NOT NULL DEFAULT '[]'
 );
-CREATE TABLE IF NOT EXISTS smart_collections (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT UNIQUE NOT NULL,
-    rules TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS work_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     app TEXT NOT NULL,

@@ -14,11 +14,10 @@ os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_test_"))
 import pytest  # noqa: E402
 from PySide6.QtCore import QPointF  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from test_core import HW_SMALL, blend_data  # noqa: E402
 from projectiq.core import rules_blender  # noqa: E402
-from projectiq.core.compare import compare_reports  # noqa: E402
 from projectiq.core.findings import build_report  # noqa: E402
 
 
@@ -34,32 +33,6 @@ def _report(samples=512, tris=9e6):
     d["objects"][0]["evaluated"]["tris"] = int(tris) - 2000
     F, b, s = rules_blender.analyse(d, HW_SMALL)
     return build_report("blender", "C:/p/scene.blend", d, F, HW_SMALL, b, s)
-
-
-# ------------------------------------------------------------------ compare
-def test_compare_reports_detects_fixed_new_and_better():
-    a = _report(samples=4096, tris=51e6)
-    b = _report(samples=256, tris=800_000)
-    res = compare_reports(a, b)
-    assert res["same_app"] and res["health_delta"] == b["health"] - a["health"] and res["health_delta"] > 0
-    fixed = {f["id"] for f in res["resolved"]}
-    assert "geo.total" in fixed
-    m = {r["label"]: r for r in res["metrics"]}
-    assert m["Triangles (evaluated)"]["verdict"] == "better"
-    assert m["Render samples"]["verdict"] == "better"
-    assert m["Objects"]["verdict"] == "same"
-    rev = compare_reports(b, a)
-    assert {f["id"] for f in rev["new"]} == fixed
-    assert {r["label"]: r for r in rev["metrics"]}["Triangles (evaluated)"]["verdict"] == "worse"
-    assert all(set(v) == {"a", "b", "delta"} for v in res["levels"].values())
-
-
-def test_compare_different_apps_is_safe():
-    a = _report()
-    b = dict(a, app="resolve", stats={"video_clips": 3}, findings=[])
-    res = compare_reports(a, b)
-    assert not res["same_app"]
-    assert len(res["resolved"]) == len([f for f in a["findings"] if f["severity"] != "good"])
 
 
 # ------------------------------------------------------------------ rendering
@@ -152,7 +125,6 @@ def _set_plan(plan: str):
 
 
 def test_pro_pages_unlocked_during_trial(app):
-    from projectiq.ui.pages.compare import ComparePage
     from projectiq.ui.pages.enhance import EnhancePage
     from projectiq.ui.pages.fix import FixPage
     from projectiq.ui.widgets import ProLockedCard
@@ -172,21 +144,14 @@ def test_pro_pages_unlocked_during_trial(app):
     doc = EnhancePage("doctor")
     doc.load(a)
     assert not doc.findChildren(ProLockedCard)
-    cmp = ComparePage()
-    cmp.compare_ids(a, b)
-    assert not cmp.findChildren(ProLockedCard)
-    assert cmp.content.count() >= 3
 
 
 def test_pro_pages_locked_on_free_plan(app):
     from projectiq.core.licensing import get_license
     from projectiq.ui.pages.ai_analysis import AIAnalysisPage
     from projectiq.ui.pages.assistant import AssistantPage
-    from projectiq.ui.pages.compare import ComparePage
     from projectiq.ui.pages.enhance import EnhancePage
     from projectiq.ui.pages.fix import FixPage
-    from projectiq.ui.pages.insights_pro import InsightsProPage
-    from projectiq.ui.pages.library_pro import LibraryProPage
     from projectiq.ui.widgets import ProLockedCard
     a, b = _seed_reports()
     _set_plan("free")
@@ -196,7 +161,7 @@ def test_pro_pages_locked_on_free_plan(app):
         opt.load(a)
         assert opt.findChildren(ProLockedCard)
         opt.run()                                               # no-op when locked
-        for page in (AIAnalysisPage(), InsightsProPage(), LibraryProPage(), AssistantPage()):
+        for page in (AIAnalysisPage(), AssistantPage()):
             if hasattr(page, "load") and isinstance(page, AIAnalysisPage):
                 page.load(a)
             else:
@@ -211,11 +176,6 @@ def test_pro_pages_locked_on_free_plan(app):
                           "visual": []})
         texts = {b_.text(): b_.isEnabled() for b_ in doc.findChildren(QPushButton)}
         assert texts.get("AI critique") is False and texts.get("Compare before / after…") is False
-        # Compare: basic comparison is free, the advanced metrics are Pro
-        cmp = ComparePage()
-        cmp.compare_ids(a, b)
-        labels = [l.text() for l in cmp.findChildren(QLabel)]
-        assert "Issues by level" in labels and "Advanced comparison" in labels and "Metrics" not in labels
         free_fix = FixPage("fix")                               # the free workspace still works
         free_fix.load(a)
         assert not free_fix.findChildren(ProLockedCard) and free_fix.checks
@@ -233,8 +193,13 @@ def test_main_window_has_pro_tabs_and_effects(app):
         assert key in w.pages and key in w.nav_buttons
         w.go(key, animate=False)
         assert w.stack.currentWidget() is w.pages[key]
-    assert set(w.pro_tags) == {"ai_analysis", "scene_doctor_ai", "smart_optimizer", "insights_pro",
-                               "compare_advanced", "library_pro", "assistant"}
+    assert [k for k, *_ in PRO_NAV] == ["ai_analysis", "optimizer", "assistant"]   # exactly 3 Pro features
+    assert set(w.pro_tags) == {"ai_analysis", "smart_optimizer", "assistant"}
+    for gone in ("compare", "insights_pro", "library_pro"):
+        assert gone not in w.pages and gone not in w.nav_buttons
+    # Scene Doctor lives inside AI Analysis: its switch keeps AI Analysis highlighted
+    w.go("doctor", animate=False)
+    assert w.stack.currentWidget() is w.pages["doctor"] and w.nav_buttons["ai_analysis"].isChecked()
     assert all(t.text() == "PRO" for t in w.pro_tags.values())
     from projectiq.core.db import get_db
     get_db().set_setting("appearance.liquid_cursor", False)
@@ -246,8 +211,9 @@ def test_main_window_has_pro_tabs_and_effects(app):
     _set_plan("free")
     try:
         w._update_plan()
-        assert w.pro_tags["ai_analysis"].text() == "🔒 PRO"
-        assert w.pro_tags["scene_doctor_ai"].text() == "PRO"     # partly free
+        assert w.pro_tags["smart_optimizer"].text() == "🔒 PRO"
+        assert w.pro_tags["assistant"].text() == "🔒 PRO"
+        assert w.pro_tags["ai_analysis"].text() == "PRO"     # Scene Doctor's measured check is free
     finally:
         _set_plan("trial")
         w._update_plan()

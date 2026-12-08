@@ -22,7 +22,7 @@ from ..theme import C, SEV_COLORS
 from ..ai_ui import answer_view, ask_consent, provider_status
 from ..motion import LiquidProgress, burst
 from ..widgets import (Card, IconBadge, IconLabel, Pill, StatTile, ThumbLabel, button, card_header,
-                       clear_layout, hbox, label, page_scaffold, pro_tag, run_bg, vbox)
+                       clear_layout, hbox, label, page_scaffold, SubNav, pro_tag, run_bg, vbox)
 
 CAT_ICONS = {"Lighting": "sun", "Camera": "image", "Composition": "layers", "Colour": "palette",
              "Atmosphere": "sparkle", "Exposure": "sun", "Contrast": "compare", "Quality": "shield",
@@ -43,7 +43,7 @@ class EnhancePage(QWidget):
         if self.doctor:
             outer, self.body, right = page_scaffold(
                 "AI Scene Doctor", "Looks at how your scene actually renders and explains what would improve it",
-                pro=True)
+                pro=True, switch=SubNav([("ai_analysis", "Project analysis"), ("doctor", "Scene Doctor")], "doctor"))
         else:
             outer, self.body, right = page_scaffold(
                 "Enhance", "Creative recommendations that elevate your work without changing its artistic direction")

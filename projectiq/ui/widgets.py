@@ -8,7 +8,7 @@ import traceback
 from typing import Callable
 
 from PySide6.QtCore import (QEasingCurve, QObject, QPointF, QPropertyAnimation, QRectF, QRunnable, Qt,
-                            QThreadPool, Signal, Property, QTimer)
+                            QThreadPool, Signal, Property, QTimer, QVariantAnimation)
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QLinearGradient, QBrush
 from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QVBoxLayout, QWidget, QScrollArea, QGridLayout, QLayout)
@@ -651,8 +651,102 @@ def pro_tag() -> QLabel:
     return t
 
 
+class SubNav(QWidget):
+    """Segmented switch between related pages ("Project analysis | Scene Doctor"). The glass highlight slides to
+    the chosen segment, then the page changes."""
+
+    def __init__(self, items: list[tuple[str, str]], current: str):
+        super().__init__()
+        self.items, self.current = items, current
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(2)
+        self.btns: dict[str, QPushButton] = {}
+        for key, text in items:
+            b = QPushButton(text)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFlat(True)
+            b.setObjectName("SubNavButton")
+            b.setStyleSheet("QPushButton#SubNavButton{background:transparent;border:none;padding:6px 16px;"
+                            f"font-weight:600;color:{C['text3'] if key != current else C['text']};}}"
+                            f"QPushButton#SubNavButton:hover{{color:{C['text']};}}")
+            b.clicked.connect(lambda _=False, k=key: self._pick(k))
+            lay.addWidget(b)
+            self.btns[key] = b
+        self._hl = QRectF()
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(240)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._set_hl)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+    def _rect_for(self, key) -> QRectF:
+        return QRectF(self.btns[key].geometry()).adjusted(0, 0, 0, 0)
+
+    def _set_hl(self, r):
+        self._hl = QRectF(r)
+        self.update()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, lambda: self._set_hl(self._rect_for(self.current)))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._set_hl(self._rect_for(self.current))
+
+    def _pick(self, key):
+        if key == self.current:
+            return
+        from .motion import motion_enabled
+        if motion_enabled():
+            self._anim.stop()
+            self._anim.setStartValue(self._hl)
+            self._anim.setEndValue(self._rect_for(key))
+            self._anim.start()
+            QTimer.singleShot(190, lambda: (from_state_navigate(key), self._reset()))
+        else:
+            from_state_navigate(key)
+
+    def _reset(self):  # this page's switch snaps back to its own segment for the next visit
+        self._set_hl(self._rect_for(self.current))
+
+    def paintEvent(self, _):
+        from . import theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        dark = theme.MODE == "dark"
+        p.setPen(QPen(QColor(255, 255, 255, 40 if dark else 190), 1))
+        p.setBrush(QColor(255, 255, 255, 16) if dark else QColor(255, 255, 255, 110))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        if self._hl.isValid():
+            h = self._hl
+            g = QLinearGradient(h.topLeft(), h.bottomLeft())
+            g.setColorAt(0, QColor(255, 255, 255, 70 if dark else 255))
+            g.setColorAt(1, QColor(255, 255, 255, 30 if dark else 215))
+            p.setPen(Qt.NoPen)
+            for i in range(4, 0, -1):  # soft shadow under the glass lozenge
+                p.setBrush(QColor(40, 30, 90, 7))
+                p.drawRoundedRect(h.adjusted(-i * 0.4, i * 0.3, i * 0.4, i * 0.8), h.height() / 2, h.height() / 2)
+            p.setBrush(g)
+            p.setPen(QPen(QColor(255, 255, 255, 90 if dark else 255), 1))
+            p.drawRoundedRect(h, h.height() / 2, h.height() / 2)
+            acc = QColor(C["accent"])
+            acc.setAlpha(200)
+            p.setPen(Qt.NoPen)
+            p.setBrush(acc)
+            p.drawRoundedRect(QRectF(h.center().x() - 9, h.bottom() - 3.5, 18, 2.5), 1.25, 1.25)
+
+
+def from_state_navigate(key: str):
+    from .state import state
+    state.navigate.emit(key)
+
+
 def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
-                  pro: bool = False) -> tuple[QWidget, QVBoxLayout, QWidget]:
+                  pro: bool = False, switch: QWidget | None = None) -> tuple[QWidget, QVBoxLayout, QWidget]:
     """Returns (outer widget, content layout, header-right container)."""
     outer = QWidget()
     ol = QVBoxLayout(outer)
@@ -665,7 +759,11 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     if pro:
         title_row.addWidget(pro_tag(), 0, Qt.AlignVCenter)
     title_row.addStretch(1)
-    hl.addLayout(vbox(title_row, label(subtitle, "Muted"), spacing=4))
+    col = vbox(title_row, label(subtitle, "Muted"), spacing=4)
+    if switch is not None:
+        col.addSpacing(8)
+        col.addWidget(switch, 0, Qt.AlignLeft)
+    hl.addLayout(col)
     hl.addStretch(1)
     right_box = QWidget()
     rb = QHBoxLayout(right_box)

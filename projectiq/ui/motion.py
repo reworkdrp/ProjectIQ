@@ -287,20 +287,22 @@ def stagger_in(widgets: list[QWidget], step: int = 45, duration: int = 320) -> N
     """Fade cards in one after another."""
     if not motion_enabled():
         return
-    for i, w in enumerate(widgets):
-        if w is None:
-            continue
+    i = 0
+    for w in widgets:
+        if w is None or getattr(w, "_entering", False) or w.graphicsEffect() is not None:
+            continue  # already animating (pages may cascade their own cards too)
         eff = QGraphicsOpacityEffect(w)
         eff.setOpacity(0.0)
         w.setGraphicsEffect(eff)
-        a = QPropertyAnimation(eff, b"opacity", w)
+        w._entering = True
+        a = QPropertyAnimation(eff, b"opacity", eff)  # owned by the effect: both go together
         a.setDuration(duration)
         a.setStartValue(0.0)
         a.setEndValue(1.0)
         a.setEasingCurve(QEasingCurve.OutCubic)
-        a.finished.connect(lambda w=w: w.setGraphicsEffect(None))
-        w._enter_anim = a
-        QTimer.singleShot(i * step, a.start)
+        a.finished.connect(lambda w=w: _end_enter(w))
+        QTimer.singleShot(i * step, eff, a.start)  # dropped automatically if the card is rebuilt meanwhile
+        i += 1
 
 
 def slide_in(page: QWidget, dx: int = 28, duration: int = 260) -> None:
@@ -386,3 +388,285 @@ class RippleFilter(QObject):
             except Exception:
                 pass
         return False
+
+
+# ================================================================ liquid sidebar indicator
+class NavIndicator(QWidget):
+    """Glass pill behind the selected sidebar tab. When the selection moves, the leading edge springs ahead (with a
+    small overshoot) and the trailing edge eases after it, so the pill stretches like a droplet and settles."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.top = self.bottom = 0.0
+        self.left, self.width_ = 0.0, 0.0
+        self.target: QWidget | None = None
+        self._from = (0.0, 0.0)
+        self._to = (0.0, 0.0)
+        self._down = True
+        self._glow = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.valueChanged.connect(self._step)
+        self._lead_curve = QEasingCurve(QEasingCurve.OutBack)
+        self._lead_curve.setOvershoot(1.3)
+        self._trail_curve = QEasingCurve(QEasingCurve.InOutCubic)
+        self.lower()
+
+    def _step(self, v):
+        t = float(v)
+        lead = self._lead_curve.valueForProgress(min(1.0, t / 0.62))
+        trail = self._trail_curve.valueForProgress(max(0.0, (t - 0.1) / 0.9))
+        (t0, b0), (t1, b1) = self._from, self._to
+        if self._down:   # bottom edge leads downwards
+            self.bottom = b0 + (b1 - b0) * lead
+            self.top = t0 + (t1 - t0) * trail
+        else:            # top edge leads upwards
+            self.top = t0 + (t1 - t0) * lead
+            self.bottom = b0 + (b1 - b0) * trail
+        h_max = (b1 - t1) * 2.6          # a droplet, not a slab: the trailing edge is pulled along
+        if self.bottom - self.top > h_max:
+            if self._down:
+                self.top = self.bottom - h_max
+            else:
+                self.bottom = self.top + h_max
+        h_min = (b1 - t1) * 0.7
+        if self.bottom - self.top < h_min:
+            c = (self.top + self.bottom) / 2
+            self.top, self.bottom = c - h_min / 2, c + h_min / 2
+        self._glow = 1.0 - t
+        self.update()
+
+    def move_to(self, w: QWidget, animate: bool = True):
+        if w is None:
+            self.target = None
+            self.hide()
+            return
+        g = w.geometry()
+        if w.parentWidget() is not self.parentWidget():
+            g.moveTopLeft(w.mapTo(self.parentWidget(), QPoint(0, 0)))
+        self.target = w
+        self.setGeometry(self.parentWidget().rect())
+        self.left, self.width_ = float(g.x()), float(g.width())
+        t, b = float(g.top()), float(g.bottom() + 1)
+        if not self.isVisible() or not animate or not motion_enabled() or self.bottom <= self.top:
+            self._anim.stop()
+            self.top, self.bottom = t, b
+            self.show()
+            self.lower()
+            self.update()
+            return
+        self._anim.stop()
+        self._from = (self.top, self.bottom)
+        self._to = (t, b)
+        self._down = t > self.top
+        dist = abs(t - self.top)
+        self._anim.setDuration(int(min(620, 380 + dist * 0.5)))
+        self._anim.start()
+
+    def resync(self):
+        if self.target is not None:
+            if self._anim.state() != QVariantAnimation.Running:
+                self.move_to(self.target, animate=False)
+
+    def paintEvent(self, _):
+        if self.bottom <= self.top:
+            return
+        from . import theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        dark = theme.MODE == "dark"
+        r = QRectF(self.left + 0.5, self.top + 0.5, self.width_ - 1, self.bottom - self.top - 1)
+        base_h = max(1.0, self._to[1] - self._to[0]) if self._anim.state() == QVariantAnimation.Running else r.height()
+        stretch = min(1.0, max(0.0, (r.height() - base_h) / 80))  # thinner while stretched, like a moving drop
+        r = r.adjusted(stretch * 5, 0, -stretch * 5, 0)
+        rad = min(12.0, r.height() / 2)
+        acc = QColor(C["accent"])
+        # soft coloured shadow
+        for i in range(5, 0, -1):
+            sc = QColor(acc)
+            sc.setAlpha(int(6 + self._glow * 10))
+            p.setPen(Qt.NoPen)
+            p.setBrush(sc)
+            p.drawRoundedRect(r.adjusted(-i * 0.5, i * 0.4, i * 0.5, i * 0.9), rad + i * 0.4, rad + i * 0.4)
+        g = QLinearGradient(r.topLeft(), r.topRight())
+        a1 = QColor(acc)
+        a1.setAlpha(int(70 + 40 * self._glow))
+        a2 = QColor(255, 255, 255, 40 if dark else 200)
+        g.setColorAt(0, a1)
+        g.setColorAt(0.55, a2)
+        g.setColorAt(1, QColor(255, 255, 255, 25 if dark else 150))
+        p.setBrush(g)
+        p.setPen(QPen(QColor(255, 255, 255, 70 if dark else 230), 1))
+        p.drawRoundedRect(r, rad, rad)
+        sheen = QLinearGradient(r.topLeft(), r.bottomLeft())
+        sheen.setColorAt(0, QColor(255, 255, 255, 60 if dark else 170))
+        sheen.setColorAt(0.5, QColor(255, 255, 255, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(sheen)
+        p.drawRoundedRect(r.adjusted(2, 1.5, -2, -r.height() * 0.45), rad * 0.8, rad * 0.8)
+        # accent bead on the left edge
+        bead = QRectF(r.left() + 4, r.center().y() - min(9, r.height() * 0.28), 3, min(18, r.height() * 0.56))
+        p.setBrush(acc)
+        p.drawRoundedRect(bead, 1.5, 1.5)
+
+
+# ================================================================ depth page transition
+class _PageGhost(QWidget):
+    """Snapshot of the page being left: sinks back (scales down), lifts slightly and fades out quickly."""
+
+    def __init__(self, host: QWidget, pm, duration: int = 170):
+        super().__init__(host)
+        self.pm = pm
+        self.t = 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setGeometry(host.rect())
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(duration)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setEasingCurve(QEasingCurve.InCubic)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+        self.anim.start()
+
+    def _step(self, v):
+        self.t = float(v)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        s = 1.0 - 0.04 * self.t
+        w, h = self.width() * s, self.height() * s
+        p.setOpacity(max(0.0, 1.0 - self.t))
+        p.drawPixmap(QRectF((self.width() - w) / 2, (self.height() - h) / 2 - 10 * self.t, w, h), self.pm,
+                     QRectF(self.pm.rect()))
+
+
+def _content_cards(page: QWidget, limit: int = 10) -> list[QWidget]:
+    """Top-level cards of a page, in reading order (cards inside cards are skipped)."""
+    from PySide6.QtWidgets import QFrame
+    cards = [f for f in page.findChildren(QFrame) if f.objectName() in ("Card", "Hero") and f.isVisible()]
+    top = [c for c in cards if not any(o is not c and o.isAncestorOf(c) for o in cards)]
+    top.sort(key=lambda c: (c.mapTo(page, QPoint(0, 0)).y() // 40, c.mapTo(page, QPoint(0, 0)).x()))
+    return top[:limit]
+
+
+def page_transition(stack, old_snapshot, new: QWidget) -> None:
+    """Two phases: the old page (a snapshot taken before switching) sinks back and fades; then the new page rises
+    in and its cards cascade in one after another."""
+    if not motion_enabled():
+        return
+    out_ms = 0
+    if old_snapshot is not None and not old_snapshot.isNull():
+        out_ms = 150
+        _PageGhost(stack, old_snapshot, out_ms + 40)
+    eff = QGraphicsOpacityEffect(new)
+    eff.setOpacity(0.0)
+    new.setGraphicsEffect(eff)
+    end = new.pos()
+    new.move(end + QPoint(0, 28))
+    fade = QPropertyAnimation(eff, b"opacity", eff)
+    fade.setDuration(260)
+    fade.setStartValue(0.0)
+    fade.setEndValue(1.0)
+    fade.setEasingCurve(QEasingCurve.OutCubic)
+    fade.finished.connect(lambda: _end_page_fade(new, eff))
+    move = QPropertyAnimation(new, b"pos", new)
+    move.setDuration(520)
+    move.setStartValue(end + QPoint(0, 28))
+    move.setEndValue(end)
+    move.setEasingCurve(QEasingCurve.OutQuint)
+    move.finished.connect(lambda: new.move(end))
+    new._rise = (fade, move)
+
+    def go():
+        fade.start()
+        move.start()
+        stagger_in(_content_cards(new), step=42, duration=420)
+    QTimer.singleShot(out_ms, new, go)
+
+
+def _end_page_fade(page, eff):
+    try:
+        if page.graphicsEffect() is eff:
+            page.setGraphicsEffect(None)
+    except RuntimeError:
+        pass
+
+
+# ================================================================ hover light sweep
+class _Sheen(QWidget):
+    def __init__(self, host: QWidget, radius: float):
+        super().__init__(host)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setGeometry(host.rect())
+        self.radius = radius
+        self.x = -0.4
+        a = QVariantAnimation(self)
+        a.setDuration(760)
+        a.setStartValue(-0.4)
+        a.setEndValue(1.4)
+        a.setEasingCurve(QEasingCurve.InOutSine)
+        a.valueChanged.connect(self._step)
+        a.finished.connect(self.deleteLater)
+        self.anim = a
+        self.show()
+        a.start()
+
+    def _step(self, v):
+        self.x = float(v)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), self.radius, self.radius)
+        p.setClipPath(path)
+        w, h = self.width(), self.height()
+        cx = self.x * (w + h)
+        g = QLinearGradient(QPointF(cx - h * 0.6, 0), QPointF(cx + h * 0.2, h))
+        g.setColorAt(0.0, QColor(255, 255, 255, 0))
+        g.setColorAt(0.45, QColor(255, 255, 255, 0))
+        g.setColorAt(0.5, QColor(255, 255, 255, 120))
+        g.setColorAt(0.56, QColor(255, 255, 255, 0))
+        g.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(self.rect(), g)
+
+
+class SheenFilter(QObject):
+    """App-wide: a glint of light sweeps across clickable glass cards and primary buttons on hover."""
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Enter and motion_enabled():
+            try:
+                name = obj.objectName() if isinstance(obj, QWidget) else ""
+                clickable_card = name == "Card" and obj.property("hover") == "true"
+                primary = isinstance(obj, QPushButton) and name == "Primary" and obj.isEnabled()
+                if (clickable_card or primary) and not getattr(obj, "_sheen_busy", False):
+                    obj._sheen_busy = True
+                    s = _Sheen(obj, 14 if clickable_card else obj.height() / 2)
+                    s.destroyed.connect(lambda *_a, o=obj: _clear_busy(o))
+            except Exception:
+                pass
+        return False
+
+
+def _clear_busy(o):
+    try:
+        o._sheen_busy = False
+    except RuntimeError:  # the widget itself is gone
+        pass
+
+
+def _end_enter(w):
+    try:
+        w._entering = False
+        w.setGraphicsEffect(None)
+    except RuntimeError:
+        pass

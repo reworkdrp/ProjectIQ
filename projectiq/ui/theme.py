@@ -137,7 +137,9 @@ QLabel#BrandSub {{ color: {C['text3']}; font-size: 9px; font-weight: 600; letter
 QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 12px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
 QPushButton#NavButton:hover {{ background: {m['hover']}; color: {C['text']}; }}
-QPushButton#NavButton:checked {{ color: {C['text']}; font-weight: 600; border: 1px solid {m['edge']};
+QPushButton#NavButton:checked {{ color: {C['text']}; font-weight: 600; background: transparent; }}
+QPushButton#NavButton:checked:hover {{ background: transparent; }}
+QPushButton#NavButton[static="true"]:checked {{ color: {C['text']}; font-weight: 600; border: 1px solid {m['edge']};
     border-top-color: {m['edge_top']};
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {rgba(a, 0.20)}, stop:0.55 {rgba(b, 0.07)},
                                 stop:1 {m['glass_hover']}); }}

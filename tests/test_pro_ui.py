@@ -120,30 +120,3 @@ def test_scene_doctor_compare_flow(app, fresh_db, mocked_ai, tmp_path, monkeypat
     page.compare_with(res)
     labels = [l.text() for l in page.findChildren(QLabel)]
     assert "Before and after" in labels and "Brightness" in labels
-
-
-def test_library_pro_bulk_tag_flow(app, fresh_db, tmp_path):
-    from test_pro import _seed_library
-    from projectiq.ui.pages.library_pro import LibraryProPage
-    from projectiq.core import library as lib
-    _seed_library(tmp_path)
-    page = LibraryProPage()
-    page.resize(1400, 900)
-    page.show()
-    page.on_show()
-    assert page.model.rowCount() == 4
-    page.exts.setText("png")
-    page.apply()
-    assert page.model.rowCount() == 2
-    page.tag_in.setText("hero")
-    page.scope.setCurrentIndex(1)                              # all results
-    page._bulk(True)
-    assert len(lib.advanced_search({"tags_all": ["hero"]})) == 2
-    lib.save_smart_collection("PNGs", page.rules())
-    page._fill_smart()
-    page._clear()
-    assert page.model.rowCount() == 4
-    page.set_rules(lib.smart_collections()[0]["rules"])
-    assert page.model.rowCount() == 2 and page.exts.text() == "png"
-    page._resize(260)
-    assert page.delegate.W == 260

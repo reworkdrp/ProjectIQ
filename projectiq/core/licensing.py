@@ -1,8 +1,9 @@
 """Licensing: Free tier, 14-day Pro trial, and offline-verifiable Pro licence keys (Ed25519-signed).
 
 Free: project analysis and statistics, hardware-aware reports, single safe fixes (Fix), Scene Doctor's measured
-      check, basic comparisons, the asset library (incl. duplicates and missing files), Insights and basic reports.
-Pro:  everything in PRO_FEATURES below. A 14-day Pro trial starts on first launch.
+      check, the asset library (incl. duplicates and missing files), Insights, Activity and basic reports.
+Pro:  three features — AI Analysis (with AI Scene Doctor and professional reports), Smart Optimizer (with batch
+      optimisation) and the AI Assistant. A 14-day Pro trial starts on first launch.
 """
 from __future__ import annotations
 
@@ -15,14 +16,14 @@ from .db import get_db
 PUBLIC_KEY_B64 = "bbKr+0qGdc0esHTDzwTAcOnPV2QAMDwWMOgtoZOJxuA="
 TRIAL_DAYS = 14
 PRO_FEATURES = {
-    "ai_analysis": "Advanced AI Analysis",
-    "scene_doctor_ai": "AI Scene Doctor Pro (AI critique and before/after comparison)",
-    "smart_optimizer": "Smart Optimizer Pro",
-    "batch_optimise": "Batch optimisation",
-    "insights_pro": "Advanced Project Insights",
-    "compare_advanced": "Advanced project comparisons",
+    # 1. AI Analysis (includes AI Scene Doctor and professional reports)
+    "ai_analysis": "AI Analysis",
+    "scene_doctor_ai": "AI Scene Doctor (AI critique and before/after comparison)",
     "pro_reports": "Professional reports",
-    "library_pro": "Premium Asset Library",
+    # 2. Smart Optimizer
+    "smart_optimizer": "Smart Optimizer",
+    "batch_optimise": "Batch optimisation",
+    # 3. AI Assistant
     "assistant": "AI Workflow Assistant",
 }
 

@@ -1,7 +1,6 @@
 """ProjectIQ Pro features: AI providers (network mocked), prioritisation and predictions, Premium Library,
-batch optimisation, Pro Insights, Smart Optimizer controls, Scene Doctor comparison, motion graphics, PDF export."""
+batch optimisation, Smart Optimizer controls, Scene Doctor comparison, motion graphics, PDF export."""
 import io
-import json
 import os
 import sys
 import tempfile
@@ -175,35 +174,6 @@ def _seed_library(tmp_path):
     return root, before
 
 
-def test_advanced_search_bulk_tags_smart_collections(fresh_db, tmp_path):
-    root, before = _seed_library(tmp_path)
-    names = lambda rows: sorted(r["name"] for r in rows)  # noqa: E731
-    assert names(lib.advanced_search({"exts": ["png"]})) == ["big_4k.png", "copy.png"]
-    assert names(lib.advanced_search({"min_width": 4096})) == ["big_4k.png", "copy.png"]
-    assert names(lib.advanced_search({"categories": ["Audio"]})) == ["song.wav"]
-    assert names(lib.advanced_search({"duplicates_only": True})) == ["big_4k.png", "copy.png"]
-    assert lib.advanced_search({"sort": "resolution"})[0]["width"] == 4096
-    ids = [r["id"] for r in lib.advanced_search({"exts": ["png"]})]
-    assert lib.bulk_tag(ids, add=["Hero", "4K"]) == 2
-    assert names(lib.advanced_search({"tags_all": ["hero", "4k"]})) == ["big_4k.png", "copy.png"]
-    assert names(lib.advanced_search({"tags_any": ["hero", "nothing"]})) == ["big_4k.png", "copy.png"]
-    assert "small.jpg" in names(lib.advanced_search({"untagged": True}))
-    assert lib.bulk_tag(ids[:1], remove=["hero"]) == 1
-    assert len(lib.advanced_search({"tags_all": ["hero"]})) == 1
-    cid = lib.save_smart_collection("Big textures", {"min_width": 4096})
-    assert lib.save_smart_collection("Big textures", {"min_width": 2048}) == cid     # same name updates
-    sc = lib.smart_collections()
-    assert [s["name"] for s in sc] == ["Big textures"] and sc[0]["rules"] == {"min_width": 2048}
-    lib.delete_smart_collection(cid)
-    assert lib.smart_collections() == []
-    with pytest.raises(ValueError):
-        lib.save_smart_collection("  ", {})
-    # nothing on disk was touched
-    after = {p: (p.stat().st_mtime, p.read_bytes()) for p in root.rglob("*") if p.is_file()}
-    assert after == before
-
-
-# ================================================================ batch optimisation
 def test_batch_continues_after_failure(fresh_db, monkeypatch):
     from projectiq.core import optimizer
     rep = _report()
@@ -228,29 +198,6 @@ def test_batch_continues_after_failure(fresh_db, monkeypatch):
     defaults = optimizer.default_fixes(rep)
     assert calls[0][1] == [f["kind"] for f in defaults] and len({(f["kind"], f["label"]) for f in defaults}) == \
         len(defaults)
-
-
-# ================================================================ Pro Insights
-def test_insights_versions_optimisations_and_advice(fresh_db):
-    from projectiq.core.insights import hardware_advice, insights_html, optimisation_records, project_versions
-    r1, r2 = _report(samples=4096, tris=51e6), _report(samples=256, tris=2e6)
-    pid = fresh_db.upsert_project(r1["path"], "blender")
-    a = fresh_db.save_report(pid, r1)
-    time.sleep(0.01)
-    b = fresh_db.save_report(pid, r2)
-    vs = project_versions(pid)
-    assert [v["report_id"] for v in vs] == [a, b] and vs[1]["tris"] < vs[0]["tris"]
-    fresh_db.save_optimisation(pid, r1["path"], "C:/out/x.blend", a, b, [{"action": "x"}])
-    rec = optimisation_records()[0]
-    assert rec["health_gain"] == r2["health"] - r1["health"] and rec["changes"] == 1
-    assert rec["tris_saved_pct"] > 90
-    hw = dict(HW_SMALL, storage=[{"mount": "D:\\", "media_type": "HDD", "bus": "SATA", "total_gb": 1000,
-                                  "free_gb": 20}], cpu_threads=6)
-    advice = {x["title"]: x for x in hardware_advice(hw, [r1])}
-    assert any("Render on your GPU" == t for t in advice)
-    assert "Keep active media on an SSD" in advice and "Low disk space" in advice and "6-thread CPU" in advice
-    html = insights_html("scene", vs, [rec], list(advice.values()), hw)
-    assert "Version history" in html and "Optimisation results" in html and "Recommendations for this hardware" in html
 
 
 # ================================================================ Smart Optimizer controls

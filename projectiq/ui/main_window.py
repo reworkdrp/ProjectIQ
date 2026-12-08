@@ -25,14 +25,12 @@ NAV = [
 ]
 # (key, label, icon, licence feature, fully locked on Free?)
 PRO_NAV = [
-    ("ai_analysis", "AI Analysis", "analyse", "ai_analysis", True),
-    ("doctor", "Scene Doctor", "sparkle", "scene_doctor_ai", False),
+    ("ai_analysis", "AI Analysis", "analyse", "ai_analysis", False),  # Scene Doctor's measured check is free
     ("optimizer", "Smart Optimizer", "bolt", "smart_optimizer", True),
-    ("insights_pro", "Pro Insights", "insights", "insights_pro", True),
-    ("compare", "Compare", "compare", "compare_advanced", False),
-    ("library_pro", "Library Pro", "library", "library_pro", True),
     ("assistant", "Assistant", "sparkle", "assistant", True),
 ]
+# pages reached from inside another tab (sub-switch); the parent stays highlighted in the sidebar
+NAV_PARENT = {"doctor": "ai_analysis"}
 
 
 class MainWindow(QMainWindow):
@@ -61,10 +59,7 @@ class MainWindow(QMainWindow):
         from .pages.library import LibraryPage
         from .pages.insights import InsightsPage
         from .pages.settings import SettingsPage
-        from .pages.compare import ComparePage
         from .pages.ai_analysis import AIAnalysisPage
-        from .pages.insights_pro import InsightsProPage
-        from .pages.library_pro import LibraryProPage
         from .pages.assistant import AssistantPage
         from .pages.activity import ActivityPage
         self.pages = {
@@ -72,7 +67,6 @@ class MainWindow(QMainWindow):
             "enhance": EnhancePage(), "library": LibraryPage(), "insights": InsightsPage(),
             "activity": ActivityPage(),
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
-            "insights_pro": InsightsProPage(), "compare": ComparePage(), "library_pro": LibraryProPage(),
             "assistant": AssistantPage(),
             "settings": SettingsPage(),
         }
@@ -93,8 +87,10 @@ class MainWindow(QMainWindow):
         from .motion import RippleFilter
         self.cursor_fx = LiquidCursor(root)
         self._ripples = RippleFilter(self)
-        from PySide6.QtWidgets import QApplication
+        from .motion import SheenFilter
+        self._sheens = SheenFilter(self)
         QApplication.instance().installEventFilter(self._ripples)
+        QApplication.instance().installEventFilter(self._sheens)
         self._apply_effects()
 
         self._quitting = False
@@ -176,6 +172,9 @@ class MainWindow(QMainWindow):
         nav_scroll.setFrameShape(QFrame.NoFrame)
         nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         nav_scroll.setWidget(holder)
+        from .motion import NavIndicator
+        self.nav_indicator = NavIndicator(holder)
+        holder.installEventFilter(self)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: dict[str, QPushButton] = {}
@@ -220,7 +219,8 @@ class MainWindow(QMainWindow):
         v.addSpacing(8)
         v.addWidget(self._plan_card())
         v.addSpacing(8)
-        add("settings", "Settings", "settings", "Settings  (Ctrl+,)", v)
+        sb_btn = add("settings", "Settings", "settings", "Settings  (Ctrl+,)", v)
+        sb_btn.setProperty("static", "true")  # outside the liquid indicator: keeps its own checked style
         return sb
 
     def _plan_card(self) -> QFrame:
@@ -261,15 +261,37 @@ class MainWindow(QMainWindow):
         page = self.pages.get(key)
         if page is None:
             return
-        self.nav_buttons[key].setChecked(True)
+        btn = self.nav_buttons[NAV_PARENT.get(key, key)]
+        btn.setChecked(True)
+        self._move_indicator(btn, animate)
         if self.stack.currentWidget() is page:
             return
+        from .motion import motion_enabled, page_transition
+        snap = None
+        old = self.stack.currentWidget()
+        if animate and old is not None and motion_enabled() and self.isVisible():
+            snap = old.grab()
         self.stack.setCurrentWidget(page)
         if hasattr(page, "on_show"):
             QTimer.singleShot(0, page.on_show)
         if animate:
-            from .motion import slide_in
-            slide_in(page)
+            page_transition(self.stack, snap, page)
+
+    def _move_indicator(self, btn, animate=True):
+        ind = getattr(self, "nav_indicator", None)
+        if ind is None:
+            return
+        if btn.parentWidget() is ind.parentWidget():
+            ind.move_to(btn, animate)
+        else:  # Settings sits outside the scrolling list: it uses its own checked style
+            ind.move_to(None)
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        if obj is getattr(self.nav_indicator, "parentWidget", lambda: None)() and e.type() in (QEvent.Resize,
+                                                                                                QEvent.LayoutRequest):
+            QTimer.singleShot(0, self.nav_indicator.resync)
+        return False
 
     def _apply_effects(self):
         db = get_db()
