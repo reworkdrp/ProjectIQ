@@ -14,7 +14,7 @@ os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_test_"))
 import pytest  # noqa: E402
 
 from PySide6.QtGui import QColor, QImage  # noqa: E402
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 from test_core import HW_SMALL, blend_data  # noqa: E402
 from projectiq.core import rules_blender  # noqa: E402
@@ -147,8 +147,12 @@ def test_pro_pages_locked_on_free_plan(app):
         doc._show_doctor({"preview": None, "stats": {"mean": 0.4, "contrast": 0.2, "saturation": 0.3, "clip_high": 0,
                                                      "clip_low": 0, "cast": "neutral", "cast_strength": 0},
                           "visual": []})
-        texts = {b_.text(): b_.isEnabled() for b_ in doc.findChildren(QPushButton)}
-        assert texts.get("AI critique") is False and texts.get("Compare before / after…") is False
+        texts = {b_.text() for b_ in doc.findChildren(QPushButton)}
+        # Free and Pro are clearly separate: the free check runs, the Pro buttons show a lock (and open the paywall)
+        assert "Check a render…" in texts or "Render & check" in texts
+        assert "🔒 AI critique" in texts and "🔒 Compare before / after…" in texts
+        labels = {lb.text() for lb in doc.findChildren(QLabel)}
+        assert "Scene Check" in labels and "AI Scene Doctor" in labels and "FREE" in labels
         free_fix = FixPage("fix")                               # the free workspace still works
         free_fix.load(a)
         assert not free_fix.findChildren(ProLockedCard) and free_fix.checks

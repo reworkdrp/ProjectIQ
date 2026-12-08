@@ -17,11 +17,13 @@ from typing import Callable
 
 from .apps import detect_apps
 from .db import get_db
+from .licensing import require
 from .paths import integration_script, optimised_dir
 from .preview import compare
 from .runner import RunError, blender_json, ffmpeg_exe, run_blender, run_hidden
 
 Progress = Callable[[int, str], None]
+PRO_ONLY_KINDS = {"make_proxies", "ae_proxy_heavy"}   # proxy optimisation is Smart Optimizer (Pro)
 
 
 def _out_folder(src: str) -> Path:
@@ -42,6 +44,8 @@ def optimise(project_id: int, before_report_id: int, report: dict, fixes: list[d
              compare_renders: bool = False, progress: Progress | None = None,
              cancel: threading.Event | None = None) -> dict:
     p = progress or (lambda *_: None)
+    if len(fixes) > 1 or any(f.get("kind") in PRO_ONLY_KINDS for f in fixes):
+        require("smart_optimizer")      # several fixes at once / proxies are Smart Optimizer (Pro)
     app = report["app"]
     src = report["path"]
     folder = _out_folder(src)
@@ -91,6 +95,7 @@ def batch_optimise(items: list[tuple[int, int]], progress: Progress | None = Non
     """items: [(project_id, report_id)]. Applies each project's recommended fixes to a new copy, one after another.
     A failure in one project is recorded and the batch continues. Originals are never modified."""
     p = progress or (lambda *_: None)
+    require("batch_optimise")
     db = get_db()
     results = []
     n = max(1, len(items))
@@ -123,29 +128,96 @@ def batch_optimise(items: list[tuple[int, int]], progress: Progress | None = Non
 
 
 # ------------------------------------------------------------------ Blender
-def _optimise_blender(src: str, folder: Path, fixes: list[dict], compare_renders: bool, p: Progress,
-                      cancel) -> dict:
-    exe = detect_apps()["blender"]["path"]
-    out = folder / (Path(src).stem + "_optimised.blend")
-    plan = {"output": str(out), "texture_dir": str(folder / "textures"),
+# Fixes that cannot change what a render looks like
+LOOK_SAFE = {"purge_unused", "link_duplicates", "viewport_subdiv"}
+# If the look changes, these are taken out first (most visible first)
+RISK_ORDER = ["decimate", "cap_subdivision", "downscale_textures", "volume_step", "render_settings"]
+LOOK_MIN_SIMILARITY = 0.97
+LOOK_MAX_CHANGED = 0.05
+
+
+def look_ok(visual: dict | None) -> bool:
+    return bool(visual) and visual["similarity"] >= LOOK_MIN_SIMILARITY and \
+        visual["changed_pixels"] <= LOOK_MAX_CHANGED
+
+
+def _riskiest(fixes: list[dict]) -> dict | None:
+    risky = [f for f in fixes if f["kind"] not in LOOK_SAFE]
+    if not risky:
+        return None
+    rank = {k: i for i, k in enumerate(RISK_ORDER)}
+    return min(risky, key=lambda f: rank.get(f["kind"], -1))
+
+
+def _apply_blender(exe: str, src: str, out: Path, tex_dir: Path, fixes: list[dict], cancel) -> dict:
+    if tex_dir.exists():
+        shutil.rmtree(tex_dir, ignore_errors=True)
+    plan = {"output": str(out), "texture_dir": str(tex_dir),
             "actions": [{"kind": f["kind"], **(f.get("params") or {})} for f in fixes]}
-    before_png = after_png = None
-    if compare_renders:
-        p(10, "Rendering 'before' preview")
-        before_png = render_preview(src, str(folder / "before.png"), cancel)
-    p(35, "Applying selected optimisations to a copy")
     with tempfile.TemporaryDirectory(prefix="piq_opt_") as td:
         plan_path = os.path.join(td, "plan.json")
         Path(plan_path).write_text(json.dumps(plan), encoding="utf-8")
-        res = blender_json(exe, src, integration_script("blender", "optimise_blend.py"), extra=[plan_path],
-                           timeout=1800, cancel=cancel)
+        return blender_json(exe, src, integration_script("blender", "optimise_blend.py"), extra=[plan_path],
+                            timeout=1800, cancel=cancel)
+
+
+def _optimise_blender(src: str, folder: Path, fixes: list[dict], compare_renders: bool, p: Progress,
+                      cancel) -> dict:
+    """Apply the fixes to a copy, then prove the copy still looks the same: a quick render of the original and of
+    the copy are compared, and while they differ the most visible change is taken out and the copy rebuilt."""
+    exe = detect_apps()["blender"]["path"]
+    if not exe or not Path(exe).exists():
+        raise RunError("Blender was not found. Set its location in Settings › Connected apps, then try again.")
+    out = folder / (Path(src).stem + "_optimised.blend")
+    tex_dir = folder / "textures"
+    p(8, "Rendering a preview of the original (look check)")
+    before_png = None
+    try:
+        before_png = render_preview(src, str(folder / "before.png"), cancel)
+    except RunError as exc:
+        if "Cancelled" in str(exc):
+            raise
+    kept = list(fixes)
+    removed: list[dict] = []
+    res, visual, after_png = None, None, None
+    for attempt in range(5):
+        p(30 + attempt * 10, "Applying the optimisations to a copy" if attempt == 0 else
+          f"Rebuilding the copy without '{removed[-1]['label']}' to keep the look")
+        res = _apply_blender(exe, src, out, tex_dir, kept, cancel)
+        if not before_png:
+            break                                    # no camera / preview failed: can't verify
+        p(50 + attempt * 10, "Rendering the copy and comparing the look")
+        after_png = render_preview(res["output"], str(folder / "after.png"), cancel)
+        visual = compare(before_png, after_png) if after_png else None
+        if visual is None or look_ok(visual):
+            break
+        drop = _riskiest(kept)
+        if drop is None:
+            break                                    # only look-neutral fixes left
+        removed.append(drop)
+        kept = [f for f in kept if f is not drop]
+        if not kept:
+            break
+    if not kept:
+        # every change altered the look: hand back an untouched copy rather than a different-looking scene
+        res = _apply_blender(exe, src, out, tex_dir, [], cancel)
+        visual = None
+        if before_png:
+            after_png = render_preview(res["output"], str(folder / "after.png"), cancel)
+            visual = compare(before_png, after_png) if after_png else None
     result = {"output": res["output"], "changes": res.get("changes", []), "kind": "blend"}
-    if compare_renders and os.path.exists(result["output"]):
-        p(65, "Rendering 'after' preview")
-        after_png = render_preview(result["output"], str(folder / "after.png"), cancel)
     if before_png and after_png:
         result["before_png"], result["after_png"] = before_png, after_png
-        result["visual"] = compare(before_png, after_png)
+    if visual:
+        result["visual"] = visual
+    result["look_check"] = {
+        "status": "unverified" if not before_png else ("passed" if look_ok(visual) else "changed"),
+        "removed": [f.get("label", f["kind"]) for f in removed],
+        "note": "" if before_png else "The scene has no camera to render from, so the look couldn't be checked.",
+    }
+    for f in removed:
+        result["changes"].append({"action": "kept_original", "target": f.get("label", f["kind"]),
+                                  "before": "", "after": "Not applied: it changed how the scene looks"})
     return result
 
 

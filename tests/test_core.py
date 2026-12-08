@@ -241,9 +241,8 @@ def test_glb_loader(tmp_path):
 
 
 def test_licence_keys():
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     assert verify_key("PIQ-garbage.garbage") is None
     lic = get_license()
-    assert lic.plan in ("trial", "pro")
+    assert lic.plan in ("trial", "pro", "owner")
     assert lic.has("smart_optimizer")
     assert lic.has("analysis")

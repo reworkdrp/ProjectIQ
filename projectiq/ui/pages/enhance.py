@@ -17,6 +17,7 @@ from ...core.optimizer import render_preview
 from ...core.paths import data_dir
 from ...core.preview import compare_image_stats, image_stats
 from ...core.rules_blender import preview_findings
+from ..paywall import require_pro
 from ..state import state
 from ..theme import C, SEV_COLORS
 from ..ai_ui import answer_view, ask_consent, provider_status
@@ -40,10 +41,12 @@ class EnhancePage(QWidget):
         self.report = None
         self.report_id = None
         self.worker = None
+        self.last_result = None
+        self._then_ai = False
         if self.doctor:
             outer, self.body, right = page_scaffold(
-                "AI Scene Doctor", "Looks at how your scene actually renders and explains what would improve it",
-                pro=True, switch=SubNav([("ai_analysis", "Project analysis"), ("doctor", "Scene Doctor")], "doctor"))
+                "Scene Doctor", "Free: Scene Check measures your render · Pro: AI Scene Doctor critiques it",
+                pro=False, switch=SubNav([("ai_analysis", "Project analysis"), ("doctor", "Scene Doctor")], "doctor"))
         else:
             outer, self.body, right = page_scaffold(
                 "Enhance", "Creative recommendations that elevate your work without changing its artistic direction")
@@ -104,6 +107,8 @@ class EnhancePage(QWidget):
         if not data:
             return
         self.report, self.report_id = data, rid
+        self.last_result = None
+        self._then_ai = False
         self._fill()
         if self._show_locked():
             return
@@ -174,40 +179,73 @@ class EnhancePage(QWidget):
         self.content.addWidget(card)
 
     # ------------------------------------------------------------------ Scene Doctor
-    def _doctor_card(self, name: str) -> Card:
+    def _doctor_card(self, name: str) -> QWidget:
+        """Two clearly separate offers: the FREE scene check and the PRO AI Scene Doctor."""
         pro = get_license().has("scene_doctor_ai")
-        c = Card(padding=20)
         app = self.report["app"]
-        sub = ("Renders a fast preview from the active camera, measures exposure, contrast, clipping, colour and "
-               "composition, and combines it with the technical analysis." if app == "blender" else
-               "Upload a rendered or exported frame (PNG/JPG/TIFF) and measure it together with the project analysis.")
-        c.lay.addLayout(hbox(IconBadge("sparkle", C["accent2"], 40, 21),
-                             vbox(label("AI Scene Doctor", "H2"), label(sub, "Faint", wrap=True), spacing=3),
-                             spacing=14))
+        holder = QWidget()
+        outer = vbox(spacing=10)
+        holder.setLayout(outer)
+        row = hbox(spacing=14)
+        # ---- FREE
+        free = Card(padding=20)
+        free.lay.addLayout(hbox(IconBadge("good", C["good"], 40, 21),
+                                vbox(hbox(label("Scene Check", "H2"), Pill("FREE", C["good"]), None, spacing=8),
+                                     label("Measures exposure, contrast, clipping, saturation and colour bias of a "
+                                           "render, and explains what to adjust.", "Faint", wrap=True), spacing=3),
+                                spacing=14))
         acts = hbox(spacing=8)
         if app == "blender":
-            b = button("Render & inspect preview", "Primary", "play", on_click=self.run_doctor)
+            b = button("Render & check", "Primary", "play", on_click=self.run_doctor)
             b.setEnabled(detect_apps()["blender"]["installed"])
             if not b.isEnabled():
                 b.setToolTip("Blender wasn't found. Set its location in Settings › Connected apps.")
             acts.addWidget(b)
-        acts.addWidget(button("Upload a render…", "Primary" if app != "blender" else None, "upload",
+        acts.addWidget(button("Check a render…", "Primary" if app != "blender" else None, "upload",
                               on_click=self.pick_image))
         acts.addStretch(1)
-        c.lay.addLayout(acts)
-        tiers = hbox(spacing=8)
-        tiers.addWidget(Pill("Free: measured check", C["good"]))
-        tiers.addWidget(Pill("Pro: AI critique + before/after", C["accent2"] if pro else C["text3"]))
-        tiers.addStretch(1)
-        c.lay.addLayout(tiers)
+        free.lay.addLayout(acts)
+        row.addWidget(free, 1)
+        # ---- PRO
+        paid = Card(padding=20)
+        paid.lay.addLayout(hbox(IconBadge("sparkle", C["accent2"], 40, 21),
+                                vbox(hbox(label("AI Scene Doctor", "H2"), pro_tag(), None, spacing=8),
+                                     label("An AI art-director critique of lighting, composition, colour grading, "
+                                           "materials and atmosphere — plus before/after comparison.", "Faint",
+                                           wrap=True), spacing=3), spacing=14))
+        pacts = hbox(spacing=8)
+        lock = "" if pro else "🔒 "
+        pacts.addWidget(button(lock + "AI critique", "Primary" if pro else None, "sparkle",
+                               on_click=self.ai_from_card))
+        pacts.addWidget(button(lock + "Compare before / after…", icon_name="compare",
+                               on_click=lambda: self.compare_with(self.last_result)))
+        pacts.addStretch(1)
+        paid.lay.addLayout(pacts)
+        row.addWidget(paid, 1)
+        outer.addLayout(row)
         self.d_prog = LiquidProgress()
         self.d_prog.setVisible(False)
         self.d_lbl = label("", "Faint")
         self.d_lbl.setVisible(False)
         self.d_lbl.setText = lambda t, _o=self.d_lbl.setText, _l=self.d_lbl: (_o(t), _l.setVisible(bool(t)))
-        c.lay.addWidget(self.d_prog)
-        c.lay.addWidget(self.d_lbl)
-        return c
+        outer.addWidget(self.d_prog)
+        outer.addWidget(self.d_lbl)
+        return holder
+
+    def ai_from_card(self):
+        if not require_pro("scene_doctor_ai", self):
+            return
+        if self.last_result:
+            self.ask_ai(self.last_result)
+            return
+        # no render checked yet: get one first, then run the critique on it
+        self._then_ai = True
+        if self.report["app"] == "blender" and detect_apps()["blender"]["installed"]:
+            self.run_doctor()
+        else:
+            self.pick_image()
+            if self.worker is None and not self.last_result:
+                self._then_ai = False
 
     def run_doctor(self):
         if self.worker:
@@ -250,6 +288,9 @@ class EnhancePage(QWidget):
         result = {"preview": png, "stats": stats, "visual": visual, "ai": None, "created": time.time()}
         self._save(result)
         self._show_doctor(result)
+        if getattr(self, "_then_ai", False):
+            self._then_ai = False
+            self.ask_ai(result)
 
     def _save(self, result: dict):
         db = get_db()
@@ -257,9 +298,11 @@ class EnhancePage(QWidget):
         db.save_report(pid, {"health": self.report["health"], "counts": {}, **result}, kind="scene_doctor")
 
     def _show_doctor(self, res: dict, restored: bool = False):
+        self.last_result = res
         clear_layout(self.doctor_out)
         c = Card(padding=18)
-        c.lay.addLayout(card_header("Visual inspection", "Previous result" if restored else "Measured from the preview"))
+        c.lay.addLayout(card_header("Scene Check result", "Previous result" if restored else
+                                    "Measured from the render (free)"))
         row = hbox(spacing=18)
         th = ThumbLabel(420, 236)
         th.setImage(res.get("preview"))
@@ -287,15 +330,14 @@ class EnhancePage(QWidget):
         pro = get_license().has("scene_doctor_ai")
         prov = ai.provider()
         ai_row = hbox(spacing=8)
-        ab = button("AI critique", "Primary" if pro else None, "sparkle", on_click=lambda: self.ask_ai(res))
-        cb = button("Compare before / after…", icon_name="compare", on_click=lambda: self.compare_with(res))
-        ab.setEnabled(pro and prov.available())
-        cb.setEnabled(pro)
+        lock = "" if pro else "🔒 "
+        ab = button(lock + "AI critique", "Primary" if pro else None, "sparkle", on_click=lambda: self.ask_ai(res))
+        cb = button(lock + "Compare before / after…", icon_name="compare", on_click=lambda: self.compare_with(res))
         ai_row.addWidget(ab)
         ai_row.addWidget(cb)
+        ai_row.addWidget(pro_tag())
         if not pro:
-            ai_row.addWidget(pro_tag())
-            ai_row.addWidget(label("AI critique and before/after comparison are part of ProjectIQ Pro.", "Faint"))
+            ai_row.addWidget(label("AI Scene Doctor is part of ProjectIQ Pro.", "Faint"))
         ai_row.addStretch(1)
         c.lay.addLayout(ai_row)
         if pro and not prov.available():
@@ -306,7 +348,13 @@ class EnhancePage(QWidget):
         self.doctor_out.addWidget(c)
 
     def ask_ai(self, res: dict):
-        if self.worker or not get_license().has("scene_doctor_ai"):
+        if self.worker or not require_pro("scene_doctor_ai", self):
+            return
+        if not ai.provider().available():
+            from ..ai_ui import open_ai_settings
+            if QMessageBox.question(self, "AI Scene Doctor", "Connect an AI service first (Settings › AI). Open "
+                                    "AI settings now?") == QMessageBox.Yes:
+                open_ai_settings()
             return
         visual = {"stats": res["stats"], "findings": [f["title"] for f in res.get("visual", [])]}
         img = res.get("preview") if res.get("preview") and Path(res["preview"]).exists() else None
@@ -334,8 +382,12 @@ class EnhancePage(QWidget):
         self.worker = run_bg(job, done, self._fail)
 
     # ------------------------------------------------------------------ before / after (Pro)
-    def compare_with(self, before: dict):
-        if not get_license().has("scene_doctor_ai"):
+    def compare_with(self, before: dict | None):
+        if not require_pro("scene_doctor_ai", self):
+            return
+        if not before:
+            QMessageBox.information(self, "Compare before / after", "First check a render with Scene Check (free) "
+                                    "— that becomes the 'before'. Then choose the 'after' render.")
             return
         f, _ = QFileDialog.getOpenFileName(self, "Choose the 'after' render to compare", str(Path.home()),
                                            "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)")

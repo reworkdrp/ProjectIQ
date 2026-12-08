@@ -236,9 +236,17 @@ class MainWindow(QMainWindow):
         col.addWidget(self.plan_sub)
         l.addLayout(col, 1)
         f.setCursor(Qt.PointingHandCursor)
-        f.mouseReleaseEvent = lambda e: self.go("settings") or self.pages["settings"].show_section("account")
+        f.mouseReleaseEvent = lambda e: self._plan_clicked()
         self._update_plan()
         return f
+
+    def _plan_clicked(self):
+        if get_license().is_paid() or get_license().plan == "trial":
+            self.go("settings")
+            self.pages["settings"].show_section("account")
+        else:
+            from .paywall import PaywallDialog
+            PaywallDialog(self).exec()
 
     def _update_plan(self):
         lic = get_license()
@@ -250,9 +258,11 @@ class MainWindow(QMainWindow):
             tag.setToolTip("Included in your plan" if unlocked else
                            "Basic version free · advanced features with ProjectIQ Pro" if partly_free else
                            "Unlock with ProjectIQ Pro")
-        self.plan_title.setText({"pro": "ProjectIQ Pro", "trial": "Pro trial", "free": "Free plan"}[plan])
-        self.plan_sub.setText({"pro": "All features unlocked", "trial": f"{lic.trial_days_left()} days left",
-                               "free": "Unlock the PRO tabs"}[plan])
+        self.plan_title.setText({"owner": "Owner licence", "pro": "ProjectIQ Pro", "trial": "Pro trial",
+                                 "free": "Free plan"}[plan])
+        self.plan_sub.setText({"owner": "Everything unlocked", "pro": "All features unlocked",
+                               "trial": f"{lic.trial_days_left()} days left",
+                               "free": "Get Pro · from $5/month"}[plan])
 
     # ------------------------------------------------------------------ navigation
     def go(self, key: str, animate: bool = True):

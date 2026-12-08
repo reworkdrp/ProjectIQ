@@ -7,7 +7,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QMessageBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QMessageBox,
                                QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView)
 
 from ...core.apps import detect_apps
@@ -15,6 +16,7 @@ from ...core.db import get_db
 from ...core.findings import finding_level, fmt_num
 from ...core.licensing import get_license
 from ...core.optimizer import optimise
+from ..paywall import require_pro
 from ..state import state
 from ..theme import APP_COLORS, C, health_color
 from ..motion import LiquidProgress, burst
@@ -134,7 +136,7 @@ class FixPage(QWidget):
              "Before-and-after renders with a draggable comparison",
              "Measured visual difference, so you know the look is preserved",
              "Full change log; your original project is never modified"],
-            lambda: (state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))))
+            lambda: require_pro("smart_optimizer", self)))
         return True
 
     def on_show(self):
@@ -252,6 +254,10 @@ class FixPage(QWidget):
             rl.addLayout(col, 1)
             card.lay.addWidget(row)
             self.checks.append((cb, fx))
+        if not any(cb.isChecked() for cb, _ in self.checks):   # nothing recommended: pre-pick the first usable one
+            first = next((cb for cb, _ in self.checks if cb.isEnabled()), None)
+            if first is not None:
+                first.setChecked(True)
         self.content.addWidget(card)
 
         opts = Card(padding=18)
@@ -259,11 +265,10 @@ class FixPage(QWidget):
             opts.lay.addLayout(card_header("Optimised copy", "All selected fixes are applied to one new copy"))
         else:
             opts.lay.addLayout(card_header("Apply fix", "The fix is written to a new copy of your project"))
-        self.compare_cb = QCheckBox("Render before/after previews and measure visual difference (Blender)")
-        self.compare_cb.setEnabled(pro and data["app"] == "blender")
-        self.compare_cb.setChecked(pro and data["app"] == "blender")
-        self.compare_cb.setVisible(pro)
-        opts.lay.addWidget(self.compare_cb)
+        if data["app"] == "blender":
+            opts.lay.addLayout(hbox(IconLabel("shield", C["good"], 15), label(
+                "Look guard: ProjectIQ renders the original and the copy and compares them. Any change that alters "
+                "how your scene looks is left out automatically.", "Faint", wrap=True), spacing=8))
         if not pro:
             opts.lay.addLayout(hbox(IconLabel("bolt", C["accent2"], 15),
                                     label("Want several fixes at once with before-and-after renders? Use Smart "
@@ -326,7 +331,7 @@ class FixPage(QWidget):
         return c
 
     def _run_batch(self):
-        if self.worker or not get_license().has("batch_optimise"):
+        if self.worker or not require_pro("batch_optimise", self):
             return
         items = [(pid, rid) for cb, pid, rid in self.batch_checks if cb.isChecked()]
         if not items:
@@ -409,14 +414,15 @@ class FixPage(QWidget):
 
     def run(self):
         sel = self.selected_fixes()
-        if not sel or (not self.multi and len(sel) != 1) or self._locked():
+        if not sel or (not self.multi and len(sel) != 1):
+            return
+        if self.multi and not require_pro("smart_optimizer", self):
             return
         self.run_btn.setEnabled(False)
         self.prog.setVisible(True)
         self.prog.setValue(0)
         self.worker = run_bg(optimise, self._done, self._failed, self._progress,
-                             self.project_id, self.report_id, self.report, sel,
-                             compare_renders=self.compare_cb.isChecked())
+                             self.project_id, self.report_id, self.report, sel)
 
     def _progress(self, v, m):
         self.prog.setValue(v)
@@ -428,7 +434,12 @@ class FixPage(QWidget):
         self.prog.setVisible(False)
         self._update_run()
         if msg.strip() != "Cancelled.":
-            QMessageBox.warning(self, "Optimisation couldn't finish", msg + "\n\nYour original project is unchanged.")
+            import logging
+            logging.error("Optimisation failed: %s", msg)
+            box = QMessageBox(QMessageBox.Warning, "Optimisation couldn't finish",
+                              msg.split("\n\n")[0] + "\n\nYour original project is unchanged.", parent=self)
+            box.setDetailedText(msg)
+            box.exec()
 
     def _done(self, res: dict):
         self.worker = None
@@ -463,6 +474,18 @@ class FixPage(QWidget):
                                      C["good"] if sim > 97 else C["warning"]))
         if tiles.count():
             c.lay.addLayout(tiles)
+        lc = res.get("look_check")
+        if lc:
+            if lc["status"] == "passed":
+                txt, col, ic = "Look check passed — the copy renders the same as your original.", C["good"], "good"
+            elif lc["status"] == "changed":
+                txt, col, ic = ("The copy still looks slightly different. Compare the previews before using it.",
+                                C["warning"], "alert")
+            else:
+                txt, col, ic = (lc.get("note") or "The look couldn't be checked.", C["text2"], "info")
+            if lc.get("removed"):
+                txt += " Left out to keep your look: " + ", ".join(lc["removed"]) + "."
+            c.lay.addLayout(hbox(IconLabel(ic, col, 16), label(txt, wrap=True), spacing=8))
         if res.get("before_png") and res.get("after_png"):
             cs = CompareSlider()
             cs.setImages(res["before_png"], res["after_png"])
@@ -483,8 +506,9 @@ class FixPage(QWidget):
         tbl.setMinimumHeight(min(420, 44 + 40 * max(1, len(res.get("changes", [])))))
         c.lay.addWidget(tbl)
         folder = res.get("folder")
-        acts = hbox(button("Open folder", icon_name="folder", on_click=lambda: _open(folder)), spacing=8)
         out = res.get("output", "")
+        acts = hbox(button("Save copy to…", "Primary", "download", on_click=lambda: self._save_copy(folder)),
+                    button("Show in folder", icon_name="folder", on_click=lambda: _open(folder)), spacing=8)
         if out.endswith(".blend") and detect_apps()["blender"]["installed"]:
             acts.addWidget(button("Open in Blender", icon_name="blender",
                                   on_click=lambda: subprocess.Popen([detect_apps()["blender"]["path"], out])))
@@ -496,6 +520,28 @@ class FixPage(QWidget):
         acts.addStretch(1)
         c.lay.addLayout(acts)
         self.result_box.addWidget(c)
+
+    def _save_copy(self, folder: str | None):
+        """Copy the optimised project (and its folder: textures, proxies, change log) wherever the user wants."""
+        if not folder or not os.path.isdir(folder):
+            QMessageBox.information(self, "Save copy", "The optimised copy is no longer there.")
+            return
+        dest = QFileDialog.getExistingDirectory(self, "Save the optimised copy to…", str(Path.home() / "Documents"))
+        if not dest:
+            return
+        import shutil
+        target = Path(dest) / (Path(self.report["path"].replace("resolve://", "")).stem + " (optimised)")
+        n = 2
+        while target.exists():
+            target = Path(dest) / (Path(self.report["path"].replace("resolve://", "")).stem + f" (optimised {n})")
+            n += 1
+        try:
+            shutil.copytree(folder, target)
+        except OSError as exc:
+            QMessageBox.warning(self, "Save copy", f"Couldn't save the copy there:\n{exc}")
+            return
+        state.toast.emit(f"Saved to {target}", "good")
+        _open(str(target))
 
     def _show_history(self):
         rows = get_db().query("SELECT * FROM optimisations WHERE project_id=? ORDER BY created_at DESC LIMIT 5",
@@ -523,7 +569,7 @@ def _open(path: str | None):
 
 
 # ------------------------------------------------------------------ Smart Optimizer Pro controls
-PRO_ONLY_KINDS = {"make_proxies", "ae_proxy_heavy"}   # Resolve / After Effects proxy optimisation is Pro
+from ...core.optimizer import PRO_ONLY_KINDS  # noqa: E402  (proxy optimisation is Pro)
 
 
 def param_editors(fx: dict):

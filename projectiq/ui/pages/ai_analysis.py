@@ -14,6 +14,7 @@ from ...core.licensing import get_license
 from ...core.predict import predict_slowdowns, prioritise, render_recommendations
 from ..ai_ui import answer_view, ask_consent, provider_status
 from ..motion import ThinkingDrops, burst, stagger_in
+from ..paywall import require_pro
 from ..state import state
 from ..theme import APP_COLORS, C
 from ..widgets import (Card, HealthRing, IconLabel, Pill, ProLockedCard, button, card_header, clear_layout, hbox,
@@ -78,7 +79,7 @@ class AIAnalysisPage(QWidget):
              "Recommendations ranked for your CPU, GPU, VRAM, RAM and storage",
              "Predicts where renders, playback and exports will slow down",
              "Professional project health reports (PDF or HTML)"],
-            lambda: (state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))))
+            lambda: require_pro("ai_analysis", self)))
         return True
 
     def _empty(self):
@@ -222,7 +223,7 @@ class AIAnalysisPage(QWidget):
 
     # ------------------------------------------------------------------ actions
     def run_ai(self):
-        if self.worker or not self.report or not get_license().has("ai_analysis"):
+        if self.worker or not self.report or not require_pro("ai_analysis", self):
             return
         extras = {"priorities": [{"title": p["finding"]["title"], "level": p["level"], "why_first": p["why_first"]}
                                  for p in prioritise(self.report)],

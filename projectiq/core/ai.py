@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .licensing import require
 from .db import get_db
 
 PROVIDERS = {
@@ -282,12 +283,14 @@ def payload_preview(payload: dict, images: list[str] | None = None) -> str:
 
 
 def deep_analysis(report: dict, extras: dict) -> tuple[str, dict]:
+    require("ai_analysis")
     payload = {"report": summarise_for_ai(report), **extras}
     msg = "Project analysis data (JSON):\n" + json.dumps(payload)[:MAX_JSON]
     return provider().chat(DEEP_ANALYSIS, [{"role": "user", "content": msg}], max_tokens=2600), payload
 
 
 def scene_critique(report: dict, visual: dict, image: str | None) -> str:
+    require("scene_doctor_ai")
     payload = {"report": summarise_for_ai(report), "visual_inspection": visual}
     msg = "Scene data (JSON):\n" + json.dumps(payload)[:MAX_JSON]
     return provider().chat(SCENE_DOCTOR, [{"role": "user", "content": msg}], images=[image] if image else None,
@@ -295,6 +298,7 @@ def scene_critique(report: dict, visual: dict, image: str | None) -> str:
 
 
 def scene_compare(before: dict, after: dict, before_img: str, after_img: str) -> str:
+    require("scene_doctor_ai")
     payload = {"before": before, "after": after}
     msg = "Measured statistics (JSON):\n" + json.dumps(payload)
     return provider().chat(SCENE_COMPARE, [{"role": "user", "content": msg}], images=[before_img, after_img],
@@ -303,6 +307,7 @@ def scene_compare(before: dict, after: dict, before_img: str, after_img: str) ->
 
 def assistant_reply(history: list[dict], context: dict | None) -> str:
     """history: alternating user/assistant messages ending with a user message."""
+    require("assistant")
     msgs = [dict(m) for m in history[-16:] if m.get("content")]
     while msgs and msgs[0]["role"] != "user":       # conversations must start with the user
         msgs.pop(0)

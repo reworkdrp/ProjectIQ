@@ -1,20 +1,33 @@
-"""Licensing: Free tier, 14-day Pro trial, and offline-verifiable Pro licence keys (Ed25519-signed).
+"""Licensing.
 
-Free: project analysis and statistics, hardware-aware reports, single safe fixes (Fix), Scene Doctor's measured
-      check, the asset library (incl. duplicates and missing files), Insights, Activity and basic reports.
-Pro:  three features — AI Analysis (with AI Scene Doctor and professional reports), Smart Optimizer (with batch
-      optimisation) and the AI Assistant. A 14-day Pro trial starts on first launch.
+Free:  analysis and statistics, hardware-aware reports, single safe fixes (Fix), Scene Doctor's free check,
+       the asset library (incl. duplicates and missing files), Insights, Activity and basic reports.
+Pro:   AI Analysis (with AI Scene Doctor and professional reports), Smart Optimizer (with batch optimisation)
+       and the AI Assistant.
+
+How Pro is unlocked (checked in this order):
+  1. an offline key signed with ProjectIQ's private key ("PIQ-…"): the owner licence, or a key issued by hand;
+  2. a purchase token from the ProjectIQ licence service, issued for THIS installation once the payment provider
+     confirms the payment (see core/store.py) — signed with the same private key and checked offline here;
+  3. a 7-day trial that only starts when the user chooses to start it, once per PC.
+Nothing is unlocked by default.
 """
 from __future__ import annotations
 
 import base64
 import json
+import os
 import time
 
 from .db import get_db
 
-PUBLIC_KEY_B64 = "bbKr+0qGdc0esHTDzwTAcOnPV2QAMDwWMOgtoZOJxuA="
-TRIAL_DAYS = 14
+PUBLIC_KEY_B64 = "Cdn9CyGwmmK+N2+N3cgGRIDGOTwb3P3IR4xDy5+3Lko="
+TRIAL_DAYS = 7
+PRICES = [  # shown in the app; the real charge is whatever the store's products are set to
+    ("monthly", "Monthly", "$5", "per month", ""),
+    ("yearly", "Yearly", "$39", "per year", "Save 35%"),
+    ("lifetime", "Lifetime", "$79", "one-time", "Pay once"),
+]
 PRO_FEATURES = {
     # 1. AI Analysis (includes AI Scene Doctor and professional reports)
     "ai_analysis": "AI Analysis",
@@ -47,18 +60,35 @@ def verify_key(key: str) -> dict | None:
         return None
 
 
-class License:
-    def __init__(self):
-        if self.db.get_setting("trial_started") is None:
-            self.db.set_setting("trial_started", time.time())
+def _trial_marker_get() -> float | None:
+    """Trial start, also kept in the Windows registry so deleting ProjectIQ's data doesn't restart the trial."""
+    if os.environ.get("PROJECTIQ_TEST"):
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ProjectIQ") as k:
+            return float(winreg.QueryValueEx(k, "TrialStarted")[0])
+    except Exception:
+        return None
 
+
+def _trial_marker_set(t: float) -> None:
+    if os.environ.get("PROJECTIQ_TEST"):
+        return
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\ProjectIQ") as k:
+            winreg.SetValueEx(k, "TrialStarted", 0, winreg.REG_SZ, repr(t))
+    except Exception:
+        pass
+
+
+class License:
     @property
     def db(self):
-        db = get_db()  # always the current database (it can be swapped, e.g. by tests)
-        if db.get_setting("trial_started") is None:
-            db.set_setting("trial_started", time.time())
-        return db
+        return get_db()  # always the current database (it can be swapped, e.g. by tests)
 
+    # ---------------------------------------------------------------- offline keys (owner / manual)
     @property
     def key_data(self) -> dict | None:
         key = self.db.get_setting("license_key")
@@ -66,40 +96,109 @@ class License:
 
     def activate(self, key: str) -> tuple[bool, str]:
         data = verify_key(key)
-        if not data:
+        if not data or data.get("type") == "store":
             return False, "This licence key is not valid or has expired."
         self.db.set_setting("license_key", key.strip())
-        return True, f"ProjectIQ Pro activated for {data.get('email', 'this device')}."
+        who = data.get("name") or data.get("email") or "this PC"
+        kind = "Owner licence" if data.get("plan") == "owner" else "ProjectIQ Pro"
+        return True, f"{kind} activated for {who}."
 
     def deactivate(self) -> None:
         self.db.set_setting("license_key", None)
+        self.db.set_setting("store_token", None)
+
+    # ---------------------------------------------------------------- purchases
+    @property
+    def store_data(self) -> dict | None:
+        tok = self.db.get_setting("store_token")
+        if not tok:
+            return None
+        data = verify_key(tok)
+        if not data or data.get("type") != "store":
+            return None
+        from .store import install_id
+        if data.get("install") != install_id():
+            return None          # a token copied from another PC doesn't unlock this one
+        return data
+
+    def set_store_token(self, token: str) -> bool:
+        from .store import install_id
+        data = verify_key(token)
+        if not data or data.get("type") != "store" or data.get("install") != install_id():
+            return False
+        self.db.set_setting("store_token", token)
+        return True
+
+    # ---------------------------------------------------------------- trial (opt-in, once)
+    def trial_started(self) -> float | None:
+        local = self.db.get_setting("trial_started")
+        marker = _trial_marker_get()
+        vals = [float(v) for v in (local, marker) if v is not None]
+        return min(vals) if vals else None
+
+    def can_start_trial(self) -> bool:
+        return self.trial_started() is None and self.plan == "free"
+
+    def start_trial(self) -> bool:
+        if not self.can_start_trial():
+            return False
+        t = time.time()
+        self.db.set_setting("trial_started", t)
+        _trial_marker_set(t)
+        return True
 
     def trial_days_left(self) -> int:
-        start = float(self.db.get_setting("trial_started", time.time()))
-        return max(0, TRIAL_DAYS - int((time.time() - start) // 86400))
+        start = self.trial_started()
+        if start is None:
+            return 0
+        left = TRIAL_DAYS * 86400 - (time.time() - start)
+        return max(0, int((left + 86399) // 86400))
 
+    # ---------------------------------------------------------------- plan
     @property
     def plan(self) -> str:
-        if self.key_data:
+        """owner | pro | trial | free"""
+        kd = self.key_data
+        if kd:
+            return "owner" if kd.get("plan") == "owner" else "pro"
+        if self.store_data:
             return "pro"
         if self.trial_days_left() > 0:
             return "trial"
         return "free"
 
+    def is_paid(self) -> bool:
+        return self.plan in ("owner", "pro")
+
     def has(self, feature: str) -> bool:
         if feature not in PRO_FEATURES:
             return True
-        return self.plan in ("pro", "trial")
+        return self.plan in ("owner", "pro", "trial")
 
     def describe(self) -> str:
         p = self.plan
+        if p == "owner":
+            return "Owner licence · everything unlocked, no expiry"
         if p == "pro":
-            d = self.key_data or {}
-            exp = d.get("exp")
-            return "ProjectIQ Pro" + (f" · renews {time.strftime('%d %b %Y', time.localtime(exp))}" if exp else " · lifetime")
+            d = self.key_data or self.store_data or {}
+            kind = {"monthly": "Monthly", "yearly": "Yearly", "lifetime": "Lifetime"}.get(d.get("plan", ""), "")
+            if d.get("plan") == "lifetime" or not d.get("renews"):
+                return f"ProjectIQ Pro{' · ' + kind if kind else ''}"
+            return f"ProjectIQ Pro · {kind} · renews {time.strftime('%d %b %Y', time.localtime(d['renews']))}"
         if p == "trial":
-            return f"Pro trial · {self.trial_days_left()} days left"
+            n = self.trial_days_left()
+            return f"Pro trial · {n} day{'s' if n != 1 else ''} left"
         return "Free plan"
+
+
+class ProRequired(PermissionError):
+    """Raised by core functions when a Pro feature is used without a Pro plan."""
+
+
+def require(feature: str) -> None:
+    """Hard gate used inside the core: nothing Pro runs without a valid plan, whatever the UI does."""
+    if not get_license().has(feature):
+        raise ProRequired(f"{PRO_FEATURES.get(feature, feature)} is part of ProjectIQ Pro.")
 
 
 _lic: License | None = None

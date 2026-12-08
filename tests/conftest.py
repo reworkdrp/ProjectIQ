@@ -1,0 +1,19 @@
+"""Shared test setup: isolated data folder, no registry writes, and Pro features available through the trial
+(tests that need the Free plan set it explicitly)."""
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ["PROJECTIQ_TEST"] = "1"
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_test_"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from projectiq.core.db import get_db  # noqa: E402
+
+if get_db().get_setting("trial_started") is None:
+    get_db().set_setting("trial_started", time.time())

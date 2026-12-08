@@ -1,0 +1,6 @@
+{
+  "name": "projectiq-licence-service",
+  "private": true,
+  "type": "module",
+  "main": "worker.js"
+}

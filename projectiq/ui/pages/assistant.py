@@ -14,6 +14,7 @@ from ...core.db import get_db
 from ...core.licensing import get_license
 from ..ai_ui import ask_consent, provider_status
 from ..motion import ThinkingDrops, stagger_in
+from ..paywall import require_pro
 from ..state import state
 from ..theme import C, grad, rgba
 from ..widgets import (Card, ProLockedCard, button, card_header, clear_layout, hbox, label, page_scaffold, run_bg,
@@ -85,7 +86,7 @@ class AssistantPage(QWidget):
                  "Troubleshoot Blender, DaVinci Resolve and After Effects problems",
                  "Workflow recommendations with exact menu paths and settings",
                  "Suggestions for performance and visual quality"],
-                lambda: (state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))))
+                lambda: require_pro("assistant", self)))
             return
         row = QHBoxLayout()
         row.setSpacing(16)
@@ -259,7 +260,7 @@ class AssistantPage(QWidget):
 
     def _ask(self, text: str):
         text = (text or "").strip()
-        if not text or self.worker or not get_license().has("assistant"):
+        if not text or self.worker or not require_pro("assistant", self):
             return
         prov = ai.provider()
         if not prov.available():

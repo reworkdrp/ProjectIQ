@@ -185,7 +185,13 @@ def main():
                 downscale_textures(act, log, plan["texture_dir"])
             elif kind in HANDLERS and HANDLERS[kind]:
                 HANDLERS[kind](act, log)
-        bpy.ops.wm.save_as_mainfile(filepath=out, copy=True, relative_remap=True)
+        # point every external file (textures, caches, sounds) at its absolute location so the copy keeps
+        # working wherever it is saved or moved on this PC
+        try:
+            bpy.ops.file.make_paths_absolute()
+        except Exception:
+            pass
+        bpy.ops.wm.save_as_mainfile(filepath=out, copy=True, relative_remap=False)
         result = {"ok": True, "output": out, "changes": log}
     except Exception as exc:
         result = {"ok": False, "error": str(exc), "trace": traceback.format_exc(), "changes": log}
