@@ -22,3 +22,6 @@ class AppState(QObject):
 
 
 state = AppState()
+# when this app session started: pages only pre-select a project analysed since then, never one from last time
+import time as _time
+state.started = _time.time()

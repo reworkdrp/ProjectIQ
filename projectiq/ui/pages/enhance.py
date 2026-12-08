@@ -70,9 +70,15 @@ class EnhancePage(QWidget):
         """Scene Doctor's measured check is free; only its AI features are Pro, so the page itself never locks."""
         return False
 
+    @staticmethod
+    def _fresh(rid) -> bool:
+        """Only a project analysed in this session opens by itself; after a restart the page starts empty."""
+        row = get_db().one("SELECT created_at FROM reports WHERE id=?", (rid,)) if rid else None
+        return bool(row and row["created_at"] and float(row["created_at"]) >= state.started)
+
     def on_show(self):
         self._fill()
-        if self.report_id is None and self.picker.count() > 1:
+        if self.report_id is None and self.picker.count() > 1 and self._fresh(self.picker.itemData(1)):
             self.picker.setCurrentIndex(1)
             self.load(self.picker.itemData(1))
 
