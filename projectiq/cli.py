@@ -75,11 +75,15 @@ def run(argv: list[str]) -> int:
             from .core.optimizer import optimise
             pid, rid, report = analyse_file(_arg(argv, "--optimise-cli"))
             fixes = [f["fix"] for f in report["findings"] if f.get("fix") and f["fix"].get("default")]
+            import time as _t
+            t0 = _t.time()
             res = optimise(pid, rid, report, fixes, compare_renders="--compare" in argv)
+            seconds = round(_t.time() - t0, 1)
             result = {"ok": True, "before_health": res.get("before_health"), "after_health": res.get("after_health"),
                       "output": res.get("output"), "changes": res.get("changes"),
                       "visual": res.get("visual"), "look_check": res.get("look_check"),
-                      "fixes_applied": [f["kind"] for f in fixes]}
+                      "fixes_applied": [f["kind"] for f in fixes], "seconds": seconds,
+                      "before_png": res.get("before_png"), "after_png": res.get("after_png")}
         else:
             result = {"ok": False, "error": "unknown command"}
     except Exception as exc:

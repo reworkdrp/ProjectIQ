@@ -71,6 +71,8 @@ device = "CPU"
 if r.engine == "CYCLES":
     c = scene.cycles
     device = enable_gpu()
+    if device == "CPU":  # no GPU: half the samples; the denoiser still gives a clean, render-like image
+        max_samples = max(16, max_samples // 2)
     c.samples = max(1, min(c.samples, max_samples))
     c.seed = 0
     for attr, val in (("use_animated_seed", False), ("use_adaptive_sampling", True), ("use_denoising", True)):
@@ -84,7 +86,7 @@ if r.engine == "CYCLES":
         pass
     try:  # CPU-only PCs: never let one preview take forever
         if device == "CPU":
-            c.time_limit = 120.0 if not c.time_limit else min(c.time_limit, 120.0)
+            c.time_limit = 90.0 if not c.time_limit else min(c.time_limit, 90.0)
     except Exception:
         pass
     try:

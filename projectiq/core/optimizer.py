@@ -36,7 +36,7 @@ def _out_folder(src: str) -> Path:
 
 PREVIEW_MAX_PX = 1600      # long edge of the before/after renders
 PREVIEW_SAMPLES = 128      # Cycles cap (adaptive + denoised): looks like the final render, finishes quickly
-PREVIEW_VERSION = 2        # bump when render_preview.py changes, so cached renders are redone
+PREVIEW_VERSION = 3        # bump when render_preview.py changes, so cached renders are redone
 
 
 def render_preview(blend: str, out_png: str, cancel: threading.Event | None = None,

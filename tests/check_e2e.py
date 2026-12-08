@@ -49,7 +49,7 @@ elif mode == "optimise":
     assert r["visual"]["changed_pixels"] <= 0.05, f"too many pixels changed: {r['visual']}"
     from PIL import Image
     sizes = [Image.open(r[k]).size for k in ("before_png", "after_png")]
-    print("preview sizes", sizes)
+    print("preview sizes", sizes, "· optimise took", r.get("seconds"), "s")
     assert sizes[0] == sizes[1] == (640, 360), f"previews aren't at the scene's render resolution: {sizes}"
     lc = r.get("look_check") or {}
     assert lc.get("status") == "passed", f"look guard did not pass: {lc}"
