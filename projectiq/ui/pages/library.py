@@ -148,7 +148,7 @@ class MeshViewer(QWidget):
             return
         w, h = max(200, self.width()), max(200, self.height())
         im = lib.render_mesh(self.mesh[0], self.mesh[1], size=(w, h), yaw=self.yaw, pitch=self.pitch,
-                             bg=(14, 15, 17), up_z=self.up_z)
+                             bg=_viewer_bg(), up_z=self.up_z)
         if self.zoom != 1.0:
             from PIL import Image
             zw, zh = int(w * self.zoom), int(h * self.zoom)
@@ -676,3 +676,8 @@ def _reveal(path: str):
         subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
     else:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+
+def _viewer_bg() -> tuple:
+    c = QColor(C["surface2"])
+    return (c.red(), c.green(), c.blue())

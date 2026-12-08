@@ -20,7 +20,7 @@ from . import icons, theme
 
 def apply_style(app: QApplication) -> None:
     check = data_dir() / "ui-check.svg"
-    check.write_text(icons.svg("check", "#0E0F11", 3), encoding="utf-8")
+    check.write_text(icons.svg("check", "#FFFFFF", 3), encoding="utf-8")
     css = theme.stylesheet().replace(":/check.svg", check.as_posix())
     app.setStyleSheet(css)
 
@@ -99,7 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
     db = get_db()
-    theme.set_accent(db.get_setting("appearance.accent", "Iris"))
+    theme.set_mode(db.get_setting("appearance.mode", theme.DEFAULT_MODE))
+    theme.set_accent(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
     apply_style(app)
     icon = app_icon()
     app.setWindowIcon(icon)
@@ -128,7 +129,28 @@ def main(argv: list[str] | None = None) -> int:
     if db.get_setting("updates.auto", True):
         QTimer.singleShot(4000, lambda: win.pages["settings"].check_updates(silent=True))
     if "--smoke-test" in argv:
-        # used by the build pipeline: visit every workspace then exit cleanly
+        # used by the build pipeline: check the 3D/glass renderers, visit every workspace, then exit cleanly
+        try:
+            from PySide6.QtCore import QPointF
+            from .liquid import renderer
+            img = renderer().render(96, 96, [(48, 48, 20), (66, 60, 10)])
+            glass = renderer().render_glass(img, [(48, 48, 18)])
+            if img.pixelColor(48, 48).alpha() != 255 or glass.pixelColor(2, 2).alpha() != 0:
+                raise RuntimeError("liquid renderer produced an unexpected image")
+            fx = win.cursor_fx
+            fx.inside = True
+            for k in range(fx.N):
+                fx.pts[k] = QPointF(300, 300)
+            fx.target = QPointF(420, 360)
+            for _ in range(30):
+                fx._tick()
+            if fx.img is None:
+                raise RuntimeError("liquid glass cursor did not render")
+            logging.info("liquid ok")
+        except Exception:
+            logging.exception("liquid rendering failed")
+            return 3
+
         def tour(i=0):
             keys = list(win.pages)
             if i < len(keys):

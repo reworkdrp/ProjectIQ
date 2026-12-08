@@ -70,14 +70,25 @@ class CompareSlider(QWidget):
 
 
 class FixPage(QWidget):
-    def __init__(self):
+    """mode "fix": the free workspace, one safe fix at a time.
+    mode "optimizer": Smart Optimizer (Pro), several fixes in one copy with before/after renders."""
+
+    def __init__(self, mode: str = "fix"):
         super().__init__()
+        self.mode = mode
+        self.multi = mode == "optimizer"
         self.worker = None
+        self.checks = []
         self.report = None
         self.report_id = None
         self.project_id = None
-        outer, self.body, right = page_scaffold(
-            "Fix", "Apply carefully selected optimisations to a separate copy — your original is never modified")
+        if self.multi:
+            outer, self.body, right = page_scaffold(
+                "Smart Optimizer", "Combine several safe optimisations into one copy, with before-and-after "
+                "renders and a visual-difference check", pro=True)
+        else:
+            outer, self.body, right = page_scaffold(
+                "Fix", "Apply one safe optimisation at a time to a separate copy. Your original is never modified")
         self.picker = QComboBox()
         self.picker.setMinimumWidth(340)
         self.picker.activated.connect(self._picked)
@@ -99,9 +110,32 @@ class FixPage(QWidget):
         self.body.addStretch(1)
         state.open_fix.connect(self.load)
         state.reports_changed.connect(self._fill_picker)
-        state.license_changed.connect(lambda: self.report_id and self.load(self.report_id))
+        state.license_changed.connect(self._license_changed)
         self._fill_picker()
         self._empty()
+
+    def _locked(self) -> bool:
+        return self.multi and not get_license().has("smart_optimizer")
+
+    def _license_changed(self):
+        if self.report_id:
+            self.load(self.report_id)
+        else:
+            self._empty()
+
+    def _show_locked(self) -> bool:
+        if not self._locked():
+            return False
+        from ..widgets import ProLockedCard
+        clear_layout(self.content)
+        self.content.addWidget(ProLockedCard(
+            "Smart Optimizer", "Apply several optimisations in one pass and see exactly what changed.",
+            ["Combine texture, geometry and render fixes into one optimised copy",
+             "Before-and-after renders with a draggable comparison",
+             "Measured visual difference, so you know the look is preserved",
+             "Full change log; your original project is never modified"],
+            lambda: (state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))))
+        return True
 
     def on_show(self):
         self._fill_picker()
@@ -130,6 +164,8 @@ class FixPage(QWidget):
             self.load(rid)
 
     def _empty(self):
+        if self._show_locked():
+            return
         clear_layout(self.content)
         c = Card(padding=28)
         c.add(label("Nothing to optimise yet", "H2"),
@@ -146,10 +182,11 @@ class FixPage(QWidget):
         row = db.one("SELECT project_id FROM reports WHERE id=?", (rid,))
         self.report, self.report_id, self.project_id = data, rid, row["project_id"]
         self._fill_picker()
+        if self._show_locked():
+            return
         clear_layout(self.content)
         fixes = [f for f in data["findings"] if f.get("fix")]
-        lic = get_license()
-        pro = lic.has("smart_optimizer")
+        pro = self.multi
         name = Path(data["path"].replace("resolve://", "")).name
 
         head = Card(padding=18)
@@ -167,9 +204,12 @@ class FixPage(QWidget):
             return
 
         card = Card(padding=18)
-        card.lay.addLayout(card_header("Available optimisations",
-                                       "Each one explains what it preserves. Recommended options are pre-selected."))
+        card.lay.addLayout(card_header(
+            "Available optimisations",
+            "Each one explains what it preserves. Recommended options are pre-selected." if self.multi else
+            "Choose one. Each explains what it preserves."))
         self.checks: list[tuple[QCheckBox, dict]] = []
+        picked_default = False
         seen = set()
         for f in fixes:
             fx = f["fix"]
@@ -183,8 +223,12 @@ class FixPage(QWidget):
             rl.setContentsMargins(14, 12, 14, 12)
             rl.setSpacing(12)
             cb = QCheckBox()
-            cb.setChecked(bool(fx.get("default")))
-            cb.toggled.connect(self._update_run)
+            if self.multi:
+                cb.setChecked(bool(fx.get("default")))
+            elif fx.get("default") and not picked_default:
+                cb.setChecked(True)
+                picked_default = True
+            cb.toggled.connect(lambda on, c=cb: self._toggled(c, on))
             rl.addWidget(cb, 0, Qt.AlignTop)
             rl.addLayout(vbox(hbox(label(fx["label"], "H3"), None, level_pill(finding_level(f)), spacing=8),
                               label(f["title"] + " — " + f["detail"], "Faint", wrap=True),
@@ -196,19 +240,20 @@ class FixPage(QWidget):
         self.content.addWidget(card)
 
         opts = Card(padding=18)
-        opts.lay.addLayout(card_header("Smart Optimizer", "Combine fixes into one optimised copy with a full "
-                                                          "before-and-after comparison"))
+        if self.multi:
+            opts.lay.addLayout(card_header("Optimised copy", "All selected fixes are applied to one new copy"))
+        else:
+            opts.lay.addLayout(card_header("Apply fix", "The fix is written to a new copy of your project"))
         self.compare_cb = QCheckBox("Render before/after previews and measure visual difference (Blender)")
         self.compare_cb.setEnabled(pro and data["app"] == "blender")
         self.compare_cb.setChecked(pro and data["app"] == "blender")
+        self.compare_cb.setVisible(pro)
         opts.lay.addWidget(self.compare_cb)
         if not pro:
-            opts.lay.addLayout(hbox(IconLabel("crown", C["accent"], 15),
-                                    label("Free plan: apply one optimisation at a time. Smart Optimizer (multiple fixes "
-                                          "+ visual comparison) is part of Pro.", "Faint", wrap=True), None,
-                                    button("Upgrade", on_click=lambda: (state.navigate.emit("settings"),
-                                                                        self.window().pages["settings"].show_section("account"))),
-                                    spacing=8))
+            opts.lay.addLayout(hbox(IconLabel("bolt", C["accent2"], 15),
+                                    label("Want several fixes at once with before-and-after renders? Use Smart "
+                                          "Optimizer.", "Faint", wrap=True), None,
+                                    button("Open Smart Optimizer", on_click=self._to_optimizer), spacing=8))
         if data["app"] == "blender" and not detect_apps()["blender"]["installed"]:
             opts.lay.addWidget(label("Blender wasn't found — set its location in Settings › Connected apps.",
                                      "Faint"))
@@ -225,20 +270,34 @@ class FixPage(QWidget):
         self._show_history()
         self._update_run()
 
+    def _to_optimizer(self):
+        state.navigate.emit("optimizer")
+        page = self.window().pages.get("optimizer")
+        if page is not None and self.report_id:
+            page.load(self.report_id)
+
+    def _toggled(self, cb, on: bool):
+        if on and not self.multi:   # Fix applies one optimisation at a time
+            for other, _ in self.checks:
+                if other is not cb and other.isChecked():
+                    other.blockSignals(True)
+                    other.setChecked(False)
+                    other.blockSignals(False)
+        self._update_run()
+
     def _update_run(self):
         sel = [fx for cb, fx in self.checks if cb.isChecked()]
-        pro = get_license().has("smart_optimizer")
-        ok = bool(sel) and (pro or len(sel) == 1) and self.worker is None
+        ok = bool(sel) and (self.multi or len(sel) == 1) and self.worker is None
         self.run_btn.setEnabled(ok)
-        if not pro and len(sel) > 1:
-            self.prog_lbl.setText("Select one optimisation on the Free plan, or upgrade to combine them.")
+        if not sel:
+            self.prog_lbl.setText("Select an optimisation." if not self.multi else "Select at least one optimisation.")
         else:
-            self.prog_lbl.setText(f"{len(sel)} optimisation(s) selected." if sel else "Select at least one optimisation.")
+            self.prog_lbl.setText(f"{len(sel)} optimisation(s) selected." if self.multi else "1 optimisation selected.")
 
     # ------------------------------------------------------------------ run
     def run(self):
         sel = [fx for cb, fx in self.checks if cb.isChecked()]
-        if not sel:
+        if not sel or (not self.multi and len(sel) != 1) or self._locked():
             return
         self.run_btn.setEnabled(False)
         self.prog.setVisible(True)

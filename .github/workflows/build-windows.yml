@@ -101,6 +101,7 @@ jobs:
           if ($p.ExitCode -ne 0) { Get-Content "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -ErrorAction SilentlyContinue; throw "GUI exit code $($p.ExitCode)" }
           if (!(Test-Path $env:PROJECTIQ_SMOKE_OUT)) { throw "No screenshot captured" }
           Select-String -Path "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -Pattern "smoke test ok"
+          if (!(Select-String -Path "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -Pattern "liquid ok" -Quiet)) { throw "3D liquid / glass rendering did not run in the installed app" }
           Copy-Item $env:PROJECTIQ_SMOKE_OUT screenshot-windows.png
 
       # ------------------------------------------------------------------ real Blender end-to-end test

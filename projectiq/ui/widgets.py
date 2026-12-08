@@ -110,7 +110,7 @@ def button(text: str, obj: str | None = None, icon_name: str | None = None, colo
     if obj:
         b.setObjectName(obj)
     if icon_name:
-        b.setIcon(icons.icon(icon_name, color or ("#0E0F11" if obj == "Primary" else C["text2"])))
+        b.setIcon(icons.icon(icon_name, color or ("#FFFFFF" if obj == "Primary" else C["text2"])))
         b.setIconSize(icons.qsize(16))
     if on_click:
         b.clicked.connect(on_click)
@@ -183,7 +183,7 @@ class IconLabel(QLabel):
 
 
 class IconBadge(QWidget):
-    """Rounded-square tinted icon tile."""
+    """Glossy 3D icon tile: tinted glass body, top sheen and a light edge."""
 
     def __init__(self, name: str, color: str, size: int = 34, icon_size: int = 18):
         super().__init__()
@@ -193,12 +193,27 @@ class IconBadge(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        s = self.s
+        rad = s * 0.3
+        body = QRectF(0.5, 0.5, s - 1, s - 1)
+        g = QLinearGradient(0, 0, 0, s)
+        c1, c2 = QColor(self.color), QColor(self.color)
+        c1.setAlphaF(0.34)
+        c2.setAlphaF(0.10)
+        g.setColorAt(0, c1)
+        g.setColorAt(1, c2)
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1))
+        p.setBrush(QBrush(g))
+        p.drawRoundedRect(body, rad, rad)
+        sheen = QLinearGradient(0, 0, 0, s * 0.55)
+        sheen.setColorAt(0, QColor(255, 255, 255, 60))
+        sheen.setColorAt(1, QColor(255, 255, 255, 0))
         p.setPen(Qt.NoPen)
-        c = QColor(self.color)
-        c.setAlphaF(0.13)
-        p.setBrush(c)
-        p.drawRoundedRect(QRectF(0, 0, self.s, self.s), 8, 8)
-        pm = icons.pixmap(self.name, self.color, self.isz)
+        p.setBrush(QBrush(sheen))
+        p.drawRoundedRect(QRectF(2, 1.5, s - 4, s * 0.52), rad * 0.8, rad * 0.8)
+        from .theme import MODE
+        icol = QColor(self.color).lighter(135) if MODE == "dark" else QColor(self.color).darker(112)
+        pm = icons.pixmap(self.name, icol.name(), self.isz)
         o = (self.s - self.isz) / 2
         p.drawPixmap(QPointF(o, o), pm)
 
@@ -282,14 +297,30 @@ class HealthRing(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.t / 2 + 1, self.t / 2 + 1, self.s - self.t - 2, self.s - self.t - 2)
-        pen = QPen(QColor(C["surface3"]), self.t, Qt.SolidLine, Qt.RoundCap)
+        # recessed glass track
+        from .theme import M
+        pen = QPen(QColor(*M["ring_track"]), self.t, Qt.SolidLine, Qt.RoundCap)
         p.setPen(pen)
         p.drawEllipse(r)
-        col = QColor(health_color(self.target))
-        pen.setColor(col)
-        p.setPen(pen)
+        p.setPen(QPen(QColor(*M["ring_shadow"]), max(1.0, self.t * 0.28)))
+        p.drawEllipse(r.adjusted(-self.t * 0.3, -self.t * 0.3, self.t * 0.3, self.t * 0.3))
         if self.target is not None:
-            p.drawArc(r, 90 * 16, int(-self._value / 100 * 360 * 16))
+            span = int(-self._value / 100 * 360 * 16)
+            col = QColor(health_color(self.target))
+            glow = QColor(col)
+            glow.setAlpha(55)
+            p.setPen(QPen(glow, self.t * 2.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(r, 90 * 16, span)
+            # 3D tube: body, darker underside, bright highlight along the top
+            p.setPen(QPen(col, self.t, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(r, 90 * 16, span)
+            d = self.t * 0.22
+            p.setPen(QPen(col.darker(150), self.t * 0.32, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(r.adjusted(-d, -d, d, d), 90 * 16, span)
+            hi = QColor(col.lighter(165))
+            hi.setAlpha(200)
+            p.setPen(QPen(hi, self.t * 0.26, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(r.adjusted(d, d, -d, -d), 90 * 16, span)
         if self.show_label:
             p.setPen(QColor(C["text"]))
             f = QFont(self.font())
@@ -613,7 +644,15 @@ def scroll(widget: QWidget) -> QScrollArea:
     return s
 
 
-def page_scaffold(title: str, subtitle: str, right: QWidget | None = None) -> tuple[QWidget, QVBoxLayout, QWidget]:
+def pro_tag() -> QLabel:
+    t = QLabel("PRO")
+    t.setObjectName("ProTag")
+    t.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+    return t
+
+
+def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
+                  pro: bool = False) -> tuple[QWidget, QVBoxLayout, QWidget]:
     """Returns (outer widget, content layout, header-right container)."""
     outer = QWidget()
     ol = QVBoxLayout(outer)
@@ -622,7 +661,11 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None) -> tu
     head = QWidget()
     hl = QHBoxLayout(head)
     hl.setContentsMargins(36, 28, 36, 18)
-    hl.addLayout(vbox(label(title, "H1"), label(subtitle, "Muted"), spacing=4))
+    title_row = hbox(label(title, "H1"), spacing=10)
+    if pro:
+        title_row.addWidget(pro_tag(), 0, Qt.AlignVCenter)
+    title_row.addStretch(1)
+    hl.addLayout(vbox(title_row, label(subtitle, "Muted"), spacing=4))
     hl.addStretch(1)
     right_box = QWidget()
     rb = QHBoxLayout(right_box)
@@ -683,3 +726,31 @@ class FlowGrid(QGridLayout):
             self.addWidget(w, i // cols, i % cols)
         for c in range(8):
             self.setColumnStretch(c, 1 if c < cols else 0)
+
+
+class ProLockedCard(Card):
+    """Shown on a Pro page when the Free plan is active: what the feature does, and how to unlock it."""
+
+    def __init__(self, title: str, pitch: str, bullets: list[str], on_unlock):
+        super().__init__(padding=0)
+        from .liquid import LiquidHero
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        hero = LiquidHero(height=300, blobs=5, seed=len(title))
+        hero.setMinimumWidth(320)
+        row.addWidget(hero, 5)
+        col = vbox(spacing=12, margins=(8, 34, 34, 34))
+        col.addLayout(hbox(IconLabel("crown", C["accent2"], 18), label("Included in ProjectIQ Pro", "StatLabel"),
+                           None, spacing=8))
+        col.addWidget(label(title, "H1"))
+        col.addWidget(label(pitch, "Muted", wrap=True))
+        for b in bullets:
+            col.addLayout(hbox(IconLabel("check", C["good"], 15), label(b, wrap=True), spacing=8))
+        col.addSpacing(6)
+        col.addLayout(hbox(button("Unlock Pro", "Primary", "crown", on_click=on_unlock), None))
+        col.addWidget(label("Your projects, reports and library stay available on the Free plan.", "Faint",
+                            wrap=True))
+        col.addStretch(1)
+        row.addLayout(col, 6)
+        self.lay.addLayout(row)

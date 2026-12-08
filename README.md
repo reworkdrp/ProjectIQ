@@ -26,6 +26,18 @@ the Windows screenshot, the Blender analysis/optimisation results and an exporte
 | Licensing | `core/licensing.py` (public key only; the signing key is never in this repository) |
 | Storage | SQLite + settings in `%LOCALAPPDATA%\ProjectIQ`; optimised copies in `Documents\ProjectIQ Optimised` |
 
+## Design
+
+Light liquid-glass interface by default (dark mode in Settings › Appearance): frosted glass panels over a pale
+backdrop with soft colour washes and large glass shapes; vibrant gradient palettes (Aurora, Lagoon, Ember,
+Orchid, Citrus). The 3D liquid glass (cursor droplets, Dashboard and Pro hero, logo) is rendered on the CPU
+with numpy in `projectiq/ui/liquid.py`: rounded glass bodies refract what is behind them, with specular
+highlights, caustics, a shifting spectral fringe and contact shadows. Both effects can be switched off in
+Settings › Appearance.
+
+The sidebar has six free workspaces and a **PRO** section with Smart Optimizer, AI Scene Doctor and Compare.
+On the Free plan the Pro tabs stay visible and explain what they unlock.
+
 ## Feature status
 
 **Implemented and tested on Windows**
@@ -37,8 +49,10 @@ the Windows screenshot, the Blender analysis/optimisation results and an exporte
 - Five-level severities (informational, low, medium, high, critical), health score, hardware-aware bottleneck
   (GPU memory, system memory, compute, decoding, effects, storage speed), and an explicit statement of what was
   inspected, what is estimated and what could not be accessed.
-- Smart Optimizer for Blender: writes a separate optimised copy (original verified unchanged by hash), with
-  change log and before/after render comparison.
+- Fix (free): one safe optimisation at a time, written to a separate copy.
+- Smart Optimizer (Pro) for Blender: several optimisations in one separate copy (original verified unchanged by
+  hash), with change log and before/after render comparison.
+- Compare (Pro): any two analyses side by side, with metric verdicts and fixed / new / remaining issues.
 - Hardware profiling: CPU, GPUs and VRAM, RAM, drives (with SSD/HDD/bus type where Windows reports it).
 
 **Implemented, tested with sample files on Linux only (the host applications are not available in CI)**

@@ -28,13 +28,23 @@ CAT_ICONS = {"Lighting": "sun", "Camera": "image", "Composition": "layers", "Col
 
 
 class EnhancePage(QWidget):
-    def __init__(self):
+    """mode "enhance": creative recommendations (free) with a shortcut to Scene Doctor.
+    mode "doctor": AI Scene Doctor (Pro) — visual inspection of a preview plus an optional AI critique."""
+
+    def __init__(self, mode: str = "enhance"):
         super().__init__()
+        self.mode = mode
+        self.doctor = mode == "doctor"
         self.report = None
         self.report_id = None
         self.worker = None
-        outer, self.body, right = page_scaffold(
-            "Enhance", "Creative recommendations that elevate your work without changing its artistic direction")
+        if self.doctor:
+            outer, self.body, right = page_scaffold(
+                "AI Scene Doctor", "Looks at how your scene actually renders and explains what would improve it",
+                pro=True)
+        else:
+            outer, self.body, right = page_scaffold(
+                "Enhance", "Creative recommendations that elevate your work without changing its artistic direction")
         self.picker = QComboBox()
         self.picker.setMinimumWidth(340)
         self.picker.activated.connect(lambda i: self.picker.itemData(i) and self.load(self.picker.itemData(i)))
@@ -47,9 +57,24 @@ class EnhancePage(QWidget):
         self.body.addStretch(1)
         state.open_enhance.connect(self.load)
         state.reports_changed.connect(self._fill)
-        state.license_changed.connect(lambda: self.report_id and self.load(self.report_id))
+        state.license_changed.connect(lambda: self.load(self.report_id) if self.report_id else self._empty())
         self._fill()
         self._empty()
+
+    def _show_locked(self) -> bool:
+        if not self.doctor or get_license().has("scene_doctor"):
+            return False
+        from ..widgets import ProLockedCard
+        clear_layout(self.content)
+        self.content.addWidget(ProLockedCard(
+            "AI Scene Doctor", "Renders a preview of your scene and tells you, specifically, what would make it "
+            "look better.",
+            ["Measures exposure, contrast, clipping, colour casts and saturation from a real render",
+             "Composition and framing checks combined with the technical analysis",
+             "Optional written critique from an AI model, using your own API key",
+             "Nothing leaves your PC unless you choose to ask the AI"],
+            lambda: (state.navigate.emit("settings"), self.window().pages["settings"].show_section("account"))))
+        return True
 
     def on_show(self):
         self._fill()
@@ -72,11 +97,14 @@ class EnhancePage(QWidget):
         self.picker.blockSignals(False)
 
     def _empty(self):
+        if self._show_locked():
+            return
         clear_layout(self.content)
         c = Card(padding=28)
         c.add(label("Choose a project", "H2"),
-              label("Enhance reviews lighting, composition, camera, materials, colour and atmosphere. Analyse a "
-                    "project first.", "Muted", wrap=True),
+              label(("Scene Doctor inspects a rendered preview of an analysed project. " if self.doctor else
+                     "Enhance reviews lighting, composition, camera, materials, colour and atmosphere. ")
+                    + "Analyse a project first.", "Muted", wrap=True),
               hbox(button("Analyse a project", "Primary", "analyse", on_click=lambda: state.navigate.emit("analyse")), None))
         self.content.addWidget(c)
 
@@ -86,8 +114,14 @@ class EnhancePage(QWidget):
             return
         self.report, self.report_id = data, rid
         self._fill()
+        if self._show_locked():
+            return
         clear_layout(self.content)
         name = Path(data["path"].replace("resolve://", "")).name
+        if not self.doctor:
+            self.content.addWidget(self._doctor_teaser())
+            self._recommendations(data.get("enhance", []))
+            return
         self.content.addWidget(self._doctor_card(name))
         self.doctor_out = vbox(spacing=16)
         self.content.addLayout(self.doctor_out)
@@ -95,7 +129,22 @@ class EnhancePage(QWidget):
                             "AND kind='scene_doctor' ORDER BY created_at DESC LIMIT 1", (rid,))
         if prev:
             self._show_doctor(json.loads(prev["data"]), restored=True)
-        self._recommendations(data.get("enhance", []))
+
+    def _doctor_teaser(self) -> Card:
+        c = Card(padding=18)
+        c.lay.addLayout(hbox(IconBadge("sparkle", C["accent2"], 40, 21),
+                             vbox(hbox(label("AI Scene Doctor", "H2"), Pill("PRO", C["accent2"]), None, spacing=8),
+                                  label("Render a preview and get a measured critique of exposure, contrast, colour "
+                                        "and composition.", "Faint", wrap=True), spacing=3), None,
+                             button("Open Scene Doctor", "Primary", "sparkle", on_click=self._to_doctor),
+                             spacing=14))
+        return c
+
+    def _to_doctor(self):
+        state.navigate.emit("doctor")
+        page = self.window().pages.get("doctor")
+        if page is not None and self.report_id:
+            page.load(self.report_id)
 
     # ------------------------------------------------------------------ recommendations
     def _recommendations(self, items: list[dict], title: str = "Creative recommendations"):

@@ -1,7 +1,7 @@
 """Licensing: Free tier, 14-day Pro trial, and offline-verifiable Pro licence keys (Ed25519-signed).
 
 Free: Analyse, Enhance recommendations, Library, Insights, hardware-aware reports, single safe fixes.
-Pro:  Smart Optimizer (multi-fix optimised copies with before/after renders) and AI Scene Doctor.
+Pro:  Smart Optimizer (multi-fix optimised copies with before/after renders), AI Scene Doctor and Compare.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .db import get_db
 
 PUBLIC_KEY_B64 = "bbKr+0qGdc0esHTDzwTAcOnPV2QAMDwWMOgtoZOJxuA="
 TRIAL_DAYS = 14
-PRO_FEATURES = {"smart_optimizer": "Smart Optimizer", "scene_doctor": "AI Scene Doctor"}
+PRO_FEATURES = {"smart_optimizer": "Smart Optimizer", "scene_doctor": "AI Scene Doctor", "compare": "Compare"}
 
 
 def _b64d(s: str) -> bytes:

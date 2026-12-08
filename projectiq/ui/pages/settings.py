@@ -26,7 +26,7 @@ from ...core.findings import fmt_bytes
 from ...core import library as lib
 from .. import icons, theme
 from ..state import state
-from ..theme import ACCENTS, APP_COLORS, APP_LABELS, C
+from ..theme import APP_COLORS, APP_LABELS, C
 from ..widgets import (Card, IconBadge, IconLabel, Pill, button, card_header, clear_layout, hbox, label, run_bg,
                        scroll, vbox, ago)
 
@@ -107,28 +107,60 @@ class SettingsPage(QWidget):
         db = get_db()
         self._title("Appearance", "Make ProjectIQ feel like yours")
         c = Card(padding=20)
-        c.lay.addLayout(card_header("Accent colour", "Used sparingly for focus, progress and primary actions"))
+        mode_card = Card(padding=20)
+        mode_card.lay.addLayout(card_header("Appearance", "Light liquid glass, or a darker look for night work"))
+        mrow = hbox(spacing=10)
+        cur_mode = theme.mode_name(db.get_setting("appearance.mode", theme.DEFAULT_MODE))
+        for key, text in (("light", "Light"), ("dark", "Dark")):
+            mb = QPushButton(text)
+            mb.setObjectName("Chip")
+            mb.setCheckable(True)
+            mb.setChecked(key == cur_mode)
+            mb.setCursor(Qt.PointingHandCursor)
+            mb.clicked.connect(lambda _=False, k=key: self._set_mode(k))
+            mrow.addWidget(mb)
+        mrow.addStretch(1)
+        mode_card.lay.addLayout(mrow)
+        if theme.MODE != cur_mode:
+            mode_card.lay.addLayout(hbox(label("Restart ProjectIQ to switch to the new look.", "Faint"), None,
+                                         button("Restart now", "Primary", "refresh", on_click=_restart), spacing=8))
+        self.body.addWidget(mode_card)
+        c.lay.addLayout(card_header("Colour palette", "Drives the gradients, the 3D liquid and the glass tints"))
         row = hbox(spacing=10)
-        cur = db.get_setting("appearance.accent", "Iris")
-        for name, col in ACCENTS.items():
+        cur = theme.accent_name(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
+        for name, cols in theme.GRADIENTS.items():
             b = QPushButton(name)
             b.setCheckable(True)
             b.setChecked(name == cur)
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(f"QPushButton{{border:1px solid {col if name == cur else C['border2']};border-radius:8px;"
-                            f"padding:8px 14px;background:{theme.rgba(col, 0.12 if name == cur else 0.0)};}}"
-                            "")
-            b.setIcon(icons.icon("sphere", col))
+            grad = (f"qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {theme.rgba(cols[0], 0.9)},"
+                    f"stop:0.55 {theme.rgba(cols[1], 0.9)},stop:1 {theme.rgba(cols[2], 0.9)})")
+            b.setStyleSheet(f"QPushButton{{border:{('2px solid ' + C['text']) if name == cur else '1px solid rgba(255,255,255,0.35)'};"
+                            f"border-radius:14px;padding:9px 18px;background:{grad};color:#FFFFFF;font-weight:600;}}")
             b.clicked.connect(lambda _=False, n=name: self._set_accent(n))
             row.addWidget(b)
         row.addStretch(1)
         c.lay.addLayout(row)
+        c.lay.addWidget(label("Buttons, glass and the 3D liquid change straight away; a few icons and the logo "
+                              "update the next time ProjectIQ starts.", "Faint", wrap=True))
         self.body.addWidget(c)
+        c3 = Card(padding=20)
+        c3.lay.addLayout(card_header("3D & liquid glass", "Rendered on your CPU; turn off on slower PCs or to save "
+                                                         "battery"))
+        fx = QCheckBox("3D liquid effects (Dashboard, Pro pages)")
+        fx.setChecked(db.get_setting("appearance.effects_3d", True))
+        fx.toggled.connect(lambda v: (db.set_setting("appearance.effects_3d", v), state.settings_changed.emit()))
+        cur_cb = QCheckBox("Liquid glass cursor: glass droplets follow and bend the content under your pointer")
+        cur_cb.setChecked(db.get_setting("appearance.liquid_cursor", True))
+        cur_cb.toggled.connect(lambda v: (db.set_setting("appearance.liquid_cursor", v), state.settings_changed.emit()))
+        c3.lay.addWidget(fx)
+        c3.lay.addWidget(cur_cb)
+        self.body.addWidget(c3)
         c2 = Card(padding=20)
         c2.lay.addLayout(card_header("Motion & behaviour"))
         anim = QCheckBox("Smooth transitions and animations")
         anim.setChecked(db.get_setting("appearance.animations", True))
-        anim.toggled.connect(lambda v: db.set_setting("appearance.animations", v))
+        anim.toggled.connect(lambda v: (db.set_setting("appearance.animations", v), state.settings_changed.emit()))
         c2.lay.addWidget(anim)
         start = QComboBox()
         start.addItems(["Dashboard", "Analyse", "Library", "Insights"])
@@ -137,6 +169,10 @@ class SettingsPage(QWidget):
         c2.lay.addLayout(hbox(label("Open on start"), None, start))
         self.body.addWidget(c2)
 
+    def _set_mode(self, key: str):
+        get_db().set_setting("appearance.mode", key)
+        self.show_section("appearance")
+
     def _set_accent(self, name):
         get_db().set_setting("appearance.accent", name)
         theme.set_accent(name)
@@ -144,6 +180,7 @@ class SettingsPage(QWidget):
         apply_style(QApplication.instance())
         icons.pixmap.cache_clear()
         state.settings_changed.emit()
+        self.show_section("appearance")
         self.show_section("appearance")
         state.toast.emit(f"Accent set to {name}. Some icons update after restart.", "good")
 
@@ -468,3 +505,12 @@ class SettingsPage(QWidget):
                 c3.lay.addLayout(hbox(button("Get ProjectIQ Pro", icon_name="external",
                                              on_click=lambda: QDesktopServices.openUrl(QUrl(store))), None))
         self.body.addWidget(c3)
+
+
+def _restart():
+    """Relaunch ProjectIQ (used after switching between light and dark)."""
+    import sys
+    from PySide6.QtCore import QProcess
+    args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+    if QProcess.startDetached(sys.executable, args):
+        QApplication.instance().quit()

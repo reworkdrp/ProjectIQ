@@ -41,6 +41,24 @@ class DashboardPage(QWidget):
         return f"{part}. Here's the state of your creative projects."
 
     def _build(self):
+        # Hero: continue the latest project, with live 3D liquid
+        from ..liquid import LiquidHero
+        self.hero = Card(padding=0)
+        hrow = QHBoxLayout()
+        hrow.setContentsMargins(0, 0, 8, 0)
+        hrow.setSpacing(0)
+        self.hero_box = vbox(spacing=10, margins=(26, 24, 12, 24))
+        hrow.addLayout(self.hero_box, 6)
+        self.liquid = LiquidHero(height=180, blobs=5, seed=11)
+        self.liquid.setContentsMargins(0, 8, 0, 8)
+        self.liquid.setMinimumWidth(300)
+        hcol = QVBoxLayout()
+        hcol.setContentsMargins(0, 8, 0, 8)
+        hcol.addWidget(self.liquid)
+        hrow.addLayout(hcol, 5)
+        self.hero.lay.addLayout(hrow)
+        self.body.addWidget(self.hero)
+
         # Quick actions
         qa = QHBoxLayout()
         qa.setSpacing(12)
@@ -61,10 +79,11 @@ class DashboardPage(QWidget):
         self.stats = {}
         row = QHBoxLayout()
         row.setSpacing(12)
-        for key, lbl, ic in (("projects", "Projects", "file"), ("health", "Avg. health", "shield"),
-                             ("issues", "Open issues", "alert"), ("assets", "Library assets", "library"),
-                             ("saved", "Optimisations", "bolt")):
-            t = StatTile(lbl, "—", "", ic)
+        for key, lbl, ic, col in (("projects", "Projects", "file", C["accent"]), ("health", "Avg. health", "shield", None),
+                                  ("issues", "Open issues", "alert", C["warning"]),
+                                  ("assets", "Library assets", "library", C["rim"]),
+                                  ("saved", "Optimisations", "bolt", C["good"])):
+            t = StatTile(lbl, "—", "", ic, col)
             self.stats[key] = t
             row.addWidget(t)
         self.body.addLayout(row)
@@ -188,6 +207,7 @@ class DashboardPage(QWidget):
 
         self._attention(db, latest)
         self._optimisations(db)
+        self._hero(db, projects)
 
         hist = list(reversed(db.query("SELECT created_at, health FROM reports WHERE kind='analysis' "
                                       "ORDER BY created_at DESC LIMIT 40")))
@@ -212,6 +232,43 @@ class DashboardPage(QWidget):
         self.assets_row.addStretch(1)
         self._apps()
         self._hw()
+
+    def _hero(self, db, projects):
+        clear_layout(self.hero_box)
+        self.hero_box.addWidget(label("CONTINUE WHERE YOU LEFT OFF" if projects else "WELCOME TO PROJECTIQ",
+                                      "StatLabel"))
+        if not projects:
+            self.hero_box.addWidget(label("Analyse your first project", "H1"))
+            self.hero_box.addWidget(label("Drop in a Blender, DaVinci Resolve or After Effects project. ProjectIQ "
+                                          "reads it safely, finds what slows it down and shows how to fix it.",
+                                          "Muted", wrap=True))
+            self.hero_box.addStretch(1)
+            self.hero_box.addLayout(hbox(button("Analyse a project", "Primary", "analyse", on_click=self._analyse),
+                                         None))
+            return
+        p = projects[0]
+        latest = db.latest_report(p["id"])
+        ring = HealthRing(70, 7)
+        ring.setHealth(p["last_health"])
+        title = vbox(label(p["name"], "H1"),
+                     label(f"{APP_LABELS.get(p['app'], p['app'])} · analysed {ago(p['last_opened'])}", "Muted"),
+                     spacing=2)
+        self.hero_box.addLayout(hbox(ring, title, None, spacing=16))
+        if latest:
+            rid, rep = latest
+            lc = {k: v for k, v in (rep.get("levels") or {}).items() if v}
+            bits = [f"{lc[k]} {k}" for k in ("critical", "high", "medium") if lc.get(k)]
+            self.hero_box.addWidget(label(("Open issues: " + ", ".join(bits)) if bits else
+                                          "No critical, high or medium issues in the latest analysis.", "Faint"))
+        self.hero_box.addStretch(1)
+        acts = hbox(spacing=8)
+        if latest:
+            acts.addWidget(button("Open report", "Primary", "analyse",
+                                  on_click=lambda rid=latest[0]: state.open_report.emit(rid)))
+            acts.addWidget(button("Optimise", icon_name="bolt", on_click=lambda rid=latest[0]: state.open_fix.emit(rid)))
+        acts.addWidget(button("Re-analyse", "Ghost", "refresh", on_click=lambda: state.analyse_path.emit(p["path"])))
+        acts.addStretch(1)
+        self.hero_box.addLayout(acts)
 
     def _attention(self, db, latest):
         clear_layout(self.attention_box)

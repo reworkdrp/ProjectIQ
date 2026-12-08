@@ -109,6 +109,11 @@ steps = [
     ("08_settings_account", lambda: (win.go("settings", False), win.pages["settings"].show_section("account"))),
     ("09_settings_apps", lambda: win.pages["settings"].show_section("apps")),
     ("10_library_deps", lambda: (win.go("library", False), win.pages["library"].show_deps())),
+    ("11_optimizer", lambda: (win.go("optimizer", False), win.pages["optimizer"].load(first_blend))),
+    ("12_doctor", lambda: (win.go("doctor", False), win.pages["doctor"].load(first_blend))),
+    ("13_compare", lambda: win.go("compare", False)),
+    ("14_enhance_teaser", lambda: (win.go("enhance", False), win.pages["enhance"].load(first_blend))),
+    ("15_settings_appearance", lambda: (win.go("settings", False), win.pages["settings"].show_section("appearance"))),
 ]
 
 
