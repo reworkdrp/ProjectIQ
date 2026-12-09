@@ -11,6 +11,7 @@ datas = [
     (os.path.join(PKG, "integrations", "blender"), "projectiq/integrations/blender"),
     (os.path.join(PKG, "integrations", "resolve"), "projectiq/integrations/resolve"),
     (os.path.join(PKG, "integrations", "aftereffects"), "projectiq/integrations/aftereffects"),
+    (os.path.join(PKG, "integrations", "unreal"), "projectiq/integrations/unreal"),
 ]
 datas += collect_data_files("certifi")
 datas += collect_data_files("imageio_ffmpeg", include_py_files=False)
@@ -19,6 +20,10 @@ binaries = collect_dynamic_libs("imageio_ffmpeg")
 hiddenimports = [
     "projectiq.integrations.resolve.analyze_drp",
     "projectiq.integrations.aftereffects.analyze_aep",
+    "projectiq.integrations.unreal.analyze_uproject",
+    "projectiq.integrations.resolve.live",
+    "projectiq.core.looks", "projectiq.core.looks_apply", "projectiq.core.livetask", "projectiq.core.helpers",
+    "projectiq.ui.dialogs",
     "PySide6.QtSvg",
     "zstandard",
     "cryptography.hazmat.primitives.asymmetric.ed25519",

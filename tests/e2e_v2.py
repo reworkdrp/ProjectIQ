@@ -1,0 +1,206 @@
+"""ProjectIQ 2.0 end-to-end checks with a REAL Blender (Windows CI runner):
+
+* exact duplicates (meshes, materials, node groups, images) become shared data — and the render is IDENTICAL;
+  near-duplicates (one vertex moved) are left alone;
+* the camera is found even when it's only the scene camera of an object outside the scene's collections;
+* Colour Assistant: graded copies of the .blend whose render matches the in-app preview of the look;
+* the Blender helper (startup script) registers, reports what you're doing and writes its heartbeat;
+* the paste-from-ProjectIQ operator adds a library node group to a node tree.
+
+python tests/e2e_v2.py <blender.exe> <work dir>
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("LOCALAPPDATA", tempfile.mkdtemp(prefix="piq_e2e2_"))
+os.environ["PROJECTIQ_TEST"] = "1"
+
+blender, work = sys.argv[1], Path(sys.argv[2])
+work.mkdir(parents=True, exist_ok=True)
+
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from projectiq.core.apps import set_app_path  # noqa: E402
+from projectiq.core.db import get_db  # noqa: E402
+
+set_app_path("blender", blender)
+get_db().set_setting("trial_started", time.time())
+out = {}
+
+
+def run(expr: str, blend: str | None = None, timeout=600) -> str:
+    cmd = [blender, "-b", "--factory-startup"] + ([blend] if blend else []) + ["--python-expr", expr]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.stdout + r.stderr
+
+
+# ---------------------------------------------------------------- a scene full of copies
+scene = work / "dupes.blend"
+MAKE = f"""
+import bpy, bmesh
+s = bpy.context.scene
+s.render.engine = 'CYCLES'
+s.cycles.samples = 8
+s.cycles.use_denoising = False
+s.cycles.seed = 3
+s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = 240, 135, 100
+for o in list(bpy.data.objects):
+    if o.type == 'MESH':
+        bpy.data.objects.remove(o)
+def mat(name, rgb):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*rgb, 1)
+    return m
+red1, red2 = mat('Red', (0.8, 0.1, 0.1)), mat('Red.001', (0.8, 0.1, 0.1))     # identical materials
+blue = mat('Blue', (0.1, 0.2, 0.8))
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, location=(0, 0, 0))
+base = bpy.context.active_object
+base.data.materials.append(red1)
+for i, x in enumerate((-2.2, 2.2, 0)):
+    o = base.copy()
+    o.data = base.data.copy()                      # a separate but IDENTICAL mesh
+    o.location = (x, 0, 1.8 if x == 0 else 0)
+    o.data.materials[0] = red2 if i == 0 else red1
+    bpy.context.collection.objects.link(o)
+near = base.copy()
+near.data = base.data.copy()
+near.data.vertices[0].co.z += 0.3                  # NOT a duplicate: one vertex differs
+near.location = (0, 0, -1.8)
+near.data.materials[0] = blue
+bpy.context.collection.objects.link(near)
+cam_data = bpy.data.cameras.new('Cam')
+cam = bpy.data.objects.new('Cam', cam_data)
+cam.location = (0, -10, 0.5)
+cam.rotation_euler = (1.5708, 0, 0)
+s.camera = cam                                       # the scene camera, NOT linked into any collection
+light = bpy.data.objects.new('Sun', bpy.data.lights.new('Sun', 'SUN'))
+light.rotation_euler = (0.6, 0.2, 0.3)
+s.collection.objects.link(light)
+bpy.ops.wm.save_as_mainfile(filepath=r'{scene}')
+"""
+log = run(MAKE)
+assert scene.exists(), log[-3000:]
+before_hash = scene.read_bytes()
+
+# ---------------------------------------------------------------- analysis: duplicates + camera
+from projectiq.core import analysis  # noqa: E402
+pid, rid, rep = analysis.analyse_file(str(scene))
+st = rep["stats"]
+dups = st.get("duplicates") or {}
+mesh_copies = sum(len(g) - 1 for g in dups.get("meshes", []))
+mat_copies = sum(len(g) - 1 for g in dups.get("materials", []))
+assert mesh_copies == 3, dups          # base + 3 copies share one mesh; the moved-vertex one is unique
+assert mat_copies == 1, dups
+assert st.get("active_camera") == "Cam" and any(c["active"] for c in st["cameras"]), st.get("cameras")
+assert not any(f["id"] in ("scene.nocam",) for f in rep["findings"]), [f["id"] for f in rep["findings"]]
+assert not any(f["id"] == "cam.none" for f in rep.get("enhance", []))
+from projectiq.core import ai  # noqa: E402
+assert "Active scene camera: Cam" in ai.summarise_for_ai(rep)["camera_status"]
+fix = next(f["fix"] for f in rep["findings"] if (f.get("fix") or {}).get("kind") == "link_duplicates")
+out["duplicates"] = {"meshes": mesh_copies, "materials": mat_copies, "label": fix["label"]}
+
+# ---------------------------------------------------------------- optimise: instances, identical render
+from projectiq.core import optimizer  # noqa: E402
+res = optimizer.optimise(pid, rid, rep, [fix], compare_renders=True)
+copy = res["output"]
+assert os.path.exists(copy), res
+probe = ("import bpy; ms = {o.data.name for o in bpy.data.objects if o.type == 'MESH'}; "
+         "mats = {s.material.name for o in bpy.data.objects if o.type == 'MESH' for s in o.material_slots}; "
+         "print('PIQ_COUNTS', len(ms), sorted(mats))")
+line = next(ln for ln in run(probe, copy).splitlines() if ln.startswith("PIQ_COUNTS"))
+n_meshes = int(line.split()[1])
+assert n_meshes == 2, line             # one shared mesh for the 4 identical spheres + the different one
+assert "Red.001" not in line, line
+a = np.asarray(Image.open(optimizer.render_preview(str(scene), str(work / "a.png"))).convert("RGB"), np.int16)
+b = np.asarray(Image.open(optimizer.render_preview(copy, str(work / "b.png"))).convert("RGB"), np.int16)
+assert a.shape == b.shape
+d = np.abs(a - b)
+# instanced geometry is intersected through an instance transform instead of pre-transformed vertices, which can
+# move a ray hit by a few float ulps: allow last-bit rounding (≤ 2 of 255), nothing visible
+assert d.max() <= 2 and d.mean() < 0.05, f"render changed: max {d.max()} mean {d.mean():.4f}"
+out["instances"] = {"meshes_after": n_meshes, "max_pixel_diff": int(d.max()), "mean_diff": round(float(d.mean()), 5)}
+assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
+
+# ---------------------------------------------------------------- graded copies match the preview
+from projectiq.core import looks as L, looks_apply as LA  # noqa: E402
+chosen = [L.preset_looks()[1], L.make_look("Test warm", [1.15, 1.0, 0.85], [0.02, 0.0, -0.01], [0.95, 1.0, 1.05],
+                                           1.25)]
+std = work / "standard.blend"
+run(f"import bpy; s=bpy.context.scene; s.view_settings.view_transform='Standard'; "
+    f"bpy.ops.wm.save_as_mainfile(filepath=r'{std}')", str(scene))
+for src, label in ((std, "Standard"), (scene, "AgX/Filmic default")):
+    got = LA.apply_looks("blender", str(src), chosen)
+    assert len(got) == 2 and all(os.path.exists(g["output"]) for g in got), got
+    base_png = optimizer.render_preview(str(src), str(work / f"base_{src.stem}.png"))
+    orig = np.asarray(Image.open(base_png).convert("RGB"), np.float32) / 255
+    errs = []
+    for g, lk in zip(got, chosen):
+        graded = np.asarray(Image.open(optimizer.render_preview(g["output"], str(work / f"g_{src.stem}_{lk['name']}.png")))
+                            .convert("RGB"), np.float32) / 255
+        expect = L.apply(orig, lk)
+        err = float(np.abs(graded - expect).mean())
+        errs.append(round(err * 255, 2))
+        assert err * 255 < (4.0 if g["match"] == "exact" else 14.0), (label, lk["name"], g["match"], err * 255)
+    out[f"looks_{src.stem}"] = {"match": [g["match"] for g in got], "mean_abs_err_8bit": errs}
+assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
+
+# ---------------------------------------------------------------- the helper inside Blender
+from projectiq.core.paths import data_dir, integration_script  # noqa: E402
+from projectiq.core import nodelib  # noqa: E402
+helper = integration_script("blender", "startup/projectiq_helper.py")
+lib = nodelib.blender_dir()
+grp_file = lib / "PIQ Ring.blend"
+run(f"import bpy; ng=bpy.data.node_groups.new('PIQ Ring','GeometryNodeTree'); ng.asset_mark(); "
+    f"bpy.data.libraries.write(r'{grp_file}', {{ng}}, fake_user=True)")
+assert grp_file.exists()
+iid = nodelib._add("blender", "GeometryNodeTree", "PIQ Ring", str(grp_file), "e2e", 0, "")
+nodelib.copy_for_blender(iid)
+HELPER_TEST = f"""
+import os, sys, json, importlib.util
+os.environ['LOCALAPPDATA'] = r'{os.environ["LOCALAPPDATA"]}'
+spec = importlib.util.spec_from_file_location('projectiq_helper', r'{helper}')
+h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+h.register()
+import bpy
+ob = bpy.data.objects['Icosphere']
+bpy.context.view_layer.objects.active = ob
+print('PIQ_TASK', h.current_task())
+h.write_beat()
+f = os.path.join(r'{data_dir()}', 'live', 'blender-%d.json' % os.getpid())
+print('PIQ_BEAT', os.path.exists(f), json.load(open(f))['task'])
+items = h.library_items()
+print('PIQ_LIB', [(i[2], i[3]) for i in items])
+mod = ob.modifiers.new('GN', 'NODES')
+tree = bpy.data.node_groups.new('Target', 'GeometryNodeTree')
+mod.node_group = tree
+class Ctx:
+    pass
+ng = h._append(*[(i[0], i[1], i[2]) for i in items if i[2] == 'PIQ Ring'][0])
+node = tree.nodes.new('GeometryNodeGroup'); node.node_tree = ng
+again = h._append(*[(i[0], i[1], i[2]) for i in items if i[2] == 'PIQ Ring'][0])
+print('PIQ_PASTE', node.node_tree.name, ng is again, len([g for g in bpy.data.node_groups if g.name.startswith('PIQ Ring')]))
+h.unregister()
+"""
+hl = run(HELPER_TEST, str(scene))
+task = next((ln for ln in hl.splitlines() if ln.startswith("PIQ_TASK")), "")
+beat = next((ln for ln in hl.splitlines() if ln.startswith("PIQ_BEAT")), "")
+libl = next((ln for ln in hl.splitlines() if ln.startswith("PIQ_LIB")), "")
+paste = next((ln for ln in hl.splitlines() if ln.startswith("PIQ_PASTE")), "")
+assert "'Layout'" in task or "Layout" in task, hl[-3000:]
+assert beat.startswith("PIQ_BEAT True"), hl[-3000:]
+assert "('PIQ Ring', 'GeometryNodeTree')" in libl, hl[-3000:]
+assert paste.startswith("PIQ_PASTE PIQ Ring True 1"), hl[-3000:]
+out["helper"] = {"task": task, "beat": beat, "paste": paste}
+assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
+
+print(json.dumps(out, indent=1))
+print("E2E v2 OK")

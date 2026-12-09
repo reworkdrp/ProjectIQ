@@ -129,7 +129,7 @@ def _listen(win, state) -> object:
             if lines[0] == "show":
                 win.bring_to_front()
             for f in lines[1:]:
-                if Path(f).suffix.lower() in (".blend", ".drp", ".aep", ".aepx"):
+                if Path(f).suffix.lower() in (".blend", ".drp", ".aep", ".aepx", ".uproject"):
                     win.bring_to_front()
                     state.analyse_path.emit(f)
                     break
@@ -270,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # file passed on the command line (e.g. "Open with ProjectIQ")
     files = [a for a in argv[1:] if not a.startswith("-") and Path(a).suffix.lower() in
-             (".blend", ".drp", ".aep", ".aepx")]
+             (".blend", ".drp", ".aep", ".aepx", ".uproject")]
     if files:
         QTimer.singleShot(300, lambda: state.analyse_path.emit(files[0]))
     if db.get_setting("updates.auto", True):

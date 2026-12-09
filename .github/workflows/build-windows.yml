@@ -172,6 +172,12 @@ jobs:
           python tests\e2e_v16.py $env:BLENDER_EXE "$env:RUNNER_TEMP\v16"
           if ($LASTEXITCODE -ne 0) { throw "v1.6 end-to-end checks failed" }
 
+      - name: v2 features with real Blender (duplicates to instances, camera, colour looks, helper, node paste)
+        shell: pwsh
+        run: |
+          python tests\e2e_v2.py $env:BLENDER_EXE "$env:RUNNER_TEMP\v2"
+          if ($LASTEXITCODE -ne 0) { throw "v2 end-to-end checks failed" }
+
       - name: Second launch hands over to the running app (single instance, start-with-Windows mode)
         shell: pwsh
         run: |

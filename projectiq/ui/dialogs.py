@@ -169,10 +169,20 @@ class GlassDialog(QDialog):
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
 
 
+current: GlassDialog | None = None          # the dialog on screen (tests press its buttons)
+
+
 def _show(kind, parent, title, text, buttons, default) -> SB:
+    global current
     dlg = GlassDialog(parent, kind, title, text, buttons, default)
-    dlg.exec()
-    return dlg.result_button if dlg.result_button != SB.NoButton else dlg._escape
+    current = dlg
+    try:
+        dlg.exec()
+    finally:
+        current = None
+    res = dlg.result_button if dlg.result_button != SB.NoButton else dlg._escape
+    dlg.deleteLater()
+    return res
 
 
 def information(parent, title, text, buttons=SB.Ok, defaultButton=SB.NoButton):
