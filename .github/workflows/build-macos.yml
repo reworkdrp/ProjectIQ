@@ -19,16 +19,20 @@ jobs:
           - os: macos-26
             arch: arm64
             blender_arch: arm64
+            blender: "5.3.1"
+            blender_series: "5.3"
           - os: macos-15-intel
             arch: x86_64
             blender_arch: x64
+            blender: "4.5.17"          # Blender 5 runs on Apple Silicon only; 4.5 LTS is the last for Intel Macs
+            blender_series: "4.5"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     env:
       PIQ_TARGET_ARCH: ${{ matrix.arch }}
       PYTHONUTF8: "1"
-      BLENDER_VERSION: "5.3.1"
-      BLENDER_SERIES: "5.3"
+      BLENDER_VERSION: ${{ matrix.blender }}
+      BLENDER_SERIES: ${{ matrix.blender_series }}
     steps:
       - uses: actions/checkout@v4
 
