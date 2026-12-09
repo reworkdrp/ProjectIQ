@@ -174,7 +174,8 @@ def delete(item_id: int) -> None:
     if it["app"] == "blender":
         write_blender_index()
     f = Path(it["file"])
-    ours = f.exists() and library_dir() in f.resolve().parents    # only files the library itself made
+    # only files the library itself made (both sides resolved: Windows may spell a folder with a short 8.3 name)
+    ours = f.exists() and library_dir().resolve() in f.resolve().parents
     # the preview is always ProjectIQ's own, even next to a preset in After Effects' folder
     for x in ([f, f.with_suffix(f.suffix + "1")] if ours else []) + [Path(str(f) + ".preview.png")]:
         try:
