@@ -44,8 +44,13 @@ def render_preview(blend: str, out_png: str, cancel: threading.Event | None = No
     exe = detect_apps()["blender"]["path"]
     log = ""
     for device in ("auto", "cpu"):       # graphics card first; if it can't render (driver, virtual GPU), the processor
-        log = run_blender(exe, blend, integration_script("blender", "render_preview.py"),
-                          [out_png, str(max_px), str(samples), device], timeout=1200, cancel=cancel)
+        try:
+            log = run_blender(exe, blend, integration_script("blender", "render_preview.py"),
+                              [out_png, str(max_px), str(samples), device], timeout=600, cancel=cancel)
+        except RunError as exc:
+            if cancel is not None and cancel.is_set():
+                raise
+            log = str(exc)
         if os.path.exists(out_png):
             return out_png
     lines = [ln for ln in log.splitlines() if ln.strip()]

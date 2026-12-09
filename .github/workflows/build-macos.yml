@@ -109,6 +109,7 @@ jobs:
           before=$(shasum -a 256 "$RUNNER_TEMP/heavy_scene.blend")
           "$PIQ" --optimise-cli "$RUNNER_TEMP/heavy_scene.blend" --blender "$BLENDER_EXE" --out "$RUNNER_TEMP/optimise.json" --compare
           [ "$before" = "$(shasum -a 256 "$RUNNER_TEMP/heavy_scene.blend")" ] || { echo "ORIGINAL FILE WAS MODIFIED"; exit 1; }
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); print({k: d.get(k) for k in ('before_png','after_png','visual','preview_error','error')})" "$RUNNER_TEMP/optimise.json" || true
           python tests/check_e2e.py optimise "$RUNNER_TEMP/optimise.json"
 
       - name: Library, enhance, render queue, versions with real Blender (v1.6 checks)

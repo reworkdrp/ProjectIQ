@@ -59,11 +59,12 @@ def enable_gpu() -> str:
                 prefs.get_devices()
         except Exception:
             continue
-        gpus = [d for d in prefs.devices if d.type == backend]
+        # virtual machines expose a "paravirtual" GPU that Cycles accepts but renders on extremely slowly
+        gpus = [d for d in prefs.devices if d.type == backend and "paravirtual" not in d.name.lower()]
         if not gpus:
             continue
         for d in prefs.devices:
-            d.use = d.type == backend
+            d.use = d in gpus
         scene.cycles.device = "GPU"
         return backend
     scene.cycles.device = "CPU"
@@ -89,9 +90,9 @@ if r.engine == "CYCLES":
         c.adaptive_threshold = max(c.adaptive_threshold, 0.02) if c.adaptive_threshold > 0 else 0.02
     except Exception:
         pass
-    try:  # CPU-only PCs: never let one preview take forever
-        if device == "CPU":
-            c.time_limit = 90.0 if not c.time_limit else min(c.time_limit, 90.0)
+    try:  # a preview must never take forever: 90 s on the processor, 120 s on a graphics card
+        cap = 90.0 if device == "CPU" else 120.0
+        c.time_limit = cap if not c.time_limit else min(c.time_limit, cap)
     except Exception:
         pass
     try:
