@@ -180,6 +180,12 @@ class NodeCard(Card):
         elif kind == "fusion":
             actions.addWidget(button("Copy", None, "copy", tip="Copy the nodes, then press Ctrl+V in Fusion",
                                      on_click=self._copy))
+        elif kind == "uasset":
+            actions.addWidget(button("Show file", None, "file",
+                                     tip="Opens the folder with the .uasset — copy it into your project's Content "
+                                         "folder (keep its name)",
+                                     on_click=lambda: QDesktopServices.openUrl(
+                                         QUrl.fromLocalFile(str(Path(item["file"]).parent)))))
         actions.addStretch(1)
         self.lay.addLayout(actions)
 
@@ -349,14 +355,20 @@ class NodesPage(QWidget):
         steps = hbox(spacing=14)
         for n, (head, txt) in enumerate((("Save", "Press + on an app above"),
                                          ("Open in", "Each card opens its setup in the app"),
-                                         ("Or paste", "Copy, then Ctrl+Shift+V in Blender, Ctrl+V in Fusion")), start=1):
+                                         ("Or by hand", "Blender — Copy, then Ctrl+Shift+V\n"
+                                                         "Fusion — Copy, then Ctrl+V\n"
+                                                         "After Effects — Copy, Alt-click the stopwatch, Ctrl+V\n"
+                                                         "Unreal — Show file, copy it into Content")), start=1):
             num = label(str(n), "H3")
             num.setAlignment(Qt.AlignCenter)
             num.setFixedSize(24, 24)
             num.setStyleSheet(f"background:{rgba(C['accent'], 0.16)};color:{C['accent']};border:1px solid "
                               f"{rgba(C['accent'], 0.35)};border-radius:6px;font-weight:700;font-size:12px;")
-            steps.addLayout(hbox(num, vbox(label(head, "H3"), label(txt, "Faint", wrap=True), spacing=0), 1,
-                                 spacing=10), 1)
+            col = vbox(label(head, "H3"), label(txt, "Faint", wrap=True), spacing=0)
+            col.addStretch(1)
+            row = hbox(num, col, 1, spacing=10)
+            row.setAlignment(num, Qt.AlignTop)
+            steps.addLayout(row, 1)
         addc.lay.addLayout(steps)
         self.asset_row = hbox(spacing=8)          # kept for the Asset Browser status (Blender menu)
         body.addWidget(addc)

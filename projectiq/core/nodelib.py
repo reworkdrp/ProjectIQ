@@ -172,14 +172,19 @@ def delete(item_id: int) -> None:
     if it["app"] == "blender":
         write_blender_index()
     f = Path(it["file"])
-    try:
-        if f.exists() and library_dir() in f.resolve().parents:   # only files the library itself made
-            f.unlink()
-            for extra in (f.with_suffix(f.suffix + "1"), Path(str(f) + ".preview.png")):   # backup, preview
-                if extra.exists():
-                    extra.unlink()
-    except OSError:
-        pass
+    ours = f.exists() and library_dir() in f.resolve().parents    # only files the library itself made
+    # the preview is always ProjectIQ's own, even next to a preset in After Effects' folder
+    for x in ([f, f.with_suffix(f.suffix + "1")] if ours else []) + [Path(str(f) + ".preview.png")]:
+        try:
+            if x.exists():
+                x.unlink()
+        except OSError:
+            pass
+    if ours and it["kind"] == "uasset":                           # its own folder (see import_uassets)
+        try:
+            f.parent.rmdir()
+        except OSError:
+            pass
 
 
 # ------------------------------------------------------------------ After Effects presets / LUTs
