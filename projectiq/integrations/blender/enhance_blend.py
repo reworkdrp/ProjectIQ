@@ -372,12 +372,13 @@ def a_ambient_occlusion(a):
             ee.gtao_distance = lerp(0.3, 1.2, a.get("strength", 0.6))
             note("Eevee", f"ambient occlusion {'on' if before else 'off'}", "ambient occlusion on", "ambient_occlusion")
             return
-        if hasattr(ee, "fast_gi_distance") or hasattr(ee, "use_fast_gi"):
-            try:
-                ee.use_fast_gi = True
-            except Exception:
-                pass
-            note("Eevee", "—", "contact shadows / fast GI on", "ambient_occlusion")
+        if hasattr(ee, "use_fast_gi"):                       # EEVEE in Blender 4.2+ / 5.x: Fast GI approximation
+            before = ee.use_fast_gi
+            ee.use_fast_gi = True
+            if hasattr(ee, "fast_gi_distance"):
+                ee.fast_gi_distance = lerp(0.3, 1.2, a.get("strength", 0.6))
+            note("Eevee", f"fast GI {'on' if before else 'off'}", f"fast GI on (distance "
+                 f"{getattr(ee, 'fast_gi_distance', 0):.2f} m)", "ambient_occlusion")
             return
     skipped.append({"kind": "ambient_occlusion", "why": "only changes Eevee renders"})
 

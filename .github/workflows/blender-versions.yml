@@ -1,0 +1,71 @@
+name: Blender versions (real Blender on Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/v2"]
+    paths: ["projectiq/integrations/blender/**", "projectiq/core/**", "tests/e2e_*.py", "tests/blender_checks/**"]
+
+jobs:
+  blender:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        blender: ["4.5.17", "5.0.1", "5.1.2", "5.2.5", "5.3.1"]
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download Blender ${{ matrix.blender }}
+        shell: pwsh
+        run: |
+          $v = "${{ matrix.blender }}"
+          $series = ($v -split '\.')[0..1] -join '.'
+          $url = "https://download.blender.org/release/Blender$series/blender-$v-windows-x64.zip"
+          Invoke-WebRequest $url -OutFile blender.zip
+          Expand-Archive blender.zip -DestinationPath "$env:RUNNER_TEMP\blender"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\blender" -Recurse -Filter blender.exe | Select-Object -First 1
+          "BLENDER_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Analyse and optimise a heavy scene
+        shell: pwsh
+        run: |
+          & $env:BLENDER_EXE -b --factory-startup --python tests\make_test_scene.py -- "$env:RUNNER_TEMP\heavy_scene.blend"
+          python main.py --start-trial-cli --out "$env:RUNNER_TEMP\trial.json"
+          python main.py --analyse-cli "$env:RUNNER_TEMP\heavy_scene.blend" --blender $env:BLENDER_EXE --out "$env:RUNNER_TEMP\analysis.json" --html "$env:RUNNER_TEMP\a.html"
+          if ($LASTEXITCODE -ne 0) { throw "analysis failed" }
+          python tests\check_e2e.py analyse "$env:RUNNER_TEMP\analysis.json" "$env:RUNNER_TEMP\a.html"
+          if ($LASTEXITCODE -ne 0) { throw "analysis check failed" }
+          $before = (Get-FileHash "$env:RUNNER_TEMP\heavy_scene.blend").Hash
+          python main.py --optimise-cli "$env:RUNNER_TEMP\heavy_scene.blend" --blender $env:BLENDER_EXE --out "$env:RUNNER_TEMP\opt.json" --compare
+          if ($LASTEXITCODE -ne 0) { throw "optimisation failed" }
+          if ($before -ne (Get-FileHash "$env:RUNNER_TEMP\heavy_scene.blend").Hash) { throw "ORIGINAL FILE WAS MODIFIED" }
+          python tests\check_e2e.py optimise "$env:RUNNER_TEMP\opt.json"
+          if ($LASTEXITCODE -ne 0) { throw "optimisation check failed" }
+
+      - name: Library, enhance, render queue, versions (v1.6 checks)
+        shell: pwsh
+        run: |
+          python tests\e2e_v16.py $env:BLENDER_EXE "$env:RUNNER_TEMP\v16"
+          if ($LASTEXITCODE -ne 0) { throw "v1.6 checks failed on Blender ${{ matrix.blender }}" }
+
+      - name: Duplicates, camera, looks, helper, paste, open in Blender, save nodes (v2 checks)
+        shell: pwsh
+        run: |
+          python tests\e2e_v2.py $env:BLENDER_EXE "$env:RUNNER_TEMP\v2"
+          if ($LASTEXITCODE -ne 0) { throw "v2 checks failed on Blender ${{ matrix.blender }}" }

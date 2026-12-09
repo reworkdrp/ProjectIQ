@@ -42,9 +42,16 @@ PREVIEW_VERSION = 3        # bump when render_preview.py changes, so cached rend
 def render_preview(blend: str, out_png: str, cancel: threading.Event | None = None,
                    max_px: int = PREVIEW_MAX_PX, samples: int = PREVIEW_SAMPLES) -> str | None:
     exe = detect_apps()["blender"]["path"]
-    run_blender(exe, blend, integration_script("blender", "render_preview.py"), [out_png, str(max_px), str(samples)],
-                timeout=1200, cancel=cancel)
-    return out_png if os.path.exists(out_png) else None
+    log = run_blender(exe, blend, integration_script("blender", "render_preview.py"),
+                      [out_png, str(max_px), str(samples)], timeout=1200, cancel=cancel)
+    if os.path.exists(out_png):
+        return out_png
+    lines = [ln for ln in log.splitlines() if ln.strip()]
+    LAST_PREVIEW_ERROR["text"] = "\n".join(lines[-25:])       # why Blender didn't produce the picture
+    return None
+
+
+LAST_PREVIEW_ERROR = {"text": ""}
 
 
 def _preview_cache(src: str) -> Path | None:

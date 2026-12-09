@@ -139,6 +139,10 @@ def enhance(src: str, variants: list[dict], progress=None, cancel=None) -> dict:
         res = apply(src, v["actions"], str(blend), stats, cancel)
         p(base + int(40 / n), f"Rendering “{v['name']}”")
         after = render_preview(str(blend), str(folder / f"after - {safe}.png"), cancel)
+        if not after:
+            from .optimizer import LAST_PREVIEW_ERROR
+            res.setdefault("skipped", []).append({"kind": "preview", "why": "Blender couldn't render the preview: " +
+                                                  (LAST_PREVIEW_ERROR["text"][-1500:] or "no output")})
         out["variants"].append({"name": v["name"], "output": str(blend), "after_png": after,
                                 "changes": res.get("changes", []), "skipped": res.get("skipped", []),
                                 "stats": image_stats(after) if after else None})
