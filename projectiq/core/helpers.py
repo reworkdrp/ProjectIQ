@@ -90,7 +90,8 @@ def ae_startup_dirs() -> list[Path]:
 
 
 def ae_prefs_files() -> list[Path]:
-    root = (Path.home() / "Library" / "Preferences" / "Adobe" / "After Effects" if sys.platform == "darwin"
+    root = (Path.home() / "Library" / "Preferences" / "Adobe" / "After Effects"
+            if sys.platform == "darwin" and not os.environ.get("APPDATA")
             else Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects")
     return [Path(f) for f in glob.glob(str(root / "*" / "Adobe After Effects * Prefs.txt"))
             if "indep" not in Path(f).name.lower()]

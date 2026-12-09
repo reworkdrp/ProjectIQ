@@ -203,7 +203,7 @@ def _mac_idle() -> float | None:
 
 
 def _blender_config_root() -> Path:
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and not os.environ.get("APPDATA"):
         return Path.home() / "Library" / "Application Support" / "Blender"
     return Path(os.environ.get("APPDATA", "")) / "Blender Foundation" / "Blender"
 
@@ -222,7 +222,8 @@ def _blender_recent_files() -> list[str]:
 def _ae_recent_project() -> str | None:
     """After Effects 2024+ no longer shows the open project in its window title, so the best available signal is
     the top of AE's own recent-projects list (written to its preferences when a project is opened or saved)."""
-    root = (Path.home() / "Library" / "Preferences" / "Adobe" / "After Effects" if sys.platform == "darwin"
+    root = (Path.home() / "Library" / "Preferences" / "Adobe" / "After Effects"
+            if sys.platform == "darwin" and not os.environ.get("APPDATA")
             else Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects")
     files = sorted(glob.glob(str(root / "*" / "Adobe After Effects*Prefs*.txt")),
                    key=lambda f: [int(n) for n in re.findall(r"\d+", Path(f).parent.name)] or [0], reverse=True)

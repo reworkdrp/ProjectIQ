@@ -68,9 +68,15 @@ get_license().start_trial()                       # Pro features (the 7-day tria
 blend = work / "shot_010.blend"
 blend.write_bytes(b"BLENDER-v405" + b"\0" * 64)
 report = {"app": "blender", "path": str(blend), "health": 62, "summary": "Heavy Cycles scene",
-          "stats": {"objects": 1840, "polygons": 14_200_000, "materials": 96, "textures": 210,
-                    "texture_memory_gb": 9.4, "render_engine": "CYCLES", "samples": 4096, "denoiser": False,
-                    "resolution": [3840, 2160], "frames": 240},
+          "stats": {"render": {"engine": "CYCLES", "samples": 4096, "denoiser": False, "resolution": [3840, 2160],
+                               "frames": 240},
+                    "totals": {"objects": 1840, "tris": 14_200_000, "materials": 96, "images": 210},
+                    "cameras": [{"name": "Camera", "lens": 50, "dof": False, "active": True}],
+                    "world": {"strength": 1.0},
+                    "objects": [{"name": "Key", "type": "LIGHT", "light": {"type": "AREA", "energy": 800}},
+                                {"name": "Rock", "type": "MESH", "evaluated": {"tris": 4_100_000}}],
+                    "materials": [{"name": "Moss", "nodes": 34, "volume": False}],
+                    "images": [{"name": "rock_diffuse_8k", "width": 8192, "height": 8192, "memory_bytes": 268_435_456}]},
           "findings": [{"severity": "critical", "title": "Texture memory 9.4 GB exceeds the GPU's 8 GB VRAM"},
                        {"severity": "warning", "title": "4096 samples without denoising"},
                        {"severity": "warning", "title": "38 duplicate meshes could be instances"}],
@@ -93,7 +99,8 @@ check("Performance advice (free)", lambda: ai.perf_advice(
     {"app": "blender", "minutes": 42, "cpu_avg": 91, "ram_peak_gb": 28.5, "ram_total_gb": 32,
      "vram_peak_gb": 7.8, "vram_total_gb": 8, "gpu_avg": 97}))
 check("Palette mood (free)", lambda: ai.palette_mood(
-    [{"hex": "#1e2a4a", "share": 0.5}, {"hex": "#e6aa5a", "share": 0.3}, {"hex": "#28282d", "share": 0.2}],
+    [{"hex": "#1e2a4a", "share": 0.5, "name": "deep navy"}, {"hex": "#e6aa5a", "share": 0.3, "name": "amber"},
+     {"hex": "#28282d", "share": 0.2, "name": "charcoal"}],
     {"temperature": "mixed", "saturation": 0.4}, after))
 check("Colour Assistant advice", lambda: ai.colour_advice(
     [{"file": "before.png", "stats": {"mean": 0.2}}, {"file": "after.png", "stats": {"mean": 0.35}}],

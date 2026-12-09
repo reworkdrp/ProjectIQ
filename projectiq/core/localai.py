@@ -46,7 +46,8 @@ MANIFEST: dict[str, dict[str, tuple[str, int, str]]] = {
     "win32": {f"llama-{ENGINE_TAG}-bin-win-vulkan-x64.zip": (_GH + f"llama-{ENGINE_TAG}-bin-win-vulkan-x64.zip", 38728938,
                                                               "395ef4423a89f14d61bf835a731425fc1bbc762c5698ce06cc5611564227e88d")},
     "darwin": {f"llama-{ENGINE_TAG}-bin-macos-arm64.tar.gz":
-               (_GH + f"llama-{ENGINE_TAG}-bin-macos-arm64.tar.gz", 0, "")},
+               (_GH + f"llama-{ENGINE_TAG}-bin-macos-arm64.tar.gz", 17239380,
+                "7b601373bd62645d9020adc6b254e82d39c37eb6ce2432627acd2cecab2275e6")},
     "linux": {f"llama-{ENGINE_TAG}-bin-ubuntu-x64.tar.gz": (_GH + f"llama-{ENGINE_TAG}-bin-ubuntu-x64.tar.gz", 0, "")},
 }
 CONTEXT = 16384
