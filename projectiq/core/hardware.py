@@ -150,6 +150,12 @@ def _mac_gpus() -> list[dict]:
                   if "nvidia" in vendor_raw else "Other")
         out.append({"name": name, "vram_gb": round(vram, 1), "vendor": vendor, "driver": "", "cuda": False,
                     "metal": True, "unified": apple, "cores": g.get("sppci_cores")})
+    if not out and platform.machine() == "arm64":
+        # every Apple Silicon Mac has its GPU on the chip; some Macs (virtual ones too) don't list it as a display
+        chip = (_run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]).strip() or "Apple Silicon")
+        chip = chip.replace(" (Virtual)", "")
+        out.append({"name": f"{chip} GPU", "vram_gb": round(ram * 0.75, 1), "vendor": "Apple", "driver": "",
+                    "cuda": False, "metal": True, "unified": True, "cores": None})
     return out
 
 
@@ -207,9 +213,8 @@ def _storage() -> list[dict]:
             continue
         entry = {"mount": part.mountpoint, "fs": part.fstype,
                  "total_gb": round(u.total / GB, 1), "free_gb": round(u.free / GB, 1)}
-        if sys.platform == "darwin" and (part.mountpoint.startswith("/System/Volumes/") and
-                                         part.mountpoint != "/System/Volumes/Data"):
-            continue                                   # macOS system sub-volumes: not separate drives
+        if sys.platform == "darwin" and not (part.mountpoint == "/" or part.mountpoint.startswith("/Volumes/")):
+            continue                     # macOS system sub-volumes and asset images aren't separate drives
         k = kinds.get(part.mountpoint[:1].upper()) if sys.platform == "win32" else \
             _mac_disk_kind(part.mountpoint) if sys.platform == "darwin" else None
         if k:
