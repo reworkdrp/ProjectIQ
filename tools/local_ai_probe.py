@@ -1,4 +1,4 @@
-"""Downloads the pinned local-AI engine and model, prints sizes + SHA256, starts llama-server and asks it a text and an
+"""Downloads the pinned local AI engine and model, prints sizes + SHA256, starts llama-server and asks it a text and an
 image question. Run on Windows and macOS build machines to pin ProjectIQ's local AI manifest."""
 import base64, hashlib, io, json, os, platform, socket, subprocess, sys, tarfile, time, urllib.request, zipfile
 TAG = sys.argv[1] if len(sys.argv) > 1 else "b13095"
