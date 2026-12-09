@@ -287,6 +287,175 @@ class PIQ_OT_paste(bpy.types.Operator):
         return {"FINISHED"} if ok else {"CANCELLED"}
 
 
+_SOCKET_TYPE = {"VALUE": "NodeSocketFloat", "INT": "NodeSocketInt", "BOOLEAN": "NodeSocketBool",
+                "VECTOR": "NodeSocketVector", "RGBA": "NodeSocketColor", "SHADER": "NodeSocketShader",
+                "GEOMETRY": "NodeSocketGeometry", "STRING": "NodeSocketString", "OBJECT": "NodeSocketObject",
+                "MATERIAL": "NodeSocketMaterial", "COLLECTION": "NodeSocketCollection", "IMAGE": "NodeSocketImage",
+                "TEXTURE": "NodeSocketTexture", "ROTATION": "NodeSocketRotation", "MATRIX": "NodeSocketMatrix",
+                "MENU": "NodeSocketMenu"}
+
+
+def make_group_from_selection(tree, name):
+    """A new node group holding a copy of the selected nodes (every setting kept), with an input/output for each
+    connection that crossed the selection's edge — like Ctrl+G, but the user's own tree is left exactly as it was."""
+    sel = {n.name for n in tree.nodes if n.select and n.bl_idname not in ("NodeGroupInput", "NodeGroupOutput")}
+    if not sel:
+        raise RuntimeError("select the nodes to save first")
+    ins = [(l.to_node.name, l.to_socket.identifier, l.from_socket) for l in tree.links
+           if l.to_node.name in sel and l.from_node.name not in sel and l.is_valid]
+    outs = [(l.from_node.name, l.from_socket.identifier, l.from_socket) for l in tree.links
+            if l.from_node.name in sel and l.to_node.name not in sel and l.is_valid]
+    ng = bpy.data.node_groups.new(name, tree.bl_idname)
+    try:
+        _transfer(tree, ng, sel)                     # reads the user's tree, never changes it
+    except Exception:
+        bpy.data.node_groups.remove(ng)
+        raise
+    _wire_group(ng, ins, outs)
+    return ng
+
+
+def _transfer(src_tree, ng, keep):
+    """Recreate the kept nodes of src_tree in the new group, every setting and value copied, with the links between
+    them (Blender can't move nodes between trees)."""
+    # nodes and links among kept nodes
+    mapping = {}
+    for n in src_tree.nodes:
+        if n.name not in keep:
+            continue
+        m = ng.nodes.new(n.bl_idname)
+        _copy_node(n, m)
+        mapping[n.name] = m
+    for n in src_tree.nodes:                           # parents (frames) after every node exists
+        if n.name in mapping and n.parent is not None and n.parent.name in mapping:
+            mapping[n.name].parent = mapping[n.parent.name]
+            mapping[n.name].location = n.location
+    for l in src_tree.links:
+        if l.from_node.name in mapping and l.to_node.name in mapping:
+            a = next((o for o in mapping[l.from_node.name].outputs if o.identifier == l.from_socket.identifier), None)
+            b = next((i for i in mapping[l.to_node.name].inputs if i.identifier == l.to_socket.identifier), None)
+            if a is not None and b is not None:
+                ng.links.new(a, b)
+
+
+_SKIP_PROPS = {"rna_type", "name", "inputs", "outputs", "internal_links", "parent", "type", "bl_idname", "bl_label",
+               "bl_description", "bl_icon", "bl_static_type", "bl_width_default", "bl_width_min", "bl_width_max",
+               "bl_height_default", "bl_height_min", "bl_height_max", "dimensions", "is_active_output", "select",
+               "location_absolute"}
+
+
+def _copy_node(n, m):
+    """Every editable setting of node n onto node m (same type), then the inputs' values."""
+    m.name = n.name
+    for prop in n.bl_rna.properties:
+        pid = prop.identifier
+        if pid in _SKIP_PROPS or prop.is_readonly:
+            continue
+        try:
+            setattr(m, pid, getattr(n, pid))
+        except Exception:
+            pass
+    if getattr(n, "color_ramp", None) is not None:              # Color Ramp stops
+        a, b = n.color_ramp, m.color_ramp
+        for attr in ("interpolation", "color_mode", "hue_interpolation"):
+            try:
+                setattr(b, attr, getattr(a, attr))
+            except Exception:
+                pass
+        while len(b.elements) > 1:
+            b.elements.remove(b.elements[-1])
+        b.elements[0].position, b.elements[0].color = a.elements[0].position, a.elements[0].color
+        for e in list(a.elements)[1:]:
+            ne = b.elements.new(e.position)
+            ne.color = e.color
+    if getattr(n, "mapping", None) is not None and hasattr(n.mapping, "curves"):   # RGB / Float / Vector curves
+        a, b = n.mapping, m.mapping
+        for attr in ("use_clip", "clip_min_x", "clip_min_y", "clip_max_x", "clip_max_y", "extend", "tone"):
+            try:
+                setattr(b, attr, getattr(a, attr))
+            except Exception:
+                pass
+        for ca, cb in zip(a.curves, b.curves):
+            while len(cb.points) > len(ca.points):
+                cb.points.remove(cb.points[-1])
+            while len(cb.points) < len(ca.points):
+                cb.points.new(0.0, 0.0)
+            for pa, pb in zip(ca.points, cb.points):
+                pb.location, pb.handle_type = tuple(pa.location), pa.handle_type
+        try:
+            b.update()
+        except Exception:
+            pass
+    if hasattr(n, "node_tree") and getattr(n, "node_tree", None) is not None:
+        try:
+            m.node_tree = n.node_tree
+        except Exception:
+            pass
+    # nodes whose sockets come from their settings (zones, capture items…) get them once the settings are copied
+    for i in n.inputs:
+        j = next((x for x in m.inputs if x.identifier == i.identifier), None)
+        if j is None:
+            continue
+        j.hide = i.hide
+        if hasattr(i, "default_value") and hasattr(j, "default_value"):
+            try:
+                j.default_value = i.default_value
+            except Exception:
+                try:
+                    j.default_value = tuple(i.default_value)
+                except Exception:
+                    pass
+    for o in n.outputs:
+        p = next((x for x in m.outputs if x.identifier == o.identifier), None)
+        if p is not None:
+            p.hide = o.hide
+            if hasattr(o, "default_value") and hasattr(p, "default_value"):
+                try:
+                    p.default_value = o.default_value
+                except Exception:
+                    pass
+
+
+def _wire_group(ng, ins, outs):
+    """Give a group made from pasted nodes its inputs and outputs: one per connection that crossed the edge of the
+    selection (each outside socket shared by several links becomes one input)."""
+    gin = ng.nodes.new("NodeGroupInput")
+    gout = ng.nodes.new("NodeGroupOutput")
+    xs = [n.location.x for n in ng.nodes if n not in (gin, gout)] or [0.0]
+    gin.location, gout.location = (min(xs) - 300, 0), (max(xs) + 300, 0)
+    made = {}
+    for node_name, ident, sock in ins:
+        node = ng.nodes.get(node_name)
+        target = next((x for x in node.inputs if x.identifier == ident), None) if node else None
+        if target is None:
+            continue
+        key = ("in", sock.node.name, sock.identifier)            # one input per outside socket
+        if key not in made:
+            item = ng.interface.new_socket(sock.name, in_out="INPUT",
+                                           socket_type=_SOCKET_TYPE.get(sock.type, "NodeSocketFloat"))
+            made[key] = item
+            try:
+                if hasattr(sock, "default_value") and hasattr(item, "default_value"):
+                    item.default_value = sock.default_value
+            except Exception:
+                pass
+        src = next(o for o in gin.outputs if o.identifier == made[key].identifier)
+        ng.links.new(src, target)
+    for node_name, ident, sock in outs:
+        node = ng.nodes.get(node_name)
+        source = next((x for x in node.outputs if x.identifier == ident), None) if node else None
+        if source is None:
+            continue
+        key = ("out", node_name, ident)
+        if key in made:
+            continue
+        item = ng.interface.new_socket(sock.name, in_out="OUTPUT",
+                                       socket_type=_SOCKET_TYPE.get(sock.type, "NodeSocketFloat"))
+        made[key] = item
+        dst = next(i for i in gout.inputs if i.identifier == item.identifier)
+        ng.links.new(source, dst)
+
+
 class PIQ_OT_save(bpy.types.Operator):
     bl_idname = "projectiq.save_selected"
     bl_label = "Save selected nodes to ProjectIQ"
@@ -308,13 +477,7 @@ class PIQ_OT_save(bpy.types.Operator):
         tree = sp.edit_tree
         name = (self.name or "My nodes").strip()
         try:
-            bpy.ops.node.clipboard_copy()
-            ng = bpy.data.node_groups.new(name, tree.bl_idname)
-            sp.path.append(ng)
-            try:
-                bpy.ops.node.clipboard_paste()
-            finally:
-                sp.path.pop()
+            ng = make_group_from_selection(tree, name)
         except Exception as exc:
             self.report({"WARNING"}, f"Couldn't copy those nodes: {exc}")
             return {"CANCELLED"}

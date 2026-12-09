@@ -254,6 +254,19 @@ assert got.get("PIQ_P2") == "['FINISHED'] 1", pl[-3000:]
 assert got.get("PIQ_P3") == "['FINISHED'] PIQ Rust [0.5, 0.2, 0.1, 1.0]", pl[-3000:]
 assert got.get("PIQ_P4") == "['CANCELLED']", pl[-3000:]
 out["paste"] = got
+
+# "Open in Blender" for every kind of library item, and "Save selected nodes" inside Blender
+oi = subprocess.run([sys.executable, str(Path(__file__).parent / "blender_checks" / "open_in_blender.py"), blender],
+                    capture_output=True, text=True, timeout=1200)
+assert "ALL OK" in oi.stdout, oi.stdout[-3000:] + oi.stderr[-2000:]
+sv = subprocess.run([blender, "-b", "--factory-startup", "--python",
+                     str(Path(__file__).parent / "blender_checks" / "save_nodes.py")],
+                    capture_output=True, text=True, timeout=600, env=dict(os.environ, PIQ_HELPER=str(helper)))
+sl = {ln.split(" ", 1)[0]: ln for ln in sv.stdout.splitlines() if ln.startswith(("SAVE ", "MAT ", "RAMP "))}
+assert "same_result True" in sl.get("SAVE", "") and "tree_unchanged True" in sl.get("SAVE", ""), sv.stdout[-3000:]
+assert "('OUTPUT', 'NodeSocketGeometry'), ('INPUT', 'NodeSocketGeometry')" in sl["SAVE"], sl
+assert "(0.6, (0.0, 0.5, 1.0, 1.0))" in sl.get("RAMP", "") and "(0.3, 0.7)" in sl["RAMP"], sl
+out["save_nodes"] = list(sl.values())
 assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
 
 # ---------------------------------------------------------------- library previews rendered in Blender

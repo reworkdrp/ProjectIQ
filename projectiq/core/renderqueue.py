@@ -174,6 +174,8 @@ RANGE_RE = re.compile(r"PIQ_RANGE (-?\d+) (-?\d+) (\d+)")
 FRA_RE = re.compile(r"^Fra:(-?\d+)\b")
 SAVED_RE = re.compile(r"^Saved: '(.+)'")
 APPEND_RE = re.compile(r"^Append frame (-?\d+)")          # video output: one line per encoded frame
+# Blender 5 puts a timestamp and a category in front of log lines: "00:01.520  render  | Saved: '…'"
+LOG_PREFIX_RE = re.compile(r"^(?:\d+:)?\d{1,2}:\d{2}\.\d{1,3}\s+[\w.:-]+\s*\|\s?")
 ERROR_RE = re.compile(r"(Error:|Traceback|EXCEPTION_ACCESS_VIOLATION|Error: Cannot read file)", re.I)
 
 
@@ -192,7 +194,7 @@ class Progress:
 
     def feed(self, line: str) -> bool:
         """Returns True when the counts changed."""
-        line = line.strip()
+        line = LOG_PREFIX_RE.sub("", line.strip())
         m = RANGE_RE.search(line)
         if m and self.job["mode"] != "frame":
             start = self.job.get("frame_start") if self.job.get("frame_start") is not None else int(m.group(1))

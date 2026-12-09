@@ -98,34 +98,45 @@ with bpy.data.libraries.load(path, link=False) as (src, dst):
         dst.materials = [name]
     else:
         dst.node_groups = [name]
+loaded = (dst.materials if kind == 'Material' else dst.node_groups)
+item = loaded[0] if loaded else None          # the appended datablock (renamed by Blender if the name was taken)
+if item is None:
+    raise RuntimeError(name + ' is not in ' + path)
 scene = bpy.context.scene
 if kind == 'Material':
-    mat = bpy.data.materials.get(name)
     bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32)
     bpy.ops.object.shade_smooth()
-    bpy.context.active_object.data.materials.append(mat)
+    bpy.context.active_object.data.materials.append(item)
     ws = 'Shading'
 elif kind == 'GeometryNodeTree':
-    ng = bpy.data.node_groups.get(name)
     ob = bpy.context.active_object or next((o for o in scene.objects if o.type == 'MESH'), None)
     if ob is None:
         bpy.ops.mesh.primitive_cube_add()
         ob = bpy.context.active_object
-    ob.modifiers.new(name, 'NODES').node_group = ng
+    ob.modifiers.new(item.name, 'NODES').node_group = item
     ws = 'Geometry Nodes'
 elif kind == 'ShaderNodeTree':
-    ng = bpy.data.node_groups.get(name)
-    mat = bpy.data.materials.new(name)
+    mat = bpy.data.materials.new(item.name)
     mat.use_nodes = True
-    g = mat.node_tree.nodes.new('ShaderNodeGroup'); g.node_tree = ng; g.location = (-300, 300)
+    g = mat.node_tree.nodes.new('ShaderNodeGroup'); g.node_tree = item; g.location = (-300, 300)
     ob = next((o for o in scene.objects if o.type == 'MESH'), None)
     if ob is not None:
         ob.data.materials.append(mat)
     ws = 'Shading'
 else:
-    ng = bpy.data.node_groups.get(name)
-    scene.use_nodes = True
-    g = scene.node_tree.nodes.new('CompositorNodeGroup'); g.node_tree = ng
+    if hasattr(scene, 'compositing_node_group'):              # Blender 5: the compositor is a node group
+        tree = scene.compositing_node_group
+        if tree is None:
+            tree = bpy.data.node_groups.new('Compositor', 'CompositorNodeTree')
+            tree.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+            scene.compositing_node_group = tree
+            rl = tree.nodes.new('CompositorNodeRLayers'); rl.location = (-500, 0)
+            out = tree.nodes.new('NodeGroupOutput'); out.location = (400, 0)
+            tree.links.new(rl.outputs['Image'], out.inputs[0])
+    else:
+        scene.use_nodes = True
+        tree = scene.node_tree
+    g = tree.nodes.new('CompositorNodeGroup'); g.node_tree = item; g.location = (0, -300)
     ws = 'Compositing'
 def go():
     w = bpy.data.workspaces.get(ws)
@@ -141,7 +152,9 @@ AE_APPLY = """
     function done(msg) { var f = new File(%(out)s); f.encoding = "UTF-8"; if (f.open("w")) { f.write(msg); f.close(); } }
     if (!comp || !(comp instanceof CompItem)) { done("ERR:Open a composition in After Effects first."); return; }
     app.beginUndoGroup("ProjectIQ");
-    try {
+    try { doApply(); } catch (e) { done("ERR:" + e.toString()); }
+    app.endUndoGroup();
+    function doApply() {
         if (%(kind)s === "ffx") {
             var layers = comp.selectedLayers;
             if (!layers.length) { done("ERR:Select the layer(s) to apply the preset to, then try again."); return; }
@@ -156,8 +169,7 @@ AE_APPLY = """
             if (!n) { done("ERR:Select the property (e.g. Position) to put the expression on, then try again."); return; }
             done("OK:Expression set on " + n + " propert" + (n === 1 ? "y" : "ies"));
         }
-    } catch (e) { done("ERR:" + e.toString()); }
-    app.endUndoGroup();
+    }
 })();
 """
 
