@@ -176,6 +176,8 @@ def compositor_preview(scene, ng):
     nt.links.new(src.outputs["Image"], inp)
     nt.links.new(outp, comp_in)
     scene.render.use_compositing = True
+    if hasattr(scene.render, "compositor_device"):   # Blender 5.2+ defaults to the GPU compositor, which crashes on PCs
+        scene.render.compositor_device = "CPU"     # without working graphics drivers; same picture, fine at preview size
     return []
 
 

@@ -31,6 +31,8 @@ r.image_settings.color_mode = "RGB" if not r.film_transparent else "RGBA"
 r.image_settings.color_depth = "8"
 r.filepath = out
 r.use_compositing = True
+if hasattr(r, "compositor_device"):   # Blender 5.2+ defaults to the GPU compositor, which crashes on PCs
+    r.compositor_device = "CPU"     # without working graphics drivers; same picture, fine at preview size
 r.use_sequencer = False
 try:
     r.use_persistent_data = False
