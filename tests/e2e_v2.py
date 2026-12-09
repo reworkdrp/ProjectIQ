@@ -2,7 +2,7 @@
 
 * exact duplicates (meshes, materials, node groups, images) become shared data — and the render is IDENTICAL;
   near-duplicates (one vertex moved) are left alone;
-* the camera is found even when it sits in a collection that's excluded from the view layer;
+* the camera is found even when it's hidden and sits in its own sub-collection;
 * Colour Assistant: graded copies of the .blend whose render matches the in-app preview of the look;
 * the Blender helper (startup script) registers, reports what you're doing and writes its heartbeat;
 * the paste-from-ProjectIQ operator adds a library node group to a node tree.
@@ -84,7 +84,8 @@ cam.rotation_euler = (1.5708, 0, 0)
 cams = bpy.data.collections.new('Cameras')
 s.collection.children.link(cams)
 cams.objects.link(cam)
-bpy.context.view_layer.layer_collection.children['Cameras'].exclude = True   # in an excluded collection
+cam.hide_render = True                                 # hidden camera in its own sub-collection
+cam.hide_viewport = True
 for o in [o for o in s.objects if o.type == 'CAMERA' and o is not cam]:
     bpy.data.objects.remove(o)
 s.camera = cam
