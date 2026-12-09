@@ -222,6 +222,22 @@ def remove() -> None:
 
 # ------------------------------------------------------------------ the local server
 _lock = threading.RLock()
+_sink = threading.local()          # stream_to(): where the text goes while it's being written
+
+
+class stream_to:
+    """with stream_to(cb): every AI answer on this thread is passed to cb(text_so_far) as it's written."""
+
+    def __init__(self, cb):
+        self.cb = cb
+
+    def __enter__(self):
+        self.prev = getattr(_sink, "cb", None)
+        _sink.cb = self.cb
+        return self
+
+    def __exit__(self, *a):
+        _sink.cb = self.prev
 _srv: dict = {"proc": None, "port": 0, "key": "", "last": 0.0, "cpu_only": False, "log": None}
 _paused = threading.Event()
 
@@ -373,10 +389,15 @@ def chat(system: str, messages: list[dict], images: list | None = None, max_toke
     body = {"messages": msgs, "max_tokens": max_tokens, "temperature": temperature}
     if json_mode:
         body["response_format"] = {"type": "json_object"}
+    sink = None if json_mode else getattr(_sink, "cb", None)
+    if sink is not None:
+        body["stream"] = True
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     try:
         with urllib.request.urlopen(req, timeout=900) as r:
+            if sink is not None:
+                return _read_stream(r, sink)
             j = json.loads(r.read())
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:400]
@@ -392,6 +413,38 @@ def chat(system: str, messages: list[dict], images: list | None = None, max_toke
     if isinstance(text, list):
         text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
     return text.strip()
+
+
+def _read_stream(r, sink) -> str:
+    """Server-sent events from llama-server: 'data: {json}' lines with choices[0].delta.content, then [DONE]."""
+    parts: list[str] = []
+    last = 0.0
+    for raw in r:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            delta = (json.loads(data).get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+        except ValueError:
+            continue
+        if delta:
+            parts.append(delta)
+            if time.time() - last > 0.15:
+                last = time.time()
+                try:
+                    sink("".join(parts))
+                except Exception:
+                    pass
+    _srv["last"] = time.time()
+    text = "".join(parts).strip()
+    try:
+        sink(text)
+    except Exception:
+        pass
+    return text
 
 
 def status() -> dict:

@@ -48,11 +48,17 @@ class Bubble(QFrame):
         body.setWordWrap(True)
         body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
         body.setOpenExternalLinks(True)
-        if text:
-            l.addWidget(body)
+        self.body = body
+        l.addWidget(body)
+        body.setVisible(bool(text))
         for path in images or []:
             l.addWidget(ImageTile(path, big=role == "assistant"))
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+
+    def set_text(self, text: str):
+        """Used while the answer is being written: the bubble fills in word by word."""
+        self.body.setText(text)
+        self.body.setVisible(bool(text))
 
 
 class ImageTile(QWidget):
@@ -301,6 +307,7 @@ class AssistantPage(QWidget):
             stagger_in([b])
         QTimer.singleShot(30, lambda: self.scroll.verticalScrollBar().setValue(
             self.scroll.verticalScrollBar().maximum()))
+        return b
 
     def _save(self):
         db = get_db()
@@ -399,18 +406,32 @@ class AssistantPage(QWidget):
         self.thinking.setVisible(True)
         self.send_btn.setEnabled(False)
 
+        live = {"bubble": None}
+
+        def writing(text):
+            if live["bubble"] is None:
+                self.thinking.setVisible(False)
+                live["bubble"] = self._add_bubble("assistant", text, animate=False)
+            else:
+                live["bubble"].set_text(text)
+                self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum())
+
         def done(reply):
             self.worker = None
             self._idle()
             self.messages.append({"role": "assistant", "content": reply})
-            self._add_bubble("assistant", reply)
+            if live["bubble"] is not None:
+                live["bubble"].set_text(reply)
+            else:
+                self._add_bubble("assistant", reply)
             self._save()
 
         def failed(msg):
             self.worker = None
             self._idle()
             QMessageBox.warning(self, "Workflow Assistant", msg.split("\n")[0])
-        self.worker = run_bg(lambda progress, cancel: ai.assistant_reply(history, context, imgs), done, failed)
+        from ..ai_ui import stream_bg
+        self.worker = stream_bg(lambda: ai.assistant_reply(history, context, imgs), writing, done, failed)
 
 
 def _short(s: str, n: int) -> str:

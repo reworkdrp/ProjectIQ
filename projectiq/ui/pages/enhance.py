@@ -382,8 +382,8 @@ class EnhancePage(QWidget):
         self.d_lbl.setText("The AI is studying your render…")
         report = self.report
 
-        def job(progress, cancel):
-            return ai.scene_critique(report, visual, img)
+        def writing(text):
+            self.d_lbl.setText(f"The AI is writing its critique… {len(text.split())} words so far")
 
         def done(text):
             self.worker = None
@@ -394,7 +394,8 @@ class EnhancePage(QWidget):
             self._show_doctor(res)
             state.toast.emit("AI critique ready", "good")
             burst(self.ai_box, "AI critique ready")
-        self.worker = run_bg(job, done, self._fail)
+        from ..ai_ui import stream_bg
+        self.worker = stream_bg(lambda: ai.scene_critique(report, visual, img), writing, done, self._fail)
 
     # ------------------------------------------------------------------ before / after (Pro)
     def compare_with(self, before: dict | None):
@@ -470,9 +471,12 @@ class EnhancePage(QWidget):
                 abtn.setText("Ask the AI what changed")
                 abtn.setEnabled(True)
                 QMessageBox.warning(self, "Scene Doctor", msg.split("\n")[0])
-            self._cmp_worker = run_bg(lambda progress, cancel: ai.scene_compare(before["stats"], after["stats"],
-                                                                                 before["preview"], after["preview"]),
-                                      ok, bad)
+            def writing(text):
+                out.setMarkdown(text)
+                out.setVisible(True)
+            from ..ai_ui import stream_bg
+            self._cmp_worker = stream_bg(lambda: ai.scene_compare(before["stats"], after["stats"], before["preview"],
+                                                                  after["preview"]), writing, ok, bad)
         abtn.clicked.connect(ask)
         c.lay.addLayout(hbox(abtn, None))
         if not prov.available():

@@ -60,7 +60,14 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = body["messages"][-1]["content"]
         n_img = sum(1 for p in last if isinstance(p, dict) and p.get("type") == "image_url") if isinstance(last, list) else 0
-        self._ok({"choices": [{"message": {"content": f"seen {n_img} image(s); system={body['messages'][0]['content'][:8]}; cpu={cpu}"}}]})
+        text = f"seen {n_img} image(s); system={body['messages'][0]['content'][:8]}; cpu={cpu}"
+        if body.get("stream"):
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            for word in text.split(" "):
+                chunk = {"choices": [{"delta": {"content": word + " "}}]}
+                self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode()); self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n"); return
+        self._ok({"choices": [{"message": {"content": text}}]})
 HTTPServer(("127.0.0.1", port), H).serve_forever()
 '''
 
@@ -146,6 +153,16 @@ def test_download_resume_checksum_start_chat_and_pause(home, monkeypatch, tmp_pa
     assert args[args.index("--host") + 1] == "127.0.0.1" and "--no-webui" in args and "--api-key" in args
     assert args[args.index("-c") + 1] == str(localai.CONTEXT) and "--mmproj" in args
     assert localai.status()["running"]
+    # answers stream in while they're written
+    pieces = []
+    with localai.stream_to(pieces.append):
+        out2 = localai.chat("s", [{"role": "user", "content": "x"}])
+    assert out2.startswith("seen 0 image(s)") and pieces and pieces[-1] == out2 and len(pieces[0]) <= len(out2)
+    # JSON answers are never streamed (the feature parses the whole answer)
+    pieces.clear()
+    with localai.stream_to(pieces.append):
+        localai.chat("s", [{"role": "user", "content": "x"}], json_mode=True)
+    assert pieces == []
     # a render pauses it (frees the graphics card), then it comes back
     localai.pause_for_render(True)
     assert not localai.status()["running"]

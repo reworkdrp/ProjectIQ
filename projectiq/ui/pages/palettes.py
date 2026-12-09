@@ -168,4 +168,4 @@ class PalettesPage(QWidget):
         from ..ai_ui import run_ai
         self.ai_out.setText("Thinking…")
         run_ai(self, lambda: ai.palette_mood(self.colours, PAL.mood(self.colours), self.image),
-               self.ai_out.setText, self.ai_out.setText)
+               self.ai_out.setText, self.ai_out.setText, self.ai_out.setText)

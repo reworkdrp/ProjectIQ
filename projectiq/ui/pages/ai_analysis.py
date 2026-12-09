@@ -276,7 +276,11 @@ class AIAnalysisPage(QWidget):
             self.thinking.setVisible(False)
             self.ai_btn.setEnabled(True)
             QMessageBox.warning(self, "AI Analysis", msg.split("\n")[0])
-        self.worker = run_bg(lambda progress, cancel: ai.deep_analysis(report, extras), done, failed)
+        def writing(text):
+            self.ai_view.setMarkdown(text)
+            self.ai_view.setVisible(True)
+        from ..ai_ui import stream_bg
+        self.worker = stream_bg(lambda: ai.deep_analysis(report, extras), writing, done, failed)
 
     def export(self):
         if not self.report:

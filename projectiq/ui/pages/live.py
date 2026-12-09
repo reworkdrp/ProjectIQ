@@ -170,7 +170,7 @@ class RecordingsCard(Card):
         dlg.setStandardButtons(QMessageBox.Close)
         dlg.show()
         from ..ai_ui import run_ai
-        run_ai(self, lambda: ai.perf_advice(rec), dlg.setText, dlg.setText)
+        run_ai(self, lambda: ai.perf_advice(rec), dlg.setText, dlg.setText, dlg.setText)
 
 
 class WorkstationCard(Card):

@@ -166,11 +166,21 @@ def ensure_ai(parent: QWidget | None) -> bool:
     return setup_ai(parent)
 
 
-def run_ai(parent: QWidget, fn, on_ok, on_err) -> None:
+def stream_bg(fn, on_text, on_ok, on_err):
+    """Run an AI call in the background; on_text(text_so_far) is called on the GUI thread while it's written."""
+    from ..core import localai
+
+    def work(progress=None, cancel=None):
+        with localai.stream_to(lambda t: progress(-1, t)):
+            return fn()
+    return run_bg(work, on_ok, on_err, (lambda v, m: on_text(m)) if on_text else None)
+
+
+def run_ai(parent: QWidget, fn, on_ok, on_err, on_text=None) -> None:
     """Runs an AI call in the background. If AI isn't available, reports why (no key is ever asked for)
     instead of showing an error."""
     prov = ai.provider()
     if not prov.available() and not setup_ai(parent):
         on_err(prov.unavailable_reason())
         return
-    run_bg(lambda progress=None, cancel=None: fn(), on_ok, on_err)
+    stream_bg(fn, on_text, on_ok, on_err)
