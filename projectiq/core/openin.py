@@ -254,6 +254,13 @@ def send_to_app(item: dict) -> str:
             raise RunError(str(exc)) from exc
         rel = Path(dst).relative_to(Path(open_ue[0]).parent / "Content")
         return f"Added to {Path(open_ue[0]).stem}: Content › {' › '.join(rel.with_suffix('').parts)}"
+    if kind == "ue_nodes":
+        import sys
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(nodelib.unreal_text(item["id"]))
+        key = "Cmd" if sys.platform == "darwin" else "Ctrl"
+        graph = (item.get("summary") or "").split(":")[0] or "matching"
+        return f"Copied — in the Unreal Editor click inside a {graph} graph and press {key}+V"
     raise RunError("This item can't be opened in an app.")
 
 

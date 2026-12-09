@@ -6,6 +6,9 @@ every Blender session (no add-on to enable, no preferences changed).
    That's how ProjectIQ times your sessions per activity. Nothing is sent anywhere.
 2. Node Library in every node editor: sidebar (N) › ProjectIQ — add saved node setups with one click, save the
    selected nodes to the library, and Ctrl+Shift+V pastes the item you copied in ProjectIQ.
+3. Ctrl+C in a node editor still copies the nodes in Blender exactly as before, and also lets you press Ctrl+V in
+   ProjectIQ's Presets & Nodes to keep them: the selection is saved as a small .blend (Node Library/Copied) and a
+   short note pointing at it goes on the system clipboard.
 """
 import json
 import os
@@ -14,7 +17,7 @@ import time
 
 import bpy  # type: ignore
 
-HELPER_VERSION = 2
+HELPER_VERSION = 3
 BEAT_SECONDS = 3.0
 WORKSPACE_TASKS = (("geometry node", "Geometry Nodes"), ("shading", "Shading"), ("uv", "UV editing"),
                    ("texture", "Texturing"), ("sculpt", "Sculpting"), ("model", "Modelling"),
@@ -507,6 +510,100 @@ class PIQ_OT_save(bpy.types.Operator):
         return {"FINISHED"}
 
 
+CLIP_MARK = "ProjectIQ Blender nodes"
+LAST_COPY = {"text": ""}
+
+
+def _copied_dir():
+    return os.path.join(data_dir(), "Node Library", "Copied")
+
+
+def _prune_copied(keep=10):
+    d = _copied_dir()
+    try:
+        files = sorted((os.path.join(d, f) for f in os.listdir(d) if f.endswith(".blend")), key=os.path.getmtime)
+    except OSError:
+        return
+    for f in files[:-keep]:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+
+def _suggest_name(tree, nodes):
+    if len(nodes) == 1:
+        n = nodes[0]
+        if getattr(n, "node_tree", None) is not None:
+            return n.node_tree.name
+        return n.label or n.name
+    owner = getattr(tree, "name", "") or "Blender"
+    return f"{owner} nodes"
+
+
+def copy_for_projectiq(tree, source=""):
+    """Save the selected nodes of tree as a node group in its own .blend, and return the clipboard text that lets
+    ProjectIQ (Ctrl+V in Presets & Nodes) keep them. The user's tree is not changed."""
+    nodes = [n for n in tree.nodes if n.select and n.bl_idname not in ("NodeGroupInput", "NodeGroupOutput")]
+    if not nodes:
+        return None
+    name = _suggest_name(tree, nodes)
+    ng = make_group_from_selection(tree, name)
+    block = ng.name                              # Blender adds .001 if this file already has a group of that name
+    try:
+        try:
+            ng.asset_mark()
+            ng.asset_data.description = "Copied in Blender with ProjectIQ"
+        except Exception:
+            pass
+        d = _copied_dir()
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, f"copied-{int(time.time() * 1000)}.blend")
+        bpy.data.libraries.write(path, {ng}, fake_user=True, path_remap="ABSOLUTE")
+    finally:
+        bpy.data.node_groups.remove(ng)
+    _prune_copied()
+    from collections import Counter
+    c = Counter((n.label or n.bl_label or n.bl_idname) for n in nodes)
+    summary = ", ".join(f"{k} ×{v}" if v > 1 else k for k, v in c.most_common(6))
+    info = {"piq": "blender-nodes", "v": 1, "file": path, "kind": tree.bl_idname, "block": block, "name": name,
+            "nodes": len(nodes), "summary": summary, "source": source or "Blender",
+            "blender": ".".join(str(x) for x in bpy.app.version)}
+    text = CLIP_MARK + " — press Ctrl+V in ProjectIQ (Presets & Nodes) to keep them\n" + json.dumps(info)
+    LAST_COPY["text"] = text
+    return text
+
+
+class PIQ_OT_copy(bpy.types.Operator):
+    """Ctrl+C: Blender's own node copy, plus ProjectIQ can paste the nodes into its library (Ctrl+V there)"""
+    bl_idname = "projectiq.copy_nodes"
+    bl_label = "Copy nodes (also for ProjectIQ)"
+    bl_options = {"REGISTER"}
+
+    @classmethod
+    def poll(cls, context):
+        sp = context.space_data
+        return sp is not None and sp.type == "NODE_EDITOR" and sp.edit_tree is not None
+
+    def execute(self, context):
+        tree = context.space_data.edit_tree
+        try:
+            res = bpy.ops.node.clipboard_copy()          # Blender's own copy, exactly as before
+        except Exception:
+            res = {"CANCELLED"}
+        try:
+            text = copy_for_projectiq(tree, bpy.data.filepath)
+        except Exception as exc:                          # never get in the way of a normal copy
+            print("ProjectIQ: couldn't prepare the copied nodes for ProjectIQ:", exc)
+            text = None
+        if text:
+            try:
+                context.window_manager.clipboard = text
+            except Exception:
+                pass
+        return {"FINISHED"} if (text or "FINISHED" in res) else {"CANCELLED"}
+
+
 class PIQ_PT_library(bpy.types.Panel):
     bl_space_type = "NODE_EDITOR"
     bl_region_type = "UI"
@@ -539,7 +636,7 @@ class PIQ_PT_library(bpy.types.Panel):
             box.label(text="Nothing saved for this editor yet", icon="INFO")
 
 
-CLASSES = (PIQ_OT_add, PIQ_OT_paste, PIQ_OT_save, PIQ_PT_library)
+CLASSES = (PIQ_OT_add, PIQ_OT_paste, PIQ_OT_save, PIQ_OT_copy, PIQ_PT_library)
 _keymaps = []
 
 
@@ -555,6 +652,12 @@ def register():
             km = kc.keymaps.new(name="Node Editor", space_type="NODE_EDITOR")
             kmi = km.keymap_items.new(PIQ_OT_paste.bl_idname, "V", "PRESS", ctrl=True, shift=True)
             _keymaps.append((km, kmi))
+            kmi = km.keymap_items.new(PIQ_OT_copy.bl_idname, "C", "PRESS", ctrl=True)
+            _keymaps.append((km, kmi))
+            if sys.platform == "darwin":                  # Cmd on a Mac
+                for op, key, shift in ((PIQ_OT_copy.bl_idname, "C", False), (PIQ_OT_paste.bl_idname, "V", True)):
+                    kmi = km.keymap_items.new(op, key, "PRESS", oskey=True, shift=shift)
+                    _keymaps.append((km, kmi))
     except Exception:
         pass
     if not bpy.app.timers.is_registered(write_beat):

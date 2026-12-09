@@ -137,6 +137,45 @@ def fusion_preview(item: dict) -> str | None:
     return str(preview_path(item))
 
 
+# ------------------------------------------------------------------ Unreal graph nodes (copied with Ctrl+C)
+def unreal_preview(item: dict) -> str | None:
+    """The copied graph, laid out where the nodes sat in Unreal (NodePosX/Y), with their connections."""
+    from PIL import Image, ImageDraw, ImageFont
+    from .nodelib import unreal_graph, unreal_nodes
+    text = Path(item["file"]).read_text(encoding="utf-8", errors="replace")
+    nodes = [n for n in unreal_nodes(text) if not n["comment"]]
+    if not nodes:
+        return None
+    W, H, bw, bh = SIZE, 180, 96, 30
+    xs, ys = [n["x"] for n in nodes], [n["y"] for n in nodes]
+    sx = (W - 20 - bw) / max(1, max(xs) - min(xs))
+    sy = (H - 40 - bh) / max(1, max(ys) - min(ys))
+    pos = {n["name"]: (10 + (n["x"] - min(xs)) * sx, 26 + (n["y"] - min(ys)) * sy) for n in nodes}
+    if len(nodes) > 1 and max(ys) == min(ys):            # all on one row: centre it
+        pos = {k: (x, (H - bh) / 2 + 8) for k, (x, _) in pos.items()}
+    im = Image.new("RGB", (W, H), (22, 24, 28))
+    d = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.truetype("arial.ttf", 11)
+    except OSError:
+        font = ImageFont.load_default()
+    d.text((10, 6), unreal_graph(text), fill=(150, 160, 185), font=font)
+    for n in nodes:
+        for to in n["links"]:
+            if to in pos and n["name"] in pos:
+                (x1, y1), (x2, y2) = pos[n["name"]], pos[to]
+                a, b = ((x1 + bw, y1 + bh / 2), (x2, y2 + bh / 2)) if x1 <= x2 else ((x2 + bw, y2 + bh / 2),
+                                                                                    (x1, y1 + bh / 2))
+                d.line([a, b], fill=(200, 200, 210), width=2)
+    for n in nodes:
+        x, y = pos[n["name"]]
+        d.rounded_rectangle([x, y, x + bw, y + bh], 6, fill=(40, 44, 54), outline=(110, 120, 140))
+        d.rounded_rectangle([x, y, x + bw, y + 9], 6, fill=(70, 110, 170))
+        d.text((x + 5, y + 12), n["title"][:15], fill=(235, 235, 240), font=font)
+    im.save(preview_path(item))
+    return str(preview_path(item))
+
+
 # ------------------------------------------------------------------ After Effects expression (value over time)
 def _wiggle(t, freq, amp, seed=1.0):
     s = 0.0
@@ -306,6 +345,8 @@ def make_preview(item: dict, cancel=None) -> str | None:
             return expression_preview(item)
         if kind == "ffx":
             return ffx_preview(item)
+        if kind == "ue_nodes":
+            return unreal_preview(item)
         if kind == "uasset":
             from .nodelib import uasset_thumbnail
             data = uasset_thumbnail(item["file"])
@@ -326,7 +367,7 @@ def describe(item: dict) -> str:
     from . import ai
     ai._need("assistant")
     text = ""
-    if item["kind"] in ("expression", "fusion"):
+    if item["kind"] in ("expression", "fusion", "ue_nodes"):
         text = Path(item["file"]).read_text(encoding="utf-8", errors="replace")[:6000]
     elif item["kind"] == "ffx":
         text = "Contains: " + ", ".join(ffx_contents(item["file"]))

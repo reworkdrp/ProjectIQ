@@ -1,0 +1,39 @@
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="MaterialGraphNode_3" ExportPath="/Script/UnrealEd.MaterialGraphNode'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_3'"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSample Name="MaterialExpressionTextureSample_0" ExportPath="/Script/Engine.MaterialExpressionTextureSample'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_3.MaterialExpressionTextureSample_0'"
+   End Object
+   Begin Object Name="MaterialExpressionTextureSample_0" ExportPath="/Script/Engine.MaterialExpressionTextureSample'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_3.MaterialExpressionTextureSample_0'"
+      MaterialExpressionEditorX=-640
+      MaterialExpressionEditorY=-80
+      MaterialExpressionGuid=6B1F1A8B4C1E9F2D7A3E5C4B9D8E7F60
+      Material="/Script/Engine.Material'/Engine/Transient.M_Rock'"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSample'MaterialExpressionTextureSample_0'"
+   NodePosX=-640
+   NodePosY=-80
+   NodeGuid=1A2B3C4D5E6F708192A3B4C5D6E7F801
+   CustomProperties Pin (PinId=11111111111111111111111111111111,PinName="RGB",Direction="EGPD_Output",PinType.PinCategory="mask",LinkedTo=(MaterialGraphNode_4 22222222222222222222222222222222,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="MaterialGraphNode_4" ExportPath="/Script/UnrealEd.MaterialGraphNode'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_4'"
+   Begin Object Class=/Script/Engine.MaterialExpressionMultiply Name="MaterialExpressionMultiply_0" ExportPath="/Script/Engine.MaterialExpressionMultiply'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_4.MaterialExpressionMultiply_0'"
+   End Object
+   Begin Object Name="MaterialExpressionMultiply_0" ExportPath="/Script/Engine.MaterialExpressionMultiply'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_4.MaterialExpressionMultiply_0'"
+      A=(Expression="/Script/Engine.MaterialExpressionTextureSample'MaterialGraphNode_3.MaterialExpressionTextureSample_0'")
+      ConstB=1.500000
+      MaterialExpressionEditorX=-320
+      MaterialExpressionEditorY=-40
+      Material="/Script/Engine.Material'/Engine/Transient.M_Rock'"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionMultiply'MaterialExpressionMultiply_0'"
+   NodePosX=-320
+   NodePosY=-40
+   NodeGuid=2A2B3C4D5E6F708192A3B4C5D6E7F802
+   CustomProperties Pin (PinId=22222222222222222222222222222222,PinName="A",PinType.PinCategory="optional",LinkedTo=(MaterialGraphNode_3 11111111111111111111111111111111,),)
+   CustomProperties Pin (PinId=33333333333333333333333333333333,PinName="Output",Direction="EGPD_Output",PinType.PinCategory="",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode_Comment Name="MaterialGraphNode_Comment_0" ExportPath="/Script/UnrealEd.MaterialGraphNode_Comment'/Engine/Transient.M_Rock:MaterialGraph_0.MaterialGraphNode_Comment_0'"
+   NodePosX=-700
+   NodePosY=-160
+   NodeWidth=600
+   NodeHeight=300
+   NodeComment="Rock tint"
+End Object

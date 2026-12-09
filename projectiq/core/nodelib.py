@@ -27,7 +27,7 @@ from .runner import RunError, blender_json
 KIND_LABEL = {"GeometryNodeTree": "Geometry Nodes", "ShaderNodeTree": "Shader group",
               "CompositorNodeTree": "Compositor group", "TextureNodeTree": "Texture group",
               "Material": "Material", "fusion": "Fusion nodes", "ffx": "After Effects preset",
-              "lut": "Colour LUT", "uasset": "Unreal asset"}
+              "lut": "Colour LUT", "uasset": "Unreal asset", "ue_nodes": "Unreal nodes"}
 LIBRARY_NAME = "ProjectIQ Node Library"
 
 
@@ -90,10 +90,12 @@ def get(item_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def _add(app: str, kind: str, name: str, file: str, source: str, nodes: int, summary: str, tags: str = "") -> int:
+def _add(app: str, kind: str, name: str, file: str, source: str, nodes: int, summary: str, tags: str = "",
+         block: str | None = None) -> int:
     cur = get_db().execute(
         "INSERT INTO node_items(app, kind, name, file, source, nodes, summary, tags, created_at, block) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?)", (app, kind, name, file, source, nodes, summary, tags, time.time(), name))
+        "VALUES(?,?,?,?,?,?,?,?,?,?)", (app, kind, name, file, source, nodes, summary, tags, time.time(),
+                                        block or name))
     if app == "blender":
         write_blender_index()
     return int(cur.lastrowid)
@@ -242,6 +244,8 @@ def import_preset_file(path: str) -> int:
         shutil.copy2(path, dst)
         return _add("aftereffects", "ffx", Path(path).stem, str(dst), path, 0, "Animation / effect preset")
     if ext in (".cube", ".3dl"):
+        if ext == ".cube" and not cube_check(Path(path).read_text(encoding="utf-8", errors="replace"))[0]:
+            raise ValueError(f"{Path(path).name} is incomplete or damaged, so Resolve couldn't use it.")
         title, kind = lut_summary(path)
         dst = _unique(library_dir() / "LUTs", safe_name(Path(path).stem), ext)
         shutil.copy2(path, dst)
@@ -672,3 +676,182 @@ def install_uasset(item_id: int, uproject: str) -> str:
     shutil.copy2(it["file"], dst)
     used(item_id)
     return str(dst)
+
+
+# ------------------------------------------------------------------ Blender: Ctrl+C in Blender → Ctrl+V in ProjectIQ
+# The ProjectIQ helper in Blender adds to Ctrl+C in every node editor: Blender copies the nodes as usual, and the
+# helper also saves them as a small .blend (Node Library/Copied) and puts this text on the system clipboard.
+BLENDER_CLIP_MARK = "ProjectIQ Blender nodes"
+
+
+def blender_clip(text: str) -> dict | None:
+    """The copied-in-Blender info, if the clipboard holds nodes copied in Blender (and their file still exists)."""
+    t = (text or "").strip()
+    if not t.startswith(BLENDER_CLIP_MARK):
+        return None
+    try:
+        info = json.loads(t[t.index("{"):])
+    except ValueError:
+        return None
+    if info.get("piq") != "blender-nodes" or not os.path.exists(info.get("file", "")):
+        return None
+    return info
+
+
+def save_blender_clip(info: dict, name: str = "") -> int:
+    """Keep nodes copied in Blender: the .blend moves into the library, named like the item."""
+    name = (name or info.get("name") or "Blender nodes").strip()
+    dst = _unique(blender_dir(), safe_name(name), ".blend")
+    shutil.copy2(info["file"], dst)
+    try:
+        os.remove(info["file"])
+    except OSError:
+        pass
+    n = int(info.get("nodes") or 0)
+    summary = info.get("summary") or f"{n} nodes, copied in Blender"
+    return _add("blender", info.get("kind") or "GeometryNodeTree", name, str(dst),
+                info.get("source") or "Blender (copied)", n, summary, block=info.get("block") or name)
+
+
+# ------------------------------------------------------------------ Unreal: Ctrl+C in a graph → Ctrl+V in ProjectIQ
+# Unreal copies graph nodes (materials, Blueprints, Niagara, MetaSounds, PCG…) as plain "T3D" text; pasting the
+# same text into a matching graph with Ctrl+V recreates them. Items are kept as .t3d text files.
+_UE_GRAPHS = (("MaterialGraphNode", "Material"), ("/Script/AnimGraph.", "Animation Blueprint"),
+              ("/Script/NiagaraEditor.", "Niagara"), ("/Script/MetasoundEditor.", "MetaSound"),
+              ("/Script/PCGEditor.", "PCG"), ("/Script/ControlRig", "Control Rig"),
+              ("/Script/BlueprintGraph.", "Blueprint"), ("/Script/UnrealEd.EdGraphNode", "Blueprint"))
+_UE_TOP = re.compile(r'^Begin Object Class=(\S+) Name="?([^"\s]+)"?.*?$(.*?)^End Object\s*$', re.M | re.S)
+
+
+def looks_like_unreal(text: str) -> bool:
+    t = (text or "").lstrip()
+    return t.startswith("Begin Object Class=") and bool(_UE_TOP.search(t))
+
+
+def unreal_nodes(text: str) -> list[dict]:
+    """Every top-level node: name, class, readable title, position and the nodes it links to."""
+    out = []
+    for m in _UE_TOP.finditer((text or "").replace("\r\n", "\n")):
+        cls, name, body = m.group(1), m.group(2), m.group(3)
+        short = cls.rsplit(".", 1)[-1]
+        inner = re.search(r"^\s+Begin Object Class=(\S+)", body, re.M)
+        title = short
+        if inner and "MaterialExpression" in inner.group(1):
+            title = inner.group(1).rsplit(".", 1)[-1].replace("MaterialExpression", "")
+        fn = re.search(r'(?:FunctionReference|MemberReference|VariableReference)=\([^)]*MemberName="([^"]+)"', body)
+        ev = re.search(r'EventReference=\([^)]*MemberName="([^"]+)"', body) or \
+            re.search(r'CustomFunctionName="([^"]+)"', body)
+        if ev:                                   # how Unreal shows it: "Event BeginPlay"
+            nm = ev.group(1)
+            title = "Event " + (nm[7:] if nm.startswith("Receive") and len(nm) > 7 else nm)
+        elif fn:
+            title = fn.group(1)
+        elif "Comment" in short:
+            c = re.search(r'NodeComment="([^"]*)"', body)
+            title = "Comment" + (f": {c.group(1)}" if c and c.group(1) else "")
+        else:
+            for pre in ("K2Node_", "NiagaraNode", "MetasoundEditorGraph", "PCGEditorGraphNode", "MaterialGraphNode_",
+                        "AnimGraphNode_"):
+                title = title.replace(pre, "") or title
+        x = int((re.search(r"NodePosX=(-?\d+)", body) or [0, 0])[1])
+        y = int((re.search(r"NodePosY=(-?\d+)", body) or [0, 0])[1])
+        links = re.findall(r"LinkedTo=\(([^)]*)\)", body)
+        to = []
+        for grp in links:
+            for ref in grp.split(","):
+                ref = ref.strip().split(" ")[0]
+                if ref and ref != name:
+                    to.append(ref)
+        out.append({"name": name, "cls": cls, "title": title, "x": x, "y": y, "links": list(dict.fromkeys(to)),
+                    "comment": "Comment" in short})
+    return out
+
+
+def unreal_graph(text: str) -> str:
+    for key, graph in _UE_GRAPHS:
+        if key in (text or ""):
+            return graph
+    return "Unreal graph"
+
+
+def unreal_summary(text: str) -> tuple[int, str]:
+    from collections import Counter
+    nodes = [n for n in unreal_nodes(text) if not n["comment"]]
+    c = Counter(n["title"] for n in nodes)
+    return len(nodes), f"{unreal_graph(text)}: " + ", ".join(f"{k} ×{v}" if v > 1 else k
+                                                            for k, v in c.most_common(6))
+
+
+def save_unreal(text: str, name: str = "", source: str = "Unreal clipboard") -> int:
+    """Store nodes copied in an Unreal graph editor (clipboard text or a .t3d file). Returns the item id."""
+    if not looks_like_unreal(text):
+        raise ValueError("That isn't Unreal nodes. In the Unreal Editor, select nodes in a material, Blueprint or "
+                         "Niagara graph, press Ctrl+C, then try again.")
+    n, summary = unreal_summary(text)
+    if not name:
+        nodes = [x for x in unreal_nodes(text) if not x["comment"]]
+        name = (nodes[0]["title"] if len(nodes) == 1 else f"{unreal_graph(text)} nodes")
+    path = _unique(library_dir() / "Unreal", safe_name(name), ".t3d")
+    path.write_text(text.strip().replace("\r\n", "\n") + "\n", encoding="utf-8")
+    return _add("unreal", "ue_nodes", name, str(path), source, n, summary)
+
+
+def unreal_text(item_id: int) -> str:
+    it = get(item_id)
+    if not it or not os.path.exists(it["file"]):
+        raise FileNotFoundError("The saved node file is missing.")
+    text = Path(it["file"]).read_text(encoding="utf-8", errors="replace")
+    used(item_id)
+    return text.replace("\n", "\r\n") if os.name == "nt" else text
+
+
+# ------------------------------------------------------------------ LUTs: Ctrl+V of a copied .cube (file or text)
+def cube_check(text: str) -> tuple[bool, str, str]:
+    """(usable, '33-point 3D LUT', title) for .cube text — usable only when every row of the table is there, so a
+    LUT that would fail in Resolve never enters the library."""
+    size3 = size1 = 0
+    title, rows = "", 0
+    for raw in (text or "").splitlines():
+        u = raw.strip()
+        if not u or u.startswith("#"):
+            continue
+        key = u.split()[0].upper()
+        if key == "TITLE":
+            title = u.split(None, 1)[1].strip().strip('"') if len(u.split(None, 1)) > 1 else ""
+        elif key == "LUT_3D_SIZE":
+            size3 = int(float(u.split()[1]))
+        elif key == "LUT_1D_SIZE":
+            size1 = int(float(u.split()[1]))
+        elif key in ("DOMAIN_MIN", "DOMAIN_MAX", "LUT_3D_INPUT_RANGE", "LUT_1D_INPUT_RANGE"):
+            continue
+        else:
+            parts = u.split()
+            try:
+                if len(parts) != 3:
+                    return False, "", title
+                [float(p) for p in parts]
+            except ValueError:
+                return False, "", title
+            rows += 1
+    if size3 and 2 <= size3 <= 256 and rows == size3 ** 3:
+        return True, f"{size3}-point 3D LUT", title
+    if size1 and 2 <= size1 <= 65536 and rows == size1:
+        return True, f"{size1}-point 1D LUT", title
+    return False, "", title
+
+
+def looks_like_cube(text: str) -> bool:
+    t = (text or "")[:4000].upper()
+    return "LUT_3D_SIZE" in t or "LUT_1D_SIZE" in t
+
+
+def save_lut_text(text: str, name: str = "", source: str = "Clipboard") -> int:
+    """Store a LUT pasted as text (.cube contents). Raises ValueError if it isn't a complete, usable LUT."""
+    ok, kind, title = cube_check(text)
+    if not ok:
+        raise ValueError("That LUT is incomplete or damaged (the number of colour rows doesn't match its size), "
+                         "so Resolve couldn't use it.")
+    name = (name or title or "Pasted LUT").strip()
+    dst = _unique(library_dir() / "LUTs", safe_name(name), ".cube")
+    dst.write_text(text.strip().replace("\r\n", "\n") + "\n", encoding="utf-8")
+    return _add("resolve", "lut", name, str(dst), source, 0, kind)

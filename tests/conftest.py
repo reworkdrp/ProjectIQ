@@ -39,6 +39,7 @@ def _project_files_exist(request, monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_validation: run the real project-file checks")
+    config.addinivalue_line("markers", "real_arch: use the computer's real processor type (no Apple Silicon stand-in)")
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +88,3 @@ def _pretend_apple_silicon(monkeypatch, request):
     from projectiq.core import paths
     monkeypatch.setattr(paths, "apple_silicon", lambda: True)
 
-
-def pytest_configure(config):
-    config.addinivalue_line("markers", "real_arch: use the computer's real processor type (no Apple Silicon stand-in)")

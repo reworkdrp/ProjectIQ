@@ -1,0 +1,14 @@
+Begin Object Class=/Script/BlueprintGraph.K2Node_Event Name="K2Node_Event_0" ExportPath="/Script/BlueprintGraph.K2Node_Event'/Game/BP_Door.BP_Door:EventGraph.K2Node_Event_0'"
+   EventReference=(MemberParent="/Script/CoreUObject.Class'/Script/Engine.Actor'",MemberName="ReceiveBeginPlay")
+   bOverrideFunction=True
+   NodePosY=-200
+   NodeGuid=AAAA0000AAAA0000AAAA0000AAAA0000
+   CustomProperties Pin (PinId=AAAA0000AAAA0000AAAA0000AAAA0001,PinName="then",Direction="EGPD_Output",PinType.PinCategory="exec",LinkedTo=(K2Node_CallFunction_0 BBBB0000BBBB0000BBBB0000BBBB0001,),)
+End Object
+Begin Object Class=/Script/BlueprintGraph.K2Node_CallFunction Name="K2Node_CallFunction_0" ExportPath="/Script/BlueprintGraph.K2Node_CallFunction'/Game/BP_Door.BP_Door:EventGraph.K2Node_CallFunction_0'"
+   FunctionReference=(MemberParent="/Script/CoreUObject.Class'/Script/Engine.KismetSystemLibrary'",MemberName="PrintString")
+   NodePosX=320
+   NodePosY=-200
+   NodeGuid=BBBB0000BBBB0000BBBB0000BBBB0000
+   CustomProperties Pin (PinId=BBBB0000BBBB0000BBBB0000BBBB0001,PinName="execute",PinType.PinCategory="exec",LinkedTo=(K2Node_Event_0 AAAA0000AAAA0000AAAA0000AAAA0001,),)
+End Object

@@ -68,4 +68,27 @@ print("RAMP", r2.interpolation, [(round(e.position, 2), tuple(round(x, 2) for x 
       [tuple(round(x, 2) for x in p.location) for p in c2.points])
 print("MAT", sorted(n.bl_idname for n in g2.nodes), [(i.in_out, i.socket_type) for i in g2.interface.items_tree if i.item_type == "SOCKET"],
       round(next(n for n in g2.nodes if n.bl_idname == "ShaderNodeTexNoise").inputs["Scale"].default_value, 2), len(g2.links))
+# Ctrl+C in a node editor: Blender's own copy still works, and ProjectIQ gets a .blend + a clipboard note
+area.ui_type = "GeometryNodeTree"; area.spaces.active.node_tree = tree
+for n in tree.nodes: n.select = n in (tr, sub)
+nb = len(tree.nodes)
+links_b = sorted((l.from_node.name, l.to_node.name) for l in tree.links)
+groups_before = {g.name for g in bpy.data.node_groups}
+with bpy.context.temp_override(window=win, area=area, region=region, space_data=area.spaces.active):
+    rc = bpy.ops.projectiq.copy_nodes("EXEC_DEFAULT")
+    same = nb == len(tree.nodes) and links_b == sorted((l.from_node.name, l.to_node.name) for l in tree.links)
+    native = bpy.ops.node.clipboard_paste()
+txt = h.LAST_COPY["text"]
+info = json.loads(txt[txt.index("{"):])
+with bpy.data.libraries.load(info["file"]) as (src, dst):
+    names = list(src.node_groups)
+leftover = [g.name for g in bpy.data.node_groups if g.name not in groups_before]
+print("COPY", sorted(rc), sorted(native), "pasted", len(tree.nodes) - nb, info["kind"], info["nodes"],
+      "in_file", info["block"] in names, "exists", os.path.exists(info["file"]), "tree_unchanged", same,
+      "leftover", leftover, "mark", txt.startswith("ProjectIQ Blender nodes"))
+import base64; print("CLIPTEXT " + base64.b64encode(txt.encode("utf-8")).decode())
+kc = bpy.context.window_manager.keyconfigs.addon
+km = kc.keymaps.get("Node Editor") if kc else None
+print("COPYKEY", [(k.type, k.ctrl, k.oskey) for k in km.keymap_items if k.idname == "projectiq.copy_nodes"] if km
+      else None)
 sys.stdout.flush(); os._exit(0)

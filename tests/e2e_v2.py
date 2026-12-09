@@ -262,7 +262,22 @@ assert "ALL OK" in oi.stdout, oi.stdout[-3000:] + oi.stderr[-2000:]
 sv = subprocess.run([blender, "-b", "--factory-startup", "--python",
                      str(Path(__file__).parent / "blender_checks" / "save_nodes.py")],
                     capture_output=True, text=True, timeout=600, env=dict(os.environ, PIQ_HELPER=str(helper)))
-sl = {ln.split(" ", 1)[0]: ln for ln in sv.stdout.splitlines() if ln.startswith(("SAVE ", "MAT ", "RAMP "))}
+sl = {ln.split(" ", 1)[0]: ln for ln in sv.stdout.splitlines() if ln.startswith(("SAVE ", "MAT ", "RAMP ", "COPY ",
+                                                                                  "CLIPTEXT ", "COPYKEY "))}
+# Ctrl+C in Blender → Ctrl+V in ProjectIQ: Blender's own paste still works, the tree is untouched, and the copied
+# nodes go into the library as a real node group (checked by reading the saved .blend with Blender)
+assert "['FINISHED'] ['FINISHED'] pasted 2 GeometryNodeTree 2 in_file True exists True tree_unchanged True " \
+       "leftover [] mark True" in sl.get("COPY", ""), sv.stdout[-3000:]
+import base64  # noqa: E402
+clip_text = base64.b64decode(sl["CLIPTEXT"][len("CLIPTEXT "):]).decode("utf-8")
+clip = nodelib.blender_clip(clip_text)
+assert clip is not None, clip_text
+cid = nodelib.save_blender_clip(clip, "Copied stretch")
+citem = nodelib.get(cid)
+found = nodelib.list_blend(citem["file"])
+assert any(f["name"] == citem["block"] and f["kind"] == "GeometryNodeTree" for f in found), found
+out["copy_from_blender"] = {"copy": sl["COPY"], "key": sl.get("COPYKEY"), "saved": citem["name"],
+                            "group": citem["block"]}
 assert "same_result True" in sl.get("SAVE", "") and "tree_unchanged True" in sl.get("SAVE", ""), sv.stdout[-3000:]
 assert "('OUTPUT', 'NodeSocketGeometry'), ('INPUT', 'NodeSocketGeometry')" in sl["SAVE"], sl
 assert "(0.6, (0.0, 0.5, 1.0, 1.0))" in sl.get("RAMP", "") and "(0.3, 0.7)" in sl["RAMP"], sl

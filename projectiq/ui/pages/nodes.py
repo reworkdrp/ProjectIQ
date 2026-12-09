@@ -3,10 +3,11 @@ any project."""
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QDrag
+from PySide6.QtGui import QDesktopServices, QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QFrame, QLabel, QDialog, QDialogButtonBox, QFileDialog, QInputDialog,
                                QLineEdit, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
@@ -20,9 +21,10 @@ from ..widgets import (Card, ClickCard, FlowGrid, IconBadge, Pill, ago, button, 
 
 KIND_ICON = {"GeometryNodeTree": "nodes", "ShaderNodeTree": "sphere", "CompositorNodeTree": "image",
              "TextureNodeTree": "layers", "Material": "sphere", "fusion": "resolve", "ffx": "aftereffects",
-             "lut": "palette", "expression": "code", "uasset": "unreal"}
+             "lut": "palette", "expression": "code", "uasset": "unreal", "ue_nodes": "unreal"}
 APP_NAME = {"blender": "Blender", "fusion": "DaVinci Resolve", "resolve": "DaVinci Resolve",
             "aftereffects": "After Effects", "unreal": "Unreal Engine"}
+MOD = "Cmd" if sys.platform == "darwin" else "Ctrl"      # the copy / paste key on this computer
 TIPS = {"blender": "Drag into Blender (then choose Append), or add the library to Blender's Asset Browser and drag "
                    "from there",
         "fusion": "Drag onto the Fusion page's Node Editor in DaVinci Resolve, or Copy and press Ctrl+V there",
@@ -30,9 +32,18 @@ TIPS = {"blender": "Drag into Blender (then choose Append), or add the library t
                "layer",
         "lut": "Press “Add to Resolve”, then in Resolve's Color page drag it from the LUTs panel › ProjectIQ onto a "
                "node (after LUTs › Update Lists)",
-        "expression": "Copy, then in After Effects Alt+click a property's stopwatch and paste (Ctrl+V)"}
+        "expression": "Copy, then in After Effects Alt+click a property's stopwatch and paste (Ctrl+V)",
+        "ue_nodes": f"Copy, then click inside a matching graph in the Unreal Editor (material, Blueprint, Niagara…) "
+                    f"and press {MOD}+V"}
 BLENDER_TIP = ("Copy, then in any Blender node editor press Ctrl+Shift+V — it follows your mouse, click to place. "
                "Or use the ProjectIQ tab in the node editor's sidebar (N).")
+
+
+def _read_text(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def drag_mime(item: dict) -> QMimeData:
@@ -58,13 +69,14 @@ class DropZone(QFrame):
         t = label("Drop presets and node setups here", "H3")
         t.setAlignment(Qt.AlignCenter)
         lay.addWidget(t)
-        f = label(".blend  ·  .setting / .comp (Fusion)  ·  .cube / .3dl (LUT)  ·  .ffx (After Effects)  ·  .txt / "
-                  ".jsx (expressions)", "Faint")
+        f = label(f"Or copy nodes in Blender, Fusion or Unreal and press {MOD}+V here   ·   .blend  ·  .setting / "
+                  ".comp  ·  .cube / .3dl  ·  .ffx  ·  .t3d  ·  .txt / .jsx", "Faint", wrap=True)
         f.setAlignment(Qt.AlignCenter)
         lay.addWidget(f)
         lay.addLayout(hbox(None, button("Choose files…", "Primary", "folder", on_click=page.import_settings),
-                           button("Paste from clipboard", None, "copy", tip="Fusion nodes (Ctrl+C in Fusion) or an "
-                                                                          "After Effects expression",
+                           button(f"Paste ({MOD}+V)", None, "copy", tip="Nodes copied in Blender, Fusion or Unreal "
+                                                                       f"({MOD}+C there), or an After Effects "
+                                                                       "expression",
                                   on_click=page.paste_any), None, spacing=8))
         self._style()
 
@@ -104,7 +116,7 @@ class NodeCard(Card):
         blender = item["app"] == "blender"
         kind = item["kind"]
         app_key = "aftereffects" if kind in ("ffx", "expression") else \
-            ("blender" if blender else "unreal" if kind == "uasset" else "resolve")
+            ("blender" if blender else "unreal" if kind in ("uasset", "ue_nodes") else "resolve")
         color = APP_COLORS.get(app_key, C["accent"])
         self.setCursor(Qt.OpenHandCursor)
         self.setToolTip(BLENDER_TIP if blender else TIPS.get(kind, TIPS["fusion"]))
@@ -173,6 +185,12 @@ class NodeCard(Card):
                 actions.addWidget(button("Open source project", "Primary", "unreal",
                                          tip="Opens the project it came from, so you can Migrate it with everything "
                                              "it uses", on_click=lambda: page.open_source(proj)))
+            actions.addStretch(1)
+            self.lay.addLayout(actions)
+            return
+        if kind == "ue_nodes":
+            actions.addWidget(button("Copy for Unreal", "Primary", "copy", tip=TIPS["ue_nodes"],
+                                     on_click=lambda: page.copy_unreal(item)))
             actions.addStretch(1)
             self.lay.addLayout(actions)
             return
@@ -264,6 +282,8 @@ class NodeCard(Card):
         m.addAction("Tags…", lambda: self.page.tags(self.item))
         if self.item["app"] == "fusion":
             m.addAction("Copy nodes (paste in Fusion with Ctrl+V)", self._copy)
+        if self.item["kind"] == "ue_nodes":
+            m.addAction(f"Copy nodes (paste in Unreal with {MOD}+V)", lambda: self.page.copy_unreal(self.item))
             m.addAction("Add to Fusion's Macros menu", lambda: self.page.to_macros(self.item))
         m.addAction("Show file", self._show)
         m.addAction("Save a copy to…", lambda: self.page.save_copy(self.item))
@@ -346,16 +366,18 @@ class NodesPage(QWidget):
         tiles.setSpacing(12)
         for n, (app_key, title, sub, acts) in enumerate((
                 ("blender", "Blender", "Node groups, Geometry Nodes, materials",
-                 (("Open project", "blender", self.from_open_blender),
+                 (("Paste nodes", "blender", self.paste_blender),
+                  ("Open project", "folder", self.from_open_blender),
                   ("Choose .blend", "file", self.from_blend_file))),
                 ("resolve", "DaVinci Resolve", "Fusion nodes, LUTs",
-                 (("Paste nodes", "resolve", self.paste_fusion),
+                 (("Paste nodes / LUT", "resolve", self.paste_any),
                   ("Import file", "file", self.import_settings))),
                 ("aftereffects", "After Effects", "Animation presets, expressions",
                  (("My presets", "aftereffects", self.import_ae_presets),
                   ("Expression", "code", self.new_expression))),
-                ("unreal", "Unreal Engine", "Materials, Niagara, Blueprints (.uasset)",
-                 (("Open project", "unreal", self.from_open_unreal),
+                ("unreal", "Unreal Engine", "Material, Blueprint & Niagara nodes, assets",
+                 (("Paste nodes", "unreal", self.paste_unreal),
+                  ("Open project", "folder", self.from_open_unreal),
                   ("Choose .uasset", "file", self.from_uasset_files))))):
             t = Card(padding=14, spacing=10)
             plus = button("", "PlusAdd", "plus", C["accent"], tip=f"Add from {title}")
@@ -372,12 +394,15 @@ class NodesPage(QWidget):
             tiles.addWidget(t, n // 2, n % 2)
         addc.lay.addLayout(tiles)
         steps = hbox(spacing=14)
-        for n, (head, txt) in enumerate((("Save", "Press + on an app above"),
+        for n, (head, txt) in enumerate((("Save", f"Select nodes in Blender, Fusion or Unreal (or LUT files in "
+                                                  f"{'Finder' if sys.platform == 'darwin' else 'File Explorer'}), "
+                                                  f"press {MOD}+C, then {MOD}+V here — or press + on an app above"),
                                          ("Open in", "Each card opens its setup in the app"),
-                                         ("Or by hand", "Blender — Copy, then Ctrl+Shift+V\n"
-                                                         "Fusion — Copy, then Ctrl+V\n"
-                                                         "After Effects — Copy, Alt-click the stopwatch, Ctrl+V\n"
-                                                         "Unreal — Show file, copy into Content (or Migrate)")), start=1):
+                                         ("Or by hand", f"Blender — Copy, then {MOD}+Shift+V\n"
+                                                         f"Fusion — Copy, then {MOD}+V\n"
+                                                         f"After Effects — Copy, Alt-click the stopwatch, {MOD}+V\n"
+                                                         f"Unreal — Copy, then {MOD}+V in the graph "
+                                                         "(assets: Show file › Content)")), start=1):
             num = label(str(n), "H3")
             num.setAlignment(Qt.AlignCenter)
             num.setFixedSize(24, 24)
@@ -423,6 +448,10 @@ class NodesPage(QWidget):
         body.addStretch(1)
         self._asset_row()
         self.setAcceptDrops(True)
+        # Ctrl+V (Cmd+V on a Mac) anywhere on this page keeps what you copied in Blender, Fusion or Unreal;
+        # typing in the search box still pastes text there
+        self._paste_sc = QShortcut(QKeySequence.Paste, self, activated=lambda: self.paste_any())
+        self._paste_sc.setContext(Qt.WidgetWithChildrenShortcut)
         state.nodes_changed.connect(self.reload)
         self.reload()
 
@@ -580,10 +609,29 @@ class NodesPage(QWidget):
     def paste_any(self, text: str | None = None):
         """Clipboard (or dropped text): Fusion nodes go in as Fusion items, anything else is offered as an
         After Effects expression."""
-        text = text if isinstance(text, str) else QApplication.clipboard().text()
+        if not isinstance(text, str):
+            md = QApplication.clipboard().mimeData()
+            files = [u.toLocalFile() for u in md.urls() if u.isLocalFile()] if md is not None and md.hasUrls() \
+                else []
+            files = [f for f in files if os.path.isfile(f)]
+            if files:                            # files copied in Explorer / Finder (LUTs, presets, .blend…)
+                self.import_files(files)
+                return
+            text = QApplication.clipboard().text()
         if not text.strip():
-            QMessageBox.information(self, "Presets & Nodes", "The clipboard is empty. Copy nodes in Fusion (Ctrl+C) "
-                                                             "or an expression in After Effects first.")
+            QMessageBox.information(self, "Presets & Nodes", f"The clipboard is empty. Select nodes in Blender, "
+                                    f"Fusion or Unreal and press {MOD}+C there — or copy LUT / preset files in "
+                                    f"{'Finder' if sys.platform == 'darwin' else 'File Explorer'}, or an After "
+                                    f"Effects expression — then press {MOD}+V here.")
+            return
+        if text.lstrip().startswith(nodelib.BLENDER_CLIP_MARK):
+            self.paste_blender(text)
+            return
+        if nodelib.looks_like_unreal(text):
+            self.paste_unreal(text)
+            return
+        if nodelib.looks_like_cube(text):
+            self.paste_lut(text)
             return
         if nodelib.looks_like_fusion(text):
             name, ok = QInputDialog.getText(self, "Fusion nodes", "Name:", text="Fusion nodes")
@@ -814,11 +862,82 @@ class NodesPage(QWidget):
         self.reload()
         state.toast.emit("Fusion nodes saved to your Node Library.", "good")
 
+    # ------------------------------------------------------------------ LUT pasted as text (.cube contents)
+    def paste_lut(self, text: str):
+        ok_lut, kind, title = nodelib.cube_check(text)
+        if not ok_lut:
+            QMessageBox.warning(self, "Paste LUT", "That LUT is incomplete or damaged (the number of colour rows "
+                                "doesn't match its size), so Resolve couldn't use it. Copy the whole .cube file.")
+            return
+        name, ok = QInputDialog.getText(self, "Paste LUT", f"Name for this {kind}:", text=title or "My LUT")
+        if not ok:
+            return
+        nodelib.save_lut_text(text, name.strip() or title or "My LUT")
+        self.reload()
+        state.toast.emit("LUT saved — press “Add to Resolve” on its card to use it in the Color page.", "good")
+
+    # ------------------------------------------------------------------ Blender: Ctrl+C in Blender, Ctrl+V here
+    def paste_blender(self, text: str | None = None):
+        text = text if isinstance(text, str) else QApplication.clipboard().text()
+        info = nodelib.blender_clip(text)
+        if info is None:
+            if (text or "").lstrip().startswith(nodelib.BLENDER_CLIP_MARK):
+                msg = ("Those nodes were copied in Blender, but their saved copy is gone. Select them in Blender and "
+                       f"press {MOD}+C again.")
+            else:
+                msg = (f"Nothing copied in Blender yet.\n\nIn any Blender node editor (Geometry Nodes, Shader, "
+                       f"Compositor), select the nodes and press {MOD}+C, then press {MOD}+V here.\n\nThis uses "
+                       "ProjectIQ's helper in Blender, which ProjectIQ adds by itself (Settings › Connected apps) — "
+                       "restart Blender once after it's added.")
+            QMessageBox.information(self, "Paste from Blender", msg)
+            return
+        n = int(info.get("nodes") or 0)
+        name, ok = QInputDialog.getText(self, "Paste from Blender", f"Name for these {n} node(s):",
+                                        text=info.get("name") or "Blender nodes")
+        if not ok:
+            return
+        try:
+            nodelib.save_blender_clip(info, name.strip() or info.get("name") or "Blender nodes")
+        except OSError as exc:
+            QMessageBox.warning(self, "Paste from Blender", f"Couldn't save the nodes: {exc}")
+            return
+        self.reload()
+        state.toast.emit("Blender nodes saved to your library — making a preview.", "good")
+
+    # ------------------------------------------------------------------ Unreal: Ctrl+C in a graph, Ctrl+V here
+    def paste_unreal(self, text: str | None = None):
+        text = text if isinstance(text, str) else QApplication.clipboard().text()
+        if not nodelib.looks_like_unreal(text):
+            QMessageBox.information(self, "Paste from Unreal",
+                                    "The clipboard doesn't hold Unreal nodes.\n\nIn the Unreal Editor, open a "
+                                    "material, Blueprint, Niagara or MetaSound graph, select the nodes, press "
+                                    f"{MOD}+C, then press {MOD}+V here.\n\nWhole assets (.uasset) are added with "
+                                    "“Choose .uasset”.")
+            return
+        n, _ = nodelib.unreal_summary(text)
+        nodes = [x for x in nodelib.unreal_nodes(text) if not x["comment"]]
+        suggested = nodes[0]["title"] if len(nodes) == 1 else f"{nodelib.unreal_graph(text)} nodes"
+        name, ok = QInputDialog.getText(self, "Paste from Unreal", f"Name for these {n} node(s):", text=suggested)
+        if not ok:
+            return
+        nodelib.save_unreal(text, name.strip() or suggested)
+        self.reload()
+        state.toast.emit("Unreal nodes saved to your library.", "good")
+
+    def copy_unreal(self, item: dict):
+        try:
+            QApplication.clipboard().setText(nodelib.unreal_text(item["id"]))
+        except FileNotFoundError as exc:
+            QMessageBox.warning(self, "Copy", str(exc))
+            return
+        graph = (item.get("summary") or "").split(":")[0] or "matching"
+        state.toast.emit(f"Copied. In Unreal, click inside a {graph} graph and press {MOD}+V.", "good")
+
     def import_settings(self):
         files, _ = QFileDialog.getOpenFileNames(
             self, "Import presets", str(Path.home()),
-            "Presets & node setups (*.blend *.setting *.comp *.ffx *.cube *.3dl *.txt *.jsx *.js *.uasset);;"
-            "Blender (*.blend);;Unreal assets (*.uasset);;"
+            "Presets & node setups (*.blend *.setting *.comp *.ffx *.cube *.3dl *.txt *.jsx *.js *.uasset *.t3d);;"
+            "Blender (*.blend);;Unreal assets (*.uasset);;Unreal nodes (*.t3d);;"
             "Fusion (*.setting *.comp);;After Effects presets (*.ffx);;LUTs (*.cube *.3dl);;Expressions (*.txt *.jsx *.js)")
         self.import_files(files)
 
@@ -827,6 +946,14 @@ class NodesPage(QWidget):
         for f in files:
             if f.lower().endswith(".blend"):
                 self.save_from_blend(f)
+                continue
+            if f.lower().endswith(".t3d") or (f.lower().endswith(".txt") and
+                                               nodelib.looks_like_unreal(_read_text(f))):
+                try:
+                    nodelib.save_unreal(_read_text(f), Path(f).stem, source=f)
+                    ok += 1
+                except ValueError:
+                    bad.append(Path(f).name)
                 continue
             if f.lower().endswith((".txt", ".jsx", ".js")):
                 try:
