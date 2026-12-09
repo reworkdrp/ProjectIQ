@@ -210,7 +210,7 @@ def test_looks_math_luts_and_ai_parsing(tmp_path):
     assert Image.open(sheet).size[0] == 160 * 4
 
 
-def test_ai_looks_are_pro_and_use_the_relay_feature(fresh_db, tmp_path, monkeypatch):
+def test_ai_looks_are_pro_and_ask_for_json(fresh_db, tmp_path, monkeypatch):
     from projectiq.core import ai, looks as L
     from projectiq.core.licensing import ProRequired
     seen = {}
@@ -221,7 +221,7 @@ def test_ai_looks_are_pro_and_use_the_relay_feature(fresh_db, tmp_path, monkeypa
         def available(self):
             return True
 
-        def chat(self, system, messages, images=None, max_tokens=0):
+        def chat(self, system, messages, images=None, max_tokens=0, json_mode=False):
             seen["feature"] = ai._feature.name
             return '{"looks":[{"name":"A","slope":[1,1,1],"offset":[0,0,0],"power":[1,1,1],"sat":1}]}'
     monkeypatch.setattr(ai, "provider", lambda *a: P())

@@ -114,7 +114,8 @@ C.update({"accent": GRADIENTS[DEFAULT_ACCENT][0], "accent2": GRADIENTS[DEFAULT_A
           "accent3": GRADIENTS[DEFAULT_ACCENT][2], "rim": GRADIENTS[DEFAULT_ACCENT][3]})
 set_mode(DEFAULT_MODE)
 
-FONT = "Segoe UI Variable Text" if sys.platform == "win32" else "Inter"
+FONT = "Segoe UI Variable Text" if sys.platform == "win32" else ".AppleSystemUIFont" if sys.platform == "darwin" \
+    else "Inter"
 FONT_FALLBACK = "Segoe UI"
 MONO = "Cascadia Mono" if sys.platform == "win32" else "JetBrains Mono"
 

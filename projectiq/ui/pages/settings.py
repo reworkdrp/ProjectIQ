@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import ssl
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -315,8 +316,17 @@ class SettingsPage(QWidget):
         self.show_section("apps")
 
     def _locate(self, key):
-        filt = "Applications (*.exe)" if os.name == "nt" else "All files (*)"
-        f, _ = QFileDialog.getOpenFileName(self, f"Locate {APP_LABELS[key]}", "C:/Program Files" if os.name == "nt" else "/", filt)
+        filt = "Applications (*.exe)" if os.name == "nt" else "Applications (*.app);;All files (*)"
+        start = "C:/Program Files" if os.name == "nt" else "/Applications" if sys.platform == "darwin" else "/"
+        f, _ = QFileDialog.getOpenFileName(self, f"Locate {APP_LABELS[key]}", start, filt)
+        if f and sys.platform == "darwin" and f.endswith(".app"):      # a Mac app is a folder: use its program
+            import plistlib
+            try:
+                with open(Path(f) / "Contents" / "Info.plist", "rb") as fh:
+                    exe = plistlib.load(fh).get("CFBundleExecutable")
+                f = str(Path(f) / "Contents" / "MacOS" / exe) if exe else f
+            except (OSError, Exception):
+                pass
         if f:
             set_app_path(key, f)
             state.apps_changed.emit()
@@ -638,28 +648,43 @@ class SettingsPage(QWidget):
     def _s_ai(self):
         db = get_db()
         from ...core.credentials import get_secret, set_secret
-        self._title("AI", "ProjectIQ AI — built in, no key needed")
-        relay = ai.RelayProvider()
+        self._title("AI", "ProjectIQ AI — runs on this computer, no account or key")
+        from ...core import localai
+        st = localai.status()
         c = Card(padding=20)
-        c.lay.addLayout(card_header("ProjectIQ AI", "Runs through the ProjectIQ service. Nobody types or pastes a key."))
-        if relay.available():
+        c.lay.addLayout(card_header("ProjectIQ AI", "An open AI model running on this computer (Qwen3-VL, Apache-2.0)"))
+        if st["installed"]:
+            where = "the processor" if st["cpu_only"] else "the graphics card when it has room, otherwise the processor"
             c.lay.addWidget(label("● Ready", "H3"))
-            c.lay.addWidget(label("Free: performance advice and palette mood. Pro: Assistant (with image creation), "
-                                  "Colour Assistant, AI Analysis, Scene Doctor, AI Enhance and expression fixes.",
-                                  "Faint", wrap=True))
+            c.lay.addWidget(label(f"Uses {where}. It starts when an AI feature needs it, steps aside while ProjectIQ "
+                                  "renders, and closes itself after 10 minutes unused.", "Faint", wrap=True))
+
+            def remove():
+                if QMessageBox.question(self, "ProjectIQ AI", "Remove ProjectIQ AI from this computer? It frees about "
+                                        f"{st['size'] / 1e9:.1f} GB; it downloads again the next time you use an AI "
+                                        "feature.") == QMessageBox.Yes:
+                    localai.remove()
+                    self.show_section("ai")
+            c.lay.addLayout(hbox(None, button("Remove from this computer", "Ghost", "trash", on_click=remove),
+                                 spacing=8))
         else:
             c.lay.addWidget(label(ai.not_connected_text(), "Muted", wrap=True))
+
+            def setup():
+                from ..ai_ui import setup_ai
+                if setup_ai(self):
+                    self.show_section("ai")
+            c.lay.addLayout(hbox(button("Download and set up", "Primary", "download", on_click=setup), None,
+                                 spacing=8))
+        c.lay.addWidget(label("Free: performance advice and palette mood. Pro: Assistant, Colour Assistant, AI "
+                              "Analysis, Scene Doctor, AI Enhance and expression fixes.", "Faint", wrap=True))
         self.body.addWidget(c)
 
         c3 = Card(padding=20)
         c3.lay.addLayout(card_header("Privacy"))
-        ask = QCheckBox("Show me exactly what will be sent and ask before every AI request")
-        ask.setChecked(db.get_setting("ai.ask_before_sending", True))
-        ask.toggled.connect(lambda v: db.set_setting("ai.ask_before_sending", v))
-        c3.lay.addWidget(ask)
-        c3.lay.addWidget(label("Only the analysis summary (file names, statistics and findings, but not folder paths) "
-                               "and any image you choose are sent, and only when you start an AI action. Nothing is "
-                               "sent in the background.", "Faint", wrap=True))
+        c3.lay.addWidget(label("Everything ProjectIQ AI reads — project summaries, renders, screenshots, your "
+                               "questions — stays on this computer. Nothing is sent over the internet; the only "
+                               "download is the one-time setup.", "Faint", wrap=True))
         self.body.addWidget(c3)
 
     # ------------------------------------------------------------------ account

@@ -209,5 +209,6 @@ def ai_looks(frames: list[str], stats: list[dict], app: str, direction: str = ""
     payload = {"app": app, "direction": direction or "make it look its best", "frames": stats[:6]}
     text = ai.provider().chat(LOOK_SYSTEM.format(n=n),
                               [{"role": "user", "content": "Frames (JSON):\n" + ai.fit(payload)}],
-                              images=[f for f in frames if f and Path(f).exists()][:4] or None, max_tokens=1600)
+                              images=[f for f in frames if f and Path(f).exists()][:3] or None, max_tokens=1600,
+                              json_mode=True)
     return parse_ai_looks(text)

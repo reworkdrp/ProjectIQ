@@ -42,6 +42,10 @@ def _cpu_name() -> str:
             return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         except OSError:
             pass
+    if sys.platform == "darwin":
+        name = _run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]).strip()
+        if name:
+            return name
     if Path("/proc/cpuinfo").exists():
         for line in Path("/proc/cpuinfo").read_text(errors="ignore").splitlines():
             if line.lower().startswith("model name"):
@@ -109,6 +113,8 @@ def _gpus() -> list[dict]:
                              "vendor": vendor, "driver": "", "cuda": vendor == "NVIDIA"})
         except OSError:
             pass
+    elif sys.platform == "darwin":
+        gpus += _mac_gpus()
     elif not gpus and shutil.which("lspci"):
         for line in _run(["lspci"]).splitlines():
             if "VGA" in line or "3D controller" in line:
@@ -117,12 +123,55 @@ def _gpus() -> list[dict]:
     return gpus
 
 
+def _mac_gpus() -> list[dict]:
+    """macOS graphics. Apple Silicon shares memory with the CPU (unified memory): Metal lets the GPU use about
+    three quarters of it, so that is reported as its VRAM. Intel Macs report their GPUs' own VRAM."""
+    try:
+        data = json.loads(_run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"], timeout=20) or "{}")
+    except ValueError:
+        return []
+    out = []
+    ram = psutil.virtual_memory().total / GB if psutil else 0
+    for g in data.get("SPDisplaysDataType", []):
+        name = str(g.get("sppci_model") or g.get("_name") or "GPU")
+        vendor_raw = str(g.get("spdisplays_vendor") or g.get("sppci_vendor") or "").lower()
+        apple = "apple" in vendor_raw or name.startswith("Apple")
+        vram = 0.0
+        for k in ("spdisplays_vram", "spdisplays_vram_shared", "_spdisplays_vram"):
+            v = str(g.get(k) or "")
+            if v:
+                num = float("".join(ch for ch in v.split()[0] if ch.isdigit() or ch == ".") or 0)
+                vram = num if "GB" in v.upper() else num / 1024
+                break
+        if apple:
+            vram = round(ram * 0.75, 1)
+        vendor = ("Apple" if apple else "AMD" if ("amd" in vendor_raw or "radeon" in name.lower())
+                  else "Intel" if "intel" in vendor_raw or "intel" in name.lower() else "NVIDIA"
+                  if "nvidia" in vendor_raw else "Other")
+        out.append({"name": name, "vram_gb": round(vram, 1), "vendor": vendor, "driver": "", "cuda": False,
+                    "metal": True, "unified": apple, "cores": g.get("sppci_cores")})
+    return out
+
+
 _PS_DISKS = (
     "$ErrorActionPreference='SilentlyContinue';"
     "$d=@{}; Get-PhysicalDisk | ForEach-Object { $d[[string]$_.DeviceId]=@{m=[string]$_.MediaType;b=[string]$_.BusType} };"
     "Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object {"
     " $x=$d[[string]$_.DiskNumber]; [pscustomobject]@{l=[string]$_.DriveLetter;m=$x.m;b=$x.b} } | ConvertTo-Json -Compress"
 )
+
+
+def _mac_disk_kind(mount: str) -> dict | None:
+    out = _run(["/usr/sbin/diskutil", "info", mount], timeout=8)
+    if not out:
+        return None
+    info = {k.strip(): v.strip() for k, _, v in (ln.partition(":") for ln in out.splitlines()) if v}
+    solid = info.get("Solid State", "").lower()
+    proto = info.get("Protocol", "") or "Unknown"
+    media = "SSD" if solid == "yes" else "HDD" if solid == "no" else "Unknown"
+    bus = "USB" if "usb" in proto.lower() else "NVMe" if "pci" in proto.lower() or "apple fabric" in proto.lower() \
+        else proto
+    return {"media_type": media, "bus": bus}
 
 
 def _disk_kinds() -> dict:
@@ -158,7 +207,11 @@ def _storage() -> list[dict]:
             continue
         entry = {"mount": part.mountpoint, "fs": part.fstype,
                  "total_gb": round(u.total / GB, 1), "free_gb": round(u.free / GB, 1)}
-        k = kinds.get(part.mountpoint[:1].upper()) if sys.platform == "win32" else None
+        if sys.platform == "darwin" and (part.mountpoint.startswith("/System/Volumes/") and
+                                         part.mountpoint != "/System/Volumes/Data"):
+            continue                                   # macOS system sub-volumes: not separate drives
+        k = kinds.get(part.mountpoint[:1].upper()) if sys.platform == "win32" else \
+            _mac_disk_kind(part.mountpoint) if sys.platform == "darwin" else None
         if k:
             entry.update(k)
         drives.append(entry)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sys
 import time
 
 from .db import get_db
@@ -68,10 +69,20 @@ def verify_key(key: str) -> dict | None:
         return None
 
 
+_MAC_MARKER = os.path.expanduser("~/Library/Preferences/com.projectiq.app.plist")
+
+
 def _trial_marker_get() -> float | None:
     """Trial start, also kept in the Windows registry so deleting ProjectIQ's data doesn't restart the trial."""
     if os.environ.get("PROJECTIQ_TEST"):
         return None
+    if sys.platform == "darwin":
+        try:
+            import plistlib
+            with open(_MAC_MARKER, "rb") as f:
+                return float(plistlib.load(f)["TrialStarted"])
+        except Exception:
+            return None
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ProjectIQ") as k:
@@ -82,6 +93,15 @@ def _trial_marker_get() -> float | None:
 
 def _trial_marker_set(t: float) -> None:
     if os.environ.get("PROJECTIQ_TEST"):
+        return
+    if sys.platform == "darwin":
+        try:
+            import plistlib
+            os.makedirs(os.path.dirname(_MAC_MARKER), exist_ok=True)
+            with open(_MAC_MARKER, "wb") as f:
+                plistlib.dump({"TrialStarted": repr(t)}, f)
+        except Exception:
+            pass
         return
     try:
         import winreg

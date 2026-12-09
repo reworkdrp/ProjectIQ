@@ -185,8 +185,8 @@ def _ae_run(kind: str, file: str = "", code: str = "", timeout: float = 30.0) ->
     script = td / "apply.jsx"
     script.write_text(AE_APPLY % {"out": json.dumps(str(out)), "kind": json.dumps(kind), "file": json.dumps(file),
                                   "code": json.dumps(code)}, encoding="utf-8")
-    subprocess.Popen([exe, "-r", str(script)], creationflags=_NO_WINDOW, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL)
+    from .ae_live import run_script
+    run_script(exe, script)
     t0 = time.time()
     while time.time() - t0 < timeout:
         if out.exists() and out.stat().st_size:

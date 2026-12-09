@@ -1,5 +1,6 @@
-"""ProjectIQ helper for the Unreal Editor. ProjectIQ adds this folder to UE_PYTHONPATH, and the editor runs every
-init_unreal.py it finds there at startup (needs the Python Editor Script Plugin enabled in the project — ProjectIQ switches it on).
+"""ProjectIQ helper for the Unreal Editor. ProjectIQ installs it as projectiq_ue_helper.py in the user's
+Documents/UnrealEngine/Python folder, which the editor puts on its Python path, and an init_unreal.py there imports
+it at startup (needs the Python Editor Script Plugin enabled in the project — ProjectIQ switches it on).
 
 Every few seconds it writes a tiny status file for ProjectIQ — the open project and what you're doing (level
 design, materials, Blueprints, Niagara, Sequencer, play testing, rendering…) — to
@@ -8,6 +9,7 @@ It never changes your project.
 """
 import json
 import os
+import sys
 import time
 
 import unreal  # type: ignore
@@ -71,7 +73,9 @@ def beat(_delta):
         return
     _state["last"] = now
     try:
-        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        base = os.environ.get("LOCALAPPDATA") or (
+            os.path.join(os.path.expanduser("~"), "Library", "Application Support") if sys.platform == "darwin"
+            else os.path.join(os.path.expanduser("~"), "AppData", "Local"))
         folder = os.path.join(base, "ProjectIQ", "live")
         os.makedirs(folder, exist_ok=True)
         task, detail = current_task()

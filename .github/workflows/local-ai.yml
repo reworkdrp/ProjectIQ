@@ -1,0 +1,30 @@
+name: ProjectIQ AI end to end (real model)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/v2"]
+    paths: ["projectiq/core/localai.py", "projectiq/core/ai.py", "tools/local_ai_e2e.py", ".github/workflows/local-ai.yml"]
+
+jobs:
+  ai:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Set up ProjectIQ AI and run every AI feature
+        run: python tools/local_ai_e2e.py

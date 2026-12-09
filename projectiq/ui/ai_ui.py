@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLineEdit, QPlainTextEdit, QTextBrowser,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLineEdit, QPlainTextEdit, QProgressBar,
+                               QTextBrowser, QVBoxLayout, QWidget)
 
 from ..core import ai
 from ..core.db import get_db
@@ -13,7 +13,9 @@ from .widgets import IconLabel, button, hbox, label, run_bg
 
 
 def ask_consent(parent: QWidget, what: str, preview: str) -> bool:
-    """Shows exactly what will be sent and to whom. Returns True if the user agrees."""
+    """ProjectIQ AI runs on this computer, so nothing is sent anywhere and there's nothing to agree to."""
+    if ai.provider().key_name == "local":
+        return True
     db = get_db()
     if not db.get_setting("ai.ask_before_sending", True):
         return True
@@ -52,7 +54,7 @@ def provider_status() -> QWidget:
     prov = ai.provider()
     w = QWidget()
     if prov.available():
-        txt = "AI: ProjectIQ AI" if prov.key_name == "relay" else f"AI: {prov.label} · {prov.model}"
+        txt = "ProjectIQ AI · runs on this computer"
         l = hbox(IconLabel("good", C["good"], 14), label(txt, "Faint"), None, spacing=6)
     else:
         l = hbox(IconLabel("info", C["warning"], 14), label(prov.unavailable_reason(), "Faint", wrap=True), None,
@@ -81,25 +83,94 @@ def answer_view(markdown: str = "", min_height: int = 300) -> QTextBrowser:
     return tb
 
 
-def _explain(parent: QWidget | None) -> None:
-    """AI isn't available: say why, without ever asking for a key."""
+def setup_ai(parent: QWidget | None) -> bool:
+    """The one-time download of ProjectIQ AI (engine + model), with progress. True when it's ready."""
     from PySide6.QtWidgets import QMessageBox
-    QMessageBox.information(parent, "ProjectIQ AI", ai.not_connected_text())
+    from ..core import localai
+    if localai.installed():
+        return True
+    ok, why = localai.supported()
+    if not ok:
+        QMessageBox.information(parent, "ProjectIQ AI", why)
+        return False
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("ProjectIQ AI")
+    dlg.setMinimumWidth(520)
+    v = QVBoxLayout(dlg)
+    v.setContentsMargins(22, 20, 22, 18)
+    v.setSpacing(10)
+    v.addWidget(label("Set up ProjectIQ AI", "H2"))
+    gb = localai.download_size() / 1e9
+    v.addWidget(label(f"ProjectIQ AI runs entirely on this computer — no account, no key, and your projects never "
+                      f"leave it. It needs a one-time download of about {gb:.1f} GB. If the download is interrupted, "
+                      f"it carries on from where it stopped.", "Muted", wrap=True))
+    bar = QProgressBar()
+    bar.setRange(0, 1000)
+    bar.setVisible(False)
+    v.addWidget(bar)
+    msg = label("", "Faint", wrap=True)
+    v.addWidget(msg)
+    bb = QDialogButtonBox()
+    go = bb.addButton("Download and set up", QDialogButtonBox.AcceptRole)
+    go.setObjectName("Primary")
+    later = bb.addButton("Not now", QDialogButtonBox.RejectRole)
+    v.addWidget(bb)
+    import threading
+    cancel = threading.Event()
+    state_ = {"busy": False}
+
+    def start():
+        state_["busy"] = True
+        go.setEnabled(False)
+        later.setText("Cancel")
+        bar.setVisible(True)
+        msg.setText("Downloading…")
+
+        def work(progress=None, cancel_=None):
+            localai.install(lambda d, t: progress(int(1000 * d / max(1, t)), f"{d / 1e9:.2f} of {t / 1e9:.1f} GB"),
+                            cancel)
+            return True
+
+        def prog(pct, text=""):
+            bar.setValue(int(pct))
+            msg.setText(f"Downloading… {text}")
+
+        def done(_):
+            state_["busy"] = False
+            dlg.accept()
+
+        def failed(err):
+            state_["busy"] = False
+            go.setEnabled(True)
+            go.setText("Try again")
+            later.setText("Not now")
+            msg.setText(str(err).split("\n")[0])
+        run_bg(work, done, failed, prog)
+
+    def reject():
+        if state_["busy"]:
+            cancel.set()
+            msg.setText("Stopping… the download resumes from here next time.")
+            return
+        dlg.reject()
+    go.clicked.connect(start)
+    bb.rejected.connect(reject)
+    dlg.exec()
+    return localai.installed()
 
 
 def ensure_ai(parent: QWidget | None) -> bool:
-    """True when AI is ready; otherwise explains why (no key is ever asked for)."""
+    """True when ProjectIQ AI is ready; otherwise offers its one-time setup (never a key)."""
     if ai.provider().available():
         return True
-    _explain(parent)
-    return False
+    return setup_ai(parent)
 
 
 def run_ai(parent: QWidget, fn, on_ok, on_err) -> None:
     """Runs an AI call in the background. If AI isn't available, reports why (no key is ever asked for)
     instead of showing an error."""
     prov = ai.provider()
-    if not prov.available():
+    if not prov.available() and not setup_ai(parent):
         on_err(prov.unavailable_reason())
         return
     run_bg(lambda progress=None, cancel=None: fn(), on_ok, on_err)

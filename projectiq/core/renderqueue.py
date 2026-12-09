@@ -389,7 +389,17 @@ def _finish(job_id: int, prog: Progress, ok: bool, msg: str) -> dict:
 
 
 def render(job_id: int, on_progress=None, cancel: threading.Event | None = None) -> dict:
-    """Render one job to the end (blocking; run it on a worker thread)."""
+    """Render one job to the end (blocking; run it on a worker thread). ProjectIQ AI steps aside meanwhile, so the
+    graphics card is all the render's."""
+    from . import localai
+    localai.pause_for_render(True)
+    try:
+        return _render_job(job_id, on_progress, cancel)
+    finally:
+        localai.pause_for_render(False)
+
+
+def _render_job(job_id: int, on_progress=None, cancel: threading.Event | None = None) -> dict:
     job = get(job_id)
     if not job:
         raise RunError("That render job no longer exists.")
@@ -489,7 +499,15 @@ def _status_text(p: Progress) -> str:
 def after_queue_action(action: str) -> None:
     """Pro: what to do once everything has rendered."""
     require("render_queue_pro")
-    if sys.platform != "win32" or action not in ("sleep", "shutdown"):
+    if action not in ("sleep", "shutdown"):
+        return
+    if sys.platform == "darwin":
+        if action == "shutdown":      # the normal macOS shut down (apps can still ask to save)
+            subprocess.Popen(["/usr/bin/osascript", "-e", 'tell application "System Events" to shut down'])
+        else:
+            subprocess.Popen(["/usr/bin/pmset", "sleepnow"])
+        return
+    if sys.platform != "win32":
         return
     if action == "shutdown":
         subprocess.Popen(["shutdown", "/s", "/t", "60", "/c", "ProjectIQ: renders finished — shutting down in 1 "

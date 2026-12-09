@@ -22,7 +22,6 @@ from ..widgets import (Card, ProLockedCard, button, card_header, clear_layout, h
 
 SUGGESTIONS = [
     "What should I fix first in this project?",
-    "/image a seamless 4K mossy rock texture, top-down, even lighting",
     "Why is my Blender render slow, and how do I speed it up without losing quality?",
     "How do I set up proxies and Smart Cache in DaVinci Resolve?",
     "How can I make RAM previews faster in After Effects?",
@@ -193,21 +192,14 @@ class AssistantPage(QWidget):
         self.send_btn = button("Send", "Primary", "sparkle", on_click=lambda: self._ask(self.input.toPlainText()))
         self.attach_btn = button("Attach image", icon_name="image", on_click=self.pick_attachment,
                                  tip="Add a render, screenshot or reference — the assistant can see it")
-        self.image_btn = button("Create image", icon_name="sparkle", on_click=self.create_image_clicked,
-                                tip="Create a new image (or edit the attached one) from your description")
-        self.size = QComboBox()
-        for k, v_ in ai.IMAGE_SIZES.items():
-            self.size.addItem(k, v_)
-        self.size.setToolTip("Size of created images")
         self.attach_row = hbox(spacing=8)
         self.attach_holder = QWidget()
         self.attach_holder.setLayout(self.attach_row)
         self.attach_holder.setVisible(False)
         chat.lay.addWidget(self.attach_holder)
-        chat.lay.addLayout(hbox(self.input, vbox(self.send_btn, self.image_btn, spacing=6), spacing=10))
-        chat.lay.addLayout(hbox(self.attach_btn, self.size, label("Tip: start a message with /image to create an "
-                                                                  "image; attach one to edit it.", "Faint"), None,
-                                spacing=8))
+        chat.lay.addLayout(hbox(self.input, self.send_btn, spacing=10))
+        chat.lay.addLayout(hbox(self.attach_btn, label("Attach a render or screenshot and ask about it — everything "
+                                                       "stays on this computer.", "Faint"), None, spacing=8))
         row.addWidget(chat, 1)
         self.content.addLayout(row, 1)
         self._fill_convs()
@@ -363,66 +355,15 @@ class AssistantPage(QWidget):
         self.attach_row.addStretch(1)
         self.attach_holder.setVisible(bool(self.attached))
 
-    def create_image_clicked(self):
-        text = self.input.toPlainText().strip()
-        if not text:
-            self.input.setPlaceholderText("Describe the image to create… (then press Create image)")
-            self.input.setFocus()
-            return
-        self._ask(text, force_image=True)
-
-    def _image(self, text: str):
-        prompt = ai.clean_image_prompt(text)
-        ref = self.attached[0] if self.attached else None
-        if not ai.image_key() and not ai.RelayProvider().available():
-            QMessageBox.information(self, "Create image", ai.not_connected_text())
-            return
-        if not ask_consent(self, "The assistant will send your description" + (" and the attached image" if ref
-                                                                               else "") + " to OpenAI to create an "
-                           "image.", ai.payload_preview({"prompt": prompt, "size": self.size.currentData()},
-                                                        [ref] if ref else None)):
-            return
-        self.messages.append({"role": "user", "content": text, "images": list(self.attached)})
-        self._add_bubble("user", text, images=list(self.attached))
-        self.input.clear()
-        self.attached = []
-        self._show_attachments()
-        self.chips.setVisible(False)
-        self._save()
-        self.thinking.setText("Creating your image…")
-        self.thinking.setVisible(True)
-        self.send_btn.setEnabled(False)
-        self.image_btn.setEnabled(False)
-        size = self.size.currentData()
-
-        def done(res):
-            self.worker = None
-            self._idle()
-            note = f"Here's your image{' (edited from your reference)' if ref else ''}."
-            self.messages.append({"role": "assistant", "content": note, "images": [res["path"]]})
-            self._add_bubble("assistant", note, images=[res["path"]])
-            self._save()
-            from ..motion import burst
-            burst(self.scroll, "")
-
-        def failed(msg):
-            self.worker = None
-            self._idle()
-            QMessageBox.warning(self, "Create image", msg.split("\n")[0])
-        self.worker = run_bg(lambda progress, cancel: ai.generate_image(prompt, size, ref), done, failed)
-
     def _idle(self):
         self.thinking.setVisible(False)
         self.thinking.setText("The assistant is thinking…")
         self.send_btn.setEnabled(True)
-        self.image_btn.setEnabled(True)
 
-    def _ask(self, text: str, force_image: bool = False):
+    def _ask(self, text: str):
         text = (text or "").strip()
         if not text or self.worker or not require_pro("assistant", self):
             return
-        if force_image or ai.wants_image(text):
-            return self._image(text)
         prov = ai.provider()
         from ..ai_ui import ensure_ai
         if not ensure_ai(self):

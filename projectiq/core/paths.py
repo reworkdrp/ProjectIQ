@@ -14,10 +14,14 @@ def resource_root() -> Path:
 
 
 def data_dir() -> Path:
-    """Per-user writable data folder: %LOCALAPPDATA%\\ProjectIQ on Windows."""
+    """Per-user writable data folder: %LOCALAPPDATA%\\ProjectIQ on Windows, ~/Library/Application Support/ProjectIQ
+    on macOS."""
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
     if not base:
-        base = str(Path.home() / (".local/share" if sys.platform != "win32" else "AppData/Local"))
+        if sys.platform == "darwin":
+            base = str(Path.home() / "Library" / "Application Support")
+        else:
+            base = str(Path.home() / (".local/share" if sys.platform != "win32" else "AppData/Local"))
     path = Path(base) / "ProjectIQ"
     path.mkdir(parents=True, exist_ok=True)
     return path

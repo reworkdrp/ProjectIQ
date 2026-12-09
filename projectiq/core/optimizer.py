@@ -465,8 +465,8 @@ def _optimise_ae(report: dict, folder: Path, fixes: list[dict], p: Progress, can
     ae = detect_apps()["aftereffects"]["path"]
     if ae:
         p(70, "Applying changes to a copy in After Effects")
-        import subprocess
-        subprocess.Popen([ae, "-r", str(script)], creationflags=0x08000000 if os.name == "nt" else 0)
+        from .ae_live import run_script
+        run_script(ae, script)
         for _ in range(600):
             if done.exists():
                 break

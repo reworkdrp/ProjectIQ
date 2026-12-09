@@ -1,7 +1,7 @@
 """Read the project that's open in After Effects, without the user running any script by hand.
 
 ProjectIQ writes a small script (ProjectIQ_Export.jsx with an output path) and asks the running After Effects to
-run it (`AfterFX.exe -r <script>`); the script writes JSON that the Composition Inspector, Expression Debugger,
+run it (`AfterFX.exe -r <script>` on Windows, AppleScript `DoScriptFile` on macOS); the script writes JSON that the Composition Inspector, Expression Debugger,
 Memory check, Precomp map and Render Queue check read.
 
 After Effects only lets scripts write files when Preferences › Scripting & Expressions › "Allow Scripts to Write
@@ -25,10 +25,25 @@ PREF_HINT = ("In After Effects open Edit › Preferences › Scripting & Express
              "Files and Access Network”, then try again.")
 
 
+def run_script(exe: str, script) -> None:
+    """Ask the running After Effects to run a .jsx. Windows: AfterFX.exe -r <file>. macOS: AppleScript's DoScriptFile
+    (macOS asks once whether ProjectIQ may control After Effects)."""
+    if sys.platform == "darwin":
+        app = next((p for p in Path(exe).parents if p.suffix == ".app"), None)
+        target = str(app) if app else "Adobe After Effects"
+        path = str(script).replace("\\", "\\\\").replace('"', '\\"')
+        osa = f'tell application "{target}" to DoScriptFile "{path}"'
+        subprocess.Popen(["/usr/bin/osascript", "-e", osa], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    subprocess.Popen([exe, "-r", str(script)], creationflags=_NO_WINDOW,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def ae_running() -> bool:
     try:
         import psutil
-        return any((p.info.get("name") or "").lower() in ("afterfx.exe", "afterfx", "after effects")
+        return any((p.info.get("name") or "").lower() in ("afterfx.exe", "afterfx", "after effects",
+                                                             "adobe after effects")
                    for p in psutil.process_iter(["name"]))
     except Exception:
         return False
@@ -52,8 +67,7 @@ def export_open_project(timeout: float = 90.0, cancel=None) -> str:
     out_json = folder / "export.projectiq.json"
     script = folder / "projectiq_export.jsx"
     script.write_text(build_script(str(out_json)), encoding="utf-8")
-    subprocess.Popen([exe, "-r", str(script)], creationflags=_NO_WINDOW,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_script(exe, script)
     t0 = time.time()
     while time.time() - t0 < timeout:
         if cancel is not None and cancel.is_set():

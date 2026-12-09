@@ -36,8 +36,31 @@ def _version_key(path: str) -> tuple:
     return tuple(int(n) for n in nums[-3:]) if nums else (0,)
 
 
+def _mac_version(app: Path) -> str:
+    """CFBundleShortVersionString of a .app (e.g. "5.3.1")."""
+    import plistlib
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as f:
+            return str(plistlib.load(f).get("CFBundleShortVersionString", ""))
+    except (OSError, Exception):
+        return ""
+
+
+def _mac_apps(pattern: str) -> list[Path]:
+    out = []
+    for root in (Path("/Applications"), Path.home() / "Applications"):
+        out += [Path(p) for p in glob.glob(str(root / pattern))]
+    return out
+
+
 def _find_blender() -> list[dict]:
     found = []
+    if sys.platform == "darwin":
+        for app in _mac_apps("Blender*.app") + _mac_apps("Blender*/Blender*.app"):
+            exe = app / "Contents" / "MacOS" / "Blender"
+            if exe.exists():
+                found.append({"path": str(exe), "version": _mac_version(app)})
+        return sorted(found, key=lambda f: _version_key(f["version"] or f["path"]), reverse=True)
     for pf in _pf_dirs():
         for exe in glob.glob(str(pf / "Blender Foundation" / "Blender*" / "blender.exe")):
             ver = re.search(r"Blender\s*([\d.]+)", exe)
@@ -57,9 +80,10 @@ def _find_resolve() -> list[dict]:
         exe = pf / "Blackmagic Design" / "DaVinci Resolve" / "Resolve.exe"
         if exe.exists():
             found.append({"path": str(exe), "version": ""})
-    mac = Path("/Applications/DaVinci Resolve/DaVinci Resolve.app")
-    if mac.exists():
-        found.append({"path": str(mac), "version": ""})
+    for mac in _mac_apps("DaVinci Resolve*/DaVinci Resolve*.app") + _mac_apps("DaVinci Resolve*.app"):
+        exe = mac / "Contents" / "MacOS" / "Resolve"
+        if exe.exists() and not any(f["path"] == str(exe) for f in found):
+            found.append({"path": str(exe), "version": _mac_version(mac)})
     return found
 
 
@@ -69,6 +93,12 @@ def _find_ae() -> list[dict]:
         for exe in glob.glob(str(pf / "Adobe" / "Adobe After Effects*" / "Support Files" / "AfterFX.exe")):
             ver = re.search(r"After Effects\s*(\d{4}|CC \d{4}|\d+)", exe)
             found.append({"path": exe, "version": ver.group(1) if ver else ""})
+    if sys.platform == "darwin":
+        for app in _mac_apps("Adobe After Effects*/Adobe After Effects*.app"):
+            exe = app / "Contents" / "MacOS" / "After Effects"
+            if exe.exists():
+                ver = re.search(r"After Effects\s*(\d{4}|\(Beta\))", app.name)
+                found.append({"path": str(exe), "version": ver.group(1) if ver else _mac_version(app)})
     return sorted(found, key=lambda f: _version_key(f["path"]), reverse=True)
 
 
@@ -78,13 +108,17 @@ def _find_unreal() -> list[dict]:
     found, seen = [], set()
 
     def add(root: Path, version: str):
-        exe = root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe"
+        exe = (root / "Engine" / "Binaries" / "Mac" / "UnrealEditor.app" / "Contents" / "MacOS" / "UnrealEditor"
+               if sys.platform == "darwin" else root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe")
         if exe.exists() and str(exe).lower() not in seen:
             seen.add(str(exe).lower())
             found.append({"path": str(exe), "version": version})
     pd = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+    dat_file = (Path.home() / "Library" / "Application Support" / "Epic" / "UnrealEngineLauncher" /
+                "LauncherInstalled.dat") if sys.platform == "darwin" else \
+        pd / "Epic" / "UnrealEngineLauncher" / "LauncherInstalled.dat"
     try:
-        dat = json.loads((pd / "Epic" / "UnrealEngineLauncher" / "LauncherInstalled.dat").read_text(encoding="utf-8"))
+        dat = json.loads(dat_file.read_text(encoding="utf-8"))
         for it in dat.get("InstallationList", []):
             if str(it.get("AppName", "")).startswith("UE_"):
                 add(Path(it["InstallLocation"]), it["AppName"][3:])
@@ -92,6 +126,9 @@ def _find_unreal() -> list[dict]:
         pass
     for pf in _pf_dirs():
         for root in glob.glob(str(pf / "Epic Games" / "UE_*")):
+            add(Path(root), Path(root).name[3:])
+    if sys.platform == "darwin":                       # the Epic launcher's default on macOS
+        for root in glob.glob("/Users/Shared/Epic Games/UE_*"):
             add(Path(root), Path(root).name[3:])
     return sorted(found, key=lambda f: _version_key(f["version"] or f["path"]), reverse=True)
 
@@ -115,6 +152,8 @@ def unreal_cmd(uproject: str | None = None) -> str | None:
     exe = unreal_for(uproject)
     if not exe:
         return None
+    if sys.platform == "darwin":                       # UnrealEditor.app/Contents/MacOS/UnrealEditor runs headless too
+        return exe
     cmd = Path(exe).with_name("UnrealEditor-Cmd.exe")
     return str(cmd) if cmd.exists() else exe
 
@@ -123,6 +162,10 @@ def aerender_exe() -> str | None:
     ae = detect_apps()["aftereffects"]["path"]
     if not ae:
         return None
+    if sys.platform == "darwin":       # …/Adobe After Effects 2026/aerender, beside the .app
+        app = next((p for p in Path(ae).parents if p.suffix == ".app"), None)
+        exe = app.parent / "aerender" if app else None
+        return str(exe) if exe and exe.exists() else None
     exe = Path(ae).with_name("aerender.exe")
     return str(exe) if exe.exists() else None
 

@@ -141,6 +141,31 @@ while ($true) {
 """
 
 
+def _run_quiet(cmd: list[str]) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5, errors="replace").stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def parse_mac_ioreg(text: str) -> dict:
+    """GPU busy % and memory in use from macOS's IOAccelerator statistics (no permission needed). On Apple Silicon the
+    GPU shares RAM; its usable share (about three quarters, as Metal allows) is reported as the VRAM total."""
+    import re
+    util = [float(m) for m in re.findall(r'"Device Utilization %"\s*=\s*(\d+)', text)]
+    used = [float(m) for m in re.findall(r'"In use system memory"\s*=\s*(\d+)', text)]
+    vram_used = [float(m) for m in re.findall(r'"VRAM,totalMB"\s*=\s*(\d+)', text)]
+    if not util and not used:
+        return {}
+    total = None
+    if psutil and not vram_used:
+        total = float(psutil.virtual_memory().total) * 0.75
+    elif vram_used:
+        total = vram_used[0] * 1024 ** 2
+    return {"gpu": max(util) if util else None, "vram_used": sum(used) if used else None, "vram_total": total,
+            "gpu_name": ""}
+
+
 class GpuReader:
     """Keeps the latest GPU numbers fresh on a background thread (never blocks the UI)."""
 
@@ -176,6 +201,14 @@ class GpuReader:
                         self.latest = {**got, "t": time.time()}
                 except Exception:
                     pass
+                self._stop.wait(1.5)
+            return
+        if sys.platform == "darwin":
+            self.source = "macos"
+            while not self._stop.is_set():
+                got = parse_mac_ioreg(_run_quiet(["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"]))
+                if got:
+                    self.latest = {**got, "t": time.time()}
                 self._stop.wait(1.5)
             return
         if sys.platform != "win32":

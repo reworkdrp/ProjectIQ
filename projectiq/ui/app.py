@@ -268,6 +268,21 @@ def main(argv: list[str] | None = None) -> int:
     if splash:
         splash.finish(win)
 
+    # macOS: Finder hands files to an app as "open document" events, not on the command line
+    if sys.platform == "darwin":
+        from PySide6.QtCore import QEvent, QObject
+
+        class _FileOpen(QObject):
+            def eventFilter(self, obj, ev):
+                if ev.type() == QEvent.FileOpen and ev.file():
+                    if Path(ev.file()).suffix.lower() in (".blend", ".drp", ".aep", ".aepx", ".uproject"):
+                        state.analyse_path.emit(ev.file())
+                    win.bring_to_front()
+                    return True
+                return False
+        app._piq_fileopen = _FileOpen()
+        app.installEventFilter(app._piq_fileopen)
+
     # file passed on the command line (e.g. "Open with ProjectIQ")
     files = [a for a in argv[1:] if not a.startswith("-") and Path(a).suffix.lower() in
              (".blend", ".drp", ".aep", ".aepx", ".uproject")]

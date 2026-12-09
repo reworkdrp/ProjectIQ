@@ -1,10 +1,9 @@
 """AI provider layer used by Advanced AI Analysis, AI Scene Doctor Pro and the AI Workflow Assistant.
 
-Providers
-  * ProjectIQ AI (RelayProvider): every request goes through the ProjectIQ service, which holds the owner's key —
-    the app never asks anyone for a key. (A key stored by an older version on this PC is still used if present.)
-  * "ProjectIQ Cloud" is reserved for a future hosted service; it is listed but reports itself unavailable
-    until a hosted endpoint exists — nothing pretends to work.
+Provider
+  * ProjectIQ AI (LocalProvider): an open model running on this computer through llama.cpp (see localai.py).
+    No key, no account, no server, and projects never leave the PC. The older online providers below are kept
+    only so their code paths stay importable; the app never selects them and never asks anyone for a key.
 
 Privacy: this module never sends anything by itself. The UI asks for consent (showing exactly what will be
 sent) before each request unless the user has chosen otherwise in Settings › AI.
@@ -31,10 +30,12 @@ PROVIDERS = {
                "key_hint": "sk-…", "own_key": True},
     "cloud": {"label": "ProjectIQ Cloud (coming later)", "default_model": "", "key_setting": "",
               "key_hint": "", "own_key": False},
+    "local": {"label": "ProjectIQ AI (on this computer)", "default_model": "qwen3-vl-4b", "key_setting": "",
+              "key_hint": "", "own_key": False},
 }
-DEFAULT_PROVIDER = "anthropic"
+DEFAULT_PROVIDER = "local"
 DEFAULT_MODEL = PROVIDERS["anthropic"]["default_model"]
-MAX_JSON = 60000
+MAX_JSON = 16000          # project data per request, sized for the local model's 16k-token reading window
 
 # ------------------------------------------------------------------ prompts
 SCENE_DOCTOR = (
@@ -311,13 +312,9 @@ class RelayProvider(Provider):
 
 
 def not_connected_text() -> str:
-    """Why AI can't run. Never asks anyone for a key: the key lives in the ProjectIQ service (Cloudflare)."""
-    from .licensing import get_license
-    if get_license().plan == "owner":
-        return ("ProjectIQ AI isn't switched on yet. Finish Step 5 of your setup guide once — add your Claude key to "
-                "the ProjectIQ service in Cloudflare — and AI works here and for every customer. The app itself "
-                "never asks for a key.")
-    return "ProjectIQ AI is temporarily unavailable. Please try again in a little while."
+    """Why AI can't run yet. Never asks anyone for a key."""
+    return LocalProvider().unavailable_reason() if "LocalProvider" in globals() else \
+        "ProjectIQ AI needs its one-time setup."
 
 
 class CloudProvider(Provider):
@@ -334,21 +331,44 @@ class CloudProvider(Provider):
         raise AIError(self.unavailable_reason())
 
 
-_CLASSES = {"anthropic": AnthropicProvider, "openai": OpenAIProvider, "cloud": CloudProvider}
+class LocalProvider(Provider):
+    """ProjectIQ AI on this computer (localai.py). Needs a one-time download; never a key."""
+    key_name = "local"
+
+    def available(self) -> bool:
+        from . import localai
+        return localai.installed()
+
+    def unavailable_reason(self) -> str:
+        from . import localai
+        if self.available():
+            return ""
+        ok, why = localai.supported()
+        if not ok:
+            return why
+        return (f"ProjectIQ AI runs on this computer. It needs a one-time download of about "
+                f"{localai.download_size() / 1e9:.1f} GB — no account or key.")
+
+    def chat(self, system, messages, images=None, max_tokens=2000, json_mode=False):
+        from . import localai
+        try:
+            return localai.chat(system, messages, images, max_tokens=min(max_tokens, 1500), json_mode=json_mode)
+        except localai.LocalAIError as e:
+            if str(e) == "needs-setup":
+                raise AIError(self.unavailable_reason()) from e
+            raise AIError(str(e)) from e
+
+
+_CLASSES = {"anthropic": AnthropicProvider, "openai": OpenAIProvider, "cloud": CloudProvider, "local": LocalProvider}
 
 
 def provider_name() -> str:
-    name = get_db().get_setting("ai.provider") or DEFAULT_PROVIDER
-    return name if name in _CLASSES else DEFAULT_PROVIDER
+    return "local"
 
 
 def provider(name: str | None = None) -> Provider:
-    """The user's own key if they connected one, otherwise ProjectIQ AI (no key needed)."""
-    p = _CLASSES[name or provider_name()]()
-    if name or p.available():
-        return p
-    relay = RelayProvider()
-    return relay if relay.available() else p
+    """ProjectIQ AI on this computer. (A name is only passed by tests of the old provider classes.)"""
+    return _CLASSES[name or "local"]()
 
 
 def connect(key: str) -> str:
@@ -551,7 +571,7 @@ def assistant_reply(history: list[dict], context: dict | None, images: list[str]
     context = {**(workspace_context()), **(context or {})}
     msgs[-1]["content"] = ("Context (JSON):\n" + fit(context, MAX_JSON // 2) + "\n\nQuestion:\n"
                            + msgs[-1]["content"])
-    imgs = [i for i in (images or []) if i and Path(i).exists()][:4] or None
+    imgs = [i for i in (images or []) if i and Path(i).exists()][:3] or None
     return provider().chat(ASSISTANT, [{"role": m["role"], "content": m["content"]} for m in msgs], images=imgs,
                            max_tokens=1800)
 
@@ -757,7 +777,7 @@ def colour_advice(frames: list[dict], images: list[str], direction: str = "") ->
     _need("colour_assistant")
     payload = {"direction": direction, "frames": frames}
     return provider().chat(COLOUR_ADVICE, [{"role": "user", "content": "Frames (JSON):\n" + fit(payload)}],
-                           images=[i for i in images if i and Path(i).exists()][:6] or None, max_tokens=2200)
+                           images=[i for i in images if i and Path(i).exists()][:3] or None, max_tokens=2200)
 
 
 def expression_fixes(items: list[dict]) -> str:

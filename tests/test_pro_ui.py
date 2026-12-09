@@ -33,18 +33,9 @@ def _wait(app, cond, timeout=10.0):
 
 
 @pytest.fixture
-def mocked_ai(fresh_db, monkeypatch):
-    from projectiq.core.credentials import set_secret
-    set_secret(fresh_db, "ai.anthropic_key", "k")
-    fresh_db.set_setting("ai.provider", "anthropic")
+def mocked_ai(fresh_db, local_ai):
     fresh_db.set_setting("ai.ask_before_sending", False)
-    calls = []
-
-    def fake_post(url, headers, body, timeout=180):
-        calls.append(body)
-        return {"content": [{"type": "text", "text": "## Summary\nReply number %d" % len(calls)}]}
-    monkeypatch.setattr(ai, "_post", fake_post)
-    return calls
+    return local_ai
 
 
 def test_ai_analysis_flow(app, fresh_db, mocked_ai):
@@ -62,7 +53,7 @@ def test_ai_analysis_flow(app, fresh_db, mocked_ai):
     assert "Reply number 1" in page.ai_view.toPlainText()
     saved = fresh_db.one("SELECT data FROM reports WHERE kind='ai_analysis'")
     assert saved and "Reply number 1" in json.loads(saved["data"])["ai"]
-    sent = mocked_ai[0]["messages"][0]["content"][0]["text"]
+    sent = mocked_ai[0]["messages"][0]["content"]
     assert "predicted_slowdowns" in sent and "priorities" in sent
     page2 = AIAnalysisPage()                     # reopening shows the saved analysis
     page2.load(rid)
@@ -82,7 +73,7 @@ def test_assistant_flow(app, fresh_db, mocked_ai):
     page._ask("Why is it slow?")
     assert _wait(app, lambda: page.worker is None and len(page.messages) == 2)
     assert page.messages[1]["content"].endswith("Reply number 1")
-    assert "selected_project" in mocked_ai[0]["messages"][0]["content"][0]["text"]
+    assert "selected_project" in mocked_ai[0]["messages"][0]["content"]
     page._ask("And the textures?")
     assert _wait(app, lambda: page.worker is None and len(page.messages) == 4)
     assert [m["role"] for m in mocked_ai[1]["messages"]] == ["user", "assistant", "user"]
@@ -115,35 +106,23 @@ def test_scene_doctor_compare_flow(app, fresh_db, mocked_ai, tmp_path, monkeypat
     assert res["stats"]["mean"] == image_stats(str(before))["mean"]
     page.ask_ai(res)
     assert _wait(app, lambda: page.worker is None and page.ai_box.isVisible())
-    assert mocked_ai[0]["messages"][0]["content"][0]["type"] == "image"
+    assert len(mocked_ai[0]["images"]) == 1                     # the render is read
     monkeypatch.setattr(enh.QFileDialog, "getOpenFileName", lambda *a, **k: (str(after), ""))
     page.compare_with(res)
     labels = [l.text() for l in page.findChildren(QLabel)]
     assert "Before and after" in labels and "Brightness" in labels
 
 
-def test_assistant_creates_and_sees_images(app, fresh_db, mocked_ai, tmp_path, monkeypatch):
+def test_assistant_sees_images_and_has_no_image_creation(app, fresh_db, mocked_ai, tmp_path):
     from PIL import Image
-    from projectiq.core import ai
-    from projectiq.core.credentials import set_secret
-    from projectiq.ui.pages.assistant import AssistantPage, ImageTile
-    set_secret(fresh_db, "ai.openai_key", "sk-img")
-    out = tmp_path / "made.png"
+    from projectiq.ui.pages.assistant import AssistantPage
+    out = tmp_path / "render.png"
     Image.new("RGB", (64, 64), (20, 120, 200)).save(out)
-    calls = []
-    monkeypatch.setattr(ai, "generate_image", lambda prompt, size="1024x1024", reference=None, quality="auto":
-                        calls.append((prompt, size, reference)) or {"path": str(out), "prompt": prompt, "model": "m"})
     page = AssistantPage()
     page.on_show()
-    page.size.setCurrentIndex(1)                                    # Landscape
-    page._ask("/image a blue glass sphere")
-    assert _wait(app, lambda: page.worker is None and calls, 5)
-    assert calls[0] == ("a blue glass sphere", "1536x1024", None)
-    assert page.messages[-1]["images"] == [str(out)] and page.findChildren(ImageTile)
-    # attach that image and ask about it: it goes to the chat model with the question
+    assert not hasattr(page, "image_btn") and not hasattr(page, "create_image_clicked")   # image creation removed
     page.attach(str(out))
     page._ask("What colour is this?")
-    assert _wait(app, lambda: page.worker is None and len(page.messages) >= 4, 5)
-    sent = mocked_ai[-1]["messages"][-1]["content"]
-    assert any(p.get("type") == "image" for p in sent)
+    assert _wait(app, lambda: page.worker is None and len(page.messages) >= 2, 5)
+    assert mocked_ai[-1]["images"] == [str(out)]
     assert page.attached == []                                       # attachments clear after sending

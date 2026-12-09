@@ -24,7 +24,9 @@ WORKSPACE_TASKS = (("geometry node", "Geometry Nodes"), ("shading", "Shading"), 
 
 def data_dir():
     base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    if sys.platform != "win32" and not os.environ.get("LOCALAPPDATA"):
+    if sys.platform == "darwin" and not os.environ.get("LOCALAPPDATA"):
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    elif sys.platform != "win32" and not os.environ.get("LOCALAPPDATA"):
         base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
     return os.path.join(base, "ProjectIQ")
 

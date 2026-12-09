@@ -146,8 +146,8 @@ def ae_copies(src: str, chosen: list[dict], comp: str | None = None, timeout: fl
     script = td / "apply_look.jsx"
     script.write_text(head + integration_script("aftereffects", "apply_look.jsx").read_text(encoding="utf-8"),
                       encoding="utf-8")
-    subprocess.Popen([exe, "-r", str(script)], creationflags=_NO_WINDOW, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL)
+    from .ae_live import run_script
+    run_script(exe, script)
     t0 = time.time()
     while time.time() - t0 < timeout:
         if res_json.exists() and res_json.stat().st_size:

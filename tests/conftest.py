@@ -50,3 +50,30 @@ def _settle_background_work():
         QThreadPool.globalInstance().waitForDone(30000)
     except Exception:  # noqa: BLE001
         pass
+
+
+@pytest.fixture(autouse=True)
+def _no_ai_setup_window(request, monkeypatch):
+    """The one-time ProjectIQ AI download window is modal; tests never download 3 GB, so it reports 'not set up'."""
+    if "real_ai_setup" in request.keywords:
+        return
+    try:
+        import projectiq.ui.ai_ui as ai_ui
+        monkeypatch.setattr(ai_ui, "setup_ai", lambda parent=None: False)
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def local_ai(monkeypatch):
+    """Stands in for the local model: marks ProjectIQ AI as set up and records what each request would read."""
+    from projectiq.core import localai
+    calls = []
+
+    def fake_chat(system, messages, images=None, max_tokens=1200, temperature=0.3, json_mode=False):
+        calls.append({"system": system, "messages": messages, "images": list(images or []),
+                      "max_tokens": max_tokens})
+        return "## Summary\nReply number %d" % len(calls)
+    monkeypatch.setattr(localai, "installed", lambda: True)
+    monkeypatch.setattr(localai, "chat", fake_chat)
+    return calls

@@ -77,16 +77,21 @@ def blender_status() -> dict:
 
 # ------------------------------------------------------------------ After Effects
 def ae_startup_dirs() -> list[Path]:
+    """Scripts/Startup of every After Effects: beside AfterFX.exe on Windows (…/Support Files/Scripts), beside the .app
+    on macOS (/Applications/Adobe After Effects 2026/Scripts)."""
     out = []
     for c in (detect_apps().get("aftereffects") or {}).get("candidates", []):
-        d = Path(c["path"]).parent / "Scripts" / "Startup"
+        exe = Path(c["path"])
+        app = next((p for p in exe.parents if p.suffix == ".app"), None)
+        d = (app.parent if app else exe.parent) / "Scripts" / "Startup"
         if d.parent.is_dir():
             out.append(d)
     return out
 
 
 def ae_prefs_files() -> list[Path]:
-    root = Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects"
+    root = (Path.home() / "Library" / "Preferences" / "Adobe" / "After Effects" if sys.platform == "darwin"
+            else Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects")
     return [Path(f) for f in glob.glob(str(root / "*" / "Adobe After Effects * Prefs.txt"))
             if "indep" not in Path(f).name.lower()]
 
@@ -120,8 +125,8 @@ def allow_ae_scripts_to_write() -> int:
 
 
 def install_ae(elevate: bool = False) -> dict:
-    """Copy the helper into every After Effects' Scripts/Startup. Program Files needs administrator rights: with
-    elevate=True Windows shows its permission prompt once for all versions."""
+    """Copy the helper into every After Effects' Scripts/Startup. Program Files / Applications may need administrator
+    rights: with elevate=True Windows (or macOS) asks for permission once for all versions."""
     src = integration_script("aftereffects", AE_FILE)
     done, need = [], []
     for d in ae_startup_dirs():
@@ -147,6 +152,21 @@ def install_ae(elevate: bool = False) -> dict:
             if _same(src, d / AE_FILE):
                 done.append(str(d / AE_FILE))
         need = [d for d in need if not _same(src, d / AE_FILE)]
+    if need and elevate and sys.platform == "darwin":
+        # one macOS password prompt for all versions
+        import shlex
+        sh = " && ".join(f"mkdir -p {shlex.quote(str(d))} && cp -f {shlex.quote(str(src))} "
+                         f"{shlex.quote(str(d / AE_FILE))}" for d in need)
+        script = f'do shell script "{sh.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}" ' \
+                 f'with administrator privileges'
+        try:
+            subprocess.run(["/usr/bin/osascript", "-e", script], timeout=300)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        for d in need:
+            if _same(src, d / AE_FILE):
+                done.append(str(d / AE_FILE))
+        need = [d for d in need if not _same(src, d / AE_FILE)]
     prefs = allow_ae_scripts_to_write()
     return {"installed": done, "needs_admin": [str(d) for d in need], "prefs_changed": prefs}
 
@@ -158,8 +178,32 @@ def ae_status() -> dict:
 
 
 # ------------------------------------------------------------------ Unreal
+UE_HELPER = "projectiq_ue_helper.py"
+UE_IMPORT = "import projectiq_ue_helper  # ProjectIQ helper (activity timing) — safe to remove"
+
+
+def documents_dir() -> Path:
+    """The user's Documents folder as Unreal sees it (Windows may move it, e.g. into OneDrive)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            buf = ctypes.c_wchar_p()
+            guid = (ctypes.c_byte * 16).from_buffer_copy(            # FOLDERID_Documents
+                bytes.fromhex("D0 9A D3 FD 8F 23 AF 46 AD B4 6C 85 48 03 69 C7".replace(" ", "")))
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(buf)) == 0:
+                path = buf.value
+                ctypes.windll.ole32.CoTaskMemFree(buf)
+                if path:
+                    return Path(path)
+        except Exception:
+            pass
+    return Path.home() / "Documents"
+
+
 def unreal_python_dir() -> Path:
-    return data_dir() / "Unreal Python"
+    """Documents/UnrealEngine/Python — Unreal adds it to its Python path on Windows and macOS (Epic's docs)."""
+    return documents_dir() / "UnrealEngine" / "Python"
 
 
 def _user_env(name: str) -> str:
@@ -179,31 +223,60 @@ def _set_user_env(name: str, value: str) -> None:
     import ctypes
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, name, 0, winreg.REG_EXPAND_SZ, value)
-    try:   # tell running programs (Explorer, the Epic launcher after a restart) about the new variable
+        if value:
+            winreg.SetValueEx(k, name, 0, winreg.REG_EXPAND_SZ, value)
+        else:
+            try:
+                winreg.DeleteValue(k, name)
+            except FileNotFoundError:
+                pass
+    try:   # tell running programs about the change
         ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 3000, None)
     except Exception:
         pass
 
 
+def _remove_old_ue_path() -> None:
+    """ProjectIQ 2.0.0 added its own folder to UE_PYTHONPATH; Epic asks tools not to touch that variable."""
+    old = str(data_dir() / "Unreal Python")
+    cur = _user_env("UE_PYTHONPATH")
+    parts = [p for p in cur.split(";") if p.strip()]
+    keep = [p for p in parts if os.path.normcase(p) != os.path.normcase(old)]
+    if keep != parts:
+        _set_user_env("UE_PYTHONPATH", ";".join(keep))
+
+
 def install_unreal() -> str:
+    """The helper module next to an init_unreal.py that imports it. A user's own init_unreal.py is kept: ProjectIQ only
+    adds its one marked line."""
     d = unreal_python_dir()
     d.mkdir(parents=True, exist_ok=True)
     src = integration_script("unreal", "python/init_unreal.py")
-    dst = d / "init_unreal.py"
+    dst = d / UE_HELPER
     if not _same(src, dst):
         shutil.copy2(src, dst)
-    cur = _user_env("UE_PYTHONPATH")
-    parts = [p for p in cur.split(";") if p.strip()]
-    if not any(os.path.normcase(p) == os.path.normcase(str(d)) for p in parts):
-        _set_user_env("UE_PYTHONPATH", ";".join(parts + [str(d)]))
+    init = d / "init_unreal.py"
+    try:
+        text = init.read_text(encoding="utf-8") if init.exists() else ""
+    except OSError:
+        text = ""
+    if UE_IMPORT.split("  #")[0] not in text:
+        new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + UE_IMPORT + "\n"
+        init.write_text(new, encoding="utf-8")
+    try:
+        _remove_old_ue_path()
+    except Exception:
+        pass
     return str(dst)
 
 
 def unreal_status() -> dict:
     d = unreal_python_dir()
-    on_path = any(os.path.normcase(p) == os.path.normcase(str(d)) for p in _user_env("UE_PYTHONPATH").split(";"))
-    return {"ok": (d / "init_unreal.py").exists() and on_path, "folder": str(d)}
+    try:
+        hooked = UE_IMPORT.split("  #")[0] in (d / "init_unreal.py").read_text(encoding="utf-8")
+    except OSError:
+        hooked = False
+    return {"ok": (d / UE_HELPER).exists() and hooked, "folder": str(d)}
 
 
 # ------------------------------------------------------------------ all

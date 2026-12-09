@@ -29,6 +29,8 @@ PROCESS_APPS = {
     "resolve.exe": "resolve", "resolve": "resolve",
     "afterfx.exe": "aftereffects", "afterfx": "aftereffects",
     "unrealeditor.exe": "unreal", "unrealeditor": "unreal", "ue4editor.exe": "unreal",
+    "after effects": "aftereffects", "adobe after effects": "aftereffects",       # macOS executable names
+    "davinci resolve": "resolve",
 }
 APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects",
               "unreal": "Unreal Engine"}
@@ -136,6 +138,8 @@ def parse_title(app: str, title: str) -> dict | None:
 
 def _windows_titles() -> tuple[dict[int, list[str]], int | None, float | None]:
     """{pid: [visible window titles]}, foreground pid, seconds since the last keyboard/mouse input."""
+    if sys.platform == "darwin":
+        return {}, _mac_front_pid(), _mac_idle()       # macOS hides other apps' window titles; helpers tell instead
     if sys.platform != "win32":
         return {}, None, None
     import ctypes
@@ -173,8 +177,39 @@ def _windows_titles() -> tuple[dict[int, list[str]], int | None, float | None]:
     return titles, fg, idle
 
 
+def _mac_front_pid() -> int | None:
+    """The frontmost app's process id, without any permission prompt (lsappinfo ships with macOS)."""
+    import subprocess
+    try:
+        asn = subprocess.run(["/usr/bin/lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
+        out = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "pid", asn], capture_output=True, text=True,
+                             timeout=3).stdout
+        m = re.search(r"pid\"?\s*=\s*(\d+)", out)
+        return int(m.group(1)) if m else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _mac_idle() -> float | None:
+    """Seconds since the last keyboard/mouse input (IOKit's HIDIdleTime; no permission needed)."""
+    import subprocess
+    try:
+        out = subprocess.run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True,
+                             timeout=3).stdout
+        m = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', out)
+        return int(m.group(1)) / 1e9 if m else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _blender_config_root() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Blender"
+    return Path(os.environ.get("APPDATA", "")) / "Blender Foundation" / "Blender"
+
+
 def _blender_recent_files() -> list[str]:
-    root = Path(os.environ.get("APPDATA", "")) / "Blender Foundation" / "Blender"
+    root = _blender_config_root()
     out: list[str] = []
     for f in sorted(glob.glob(str(root / "*" / "config" / "recent-files.txt")), reverse=True):
         try:
@@ -187,7 +222,8 @@ def _blender_recent_files() -> list[str]:
 def _ae_recent_project() -> str | None:
     """After Effects 2024+ no longer shows the open project in its window title, so the best available signal is
     the top of AE's own recent-projects list (written to its preferences when a project is opened or saved)."""
-    root = Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects"
+    root = (Path.home() / "Library" / "Preferences" / "Adobe" / "After Effects" if sys.platform == "darwin"
+            else Path(os.environ.get("APPDATA", "")) / "Adobe" / "After Effects")
     files = sorted(glob.glob(str(root / "*" / "Adobe After Effects*Prefs*.txt")),
                    key=lambda f: [int(n) for n in re.findall(r"\d+", Path(f).parent.name)] or [0], reverse=True)
     for f in files:
@@ -299,7 +335,7 @@ def scan_open_projects(db: Database | None = None, tracking: bool = True) -> dic
     recent = None
     seen = set()
     for pid, app, cmd, rss, ours in procs:
-        if ours and not any(t.strip() for t in titles.get(pid, [])):
+        if ours and sys.platform == "win32" and not any(t.strip() for t in titles.get(pid, [])):
             continue
         found = None
         if app == "unreal":                       # the editor is always started with the .uproject path

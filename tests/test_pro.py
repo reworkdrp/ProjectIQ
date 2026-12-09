@@ -55,83 +55,6 @@ def _png(tmp_path) -> str:
     return str(p)
 
 
-def test_anthropic_request_and_parse(fresh_db, tmp_path, monkeypatch):
-    from projectiq.core.credentials import set_secret
-    set_secret(fresh_db, "ai.anthropic_key", "sk-ant-test")
-    fresh_db.set_setting("ai.provider", "anthropic")
-    seen = {}
-
-    def fake_post(url, headers, body, timeout=180):
-        seen.update(url=url, headers=headers, body=body)
-        return {"content": [{"type": "text", "text": "Looks great."}]}
-    monkeypatch.setattr(ai, "_post", fake_post)
-    out = ai.scene_critique(_report(), {"stats": {"mean": 0.4}}, _png(tmp_path))
-    assert out == "Looks great."
-    assert seen["url"] == "https://api.anthropic.com/v1/messages"
-    assert seen["headers"]["x-api-key"] == "sk-ant-test" and seen["headers"]["anthropic-version"] == "2023-06-01"
-    b = seen["body"]
-    assert b["model"] == ai.PROVIDERS["anthropic"]["default_model"] and b["system"] == ai.SCENE_DOCTOR
-    content = b["messages"][0]["content"]
-    assert content[0]["type"] == "image" and content[0]["source"]["media_type"] == "image/png"
-    assert content[1]["type"] == "text" and "Secret Folder" not in content[1]["text"]   # no folder paths sent
-
-
-def test_openai_request_and_parse(fresh_db, tmp_path, monkeypatch):
-    from projectiq.core.credentials import set_secret
-    set_secret(fresh_db, "ai.openai_key", "sk-openai")
-    fresh_db.set_setting("ai.provider", "openai")
-    fresh_db.set_setting("ai.model.openai", "my-model")
-    seen = {}
-
-    def fake_post(url, headers, body, timeout=180):
-        seen.update(url=url, headers=headers, body=body)
-        return {"choices": [{"message": {"content": "Hello"}}]}
-    monkeypatch.setattr(ai, "_post", fake_post)
-    a, b = _png(tmp_path), _png(tmp_path)
-    assert ai.scene_compare({"mean": 0.3}, {"mean": 0.45}, a, b) == "Hello"
-    assert seen["url"] == "https://api.openai.com/v1/chat/completions"
-    assert seen["headers"]["authorization"] == "Bearer sk-openai"
-    body = seen["body"]
-    assert body["model"] == "my-model" and "max_completion_tokens" in body and "max_tokens" not in body
-    assert body["messages"][0] == {"role": "system", "content": ai.SCENE_COMPARE}
-    parts = body["messages"][1]["content"]
-    assert parts[0]["type"] == "text" and [p["type"] for p in parts[1:]] == ["image_url", "image_url"]
-    assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
-
-
-def test_ai_errors_and_cloud_placeholder(fresh_db, monkeypatch):
-    fresh_db.set_setting("ai.provider", "anthropic")
-    with pytest.raises(ai.AIError, match="temporarily unavailable"):
-        ai.provider().chat("s", [{"role": "user", "content": "hi"}])         # no ProjectIQ AI service yet
-    assert "key" not in ai.provider().unavailable_reason().lower()
-    cloud = ai.provider("cloud")
-    assert not cloud.available() and "temporarily unavailable" in cloud.unavailable_reason()
-    with pytest.raises(ai.AIError):
-        cloud.chat("s", [])
-
-    def raise_401(*a, **k):
-        raise urllib.error.HTTPError("u", 401, "bad", {}, io.BytesIO(b'{"error":{"message":"invalid x-api-key"}}'))
-    monkeypatch.setattr(ai.urllib.request, "urlopen", raise_401)
-    with pytest.raises(ai.AIError, match="rejected the API key"):
-        ai._post("https://example.invalid", {}, {})
-
-
-def test_assistant_history_and_context(fresh_db, monkeypatch):
-    from projectiq.core.credentials import set_secret
-    set_secret(fresh_db, "ai.anthropic_key", "k")
-    fresh_db.set_setting("ai.provider", "anthropic")
-    captured = {}
-    monkeypatch.setattr(ai, "_post", lambda url, h, body, timeout=180: captured.update(body=body) or
-                        {"content": [{"type": "text", "text": "ok"}]})
-    hist = [{"role": "assistant", "content": "stray"}, {"role": "user", "content": "Why slow?"}]
-    assert ai.assistant_reply(hist, {"app": "blender"}) == "ok"
-    msgs = captured["body"]["messages"]
-    assert msgs[0]["role"] == "user" and len(msgs) == 1                  # leading assistant turn dropped
-    assert "Context (JSON)" in msgs[0]["content"][0]["text"] and "Why slow?" in msgs[0]["content"][0]["text"]
-    with pytest.raises(ai.AIError):
-        ai.assistant_reply([{"role": "assistant", "content": "x"}], None)
-
-
 def test_payload_preview_lists_everything(tmp_path):
     prev = ai.payload_preview({"report": ai.summarise_for_ai(_report())}, [_png(tmp_path)])
     assert '"health"' in prev and "Images: r.png" in prev and "Secret Folder" not in prev
@@ -329,21 +252,6 @@ def test_ai_retries_temporary_errors(monkeypatch):
         ai._post("u", {}, {}, retries=1)
 
 
-def test_assistant_knows_hardware_and_projects(fresh_db, monkeypatch):
-    from test_core import HW_SMALL
-    from projectiq.core import ai
-    fresh_db.save_hardware(HW_SMALL)
-    fresh_db.upsert_project("C:/p/hero.blend", "blender")
-    sent = {}
-    monkeypatch.setattr(ai.AnthropicProvider, "chat",
-                        lambda self, system, msgs, images=None, max_tokens=0: sent.update(msgs=msgs) or "ok")
-    monkeypatch.setattr(ai.AnthropicProvider, "available", lambda self: True)
-    fresh_db.set_setting("ai.provider", "anthropic")
-    assert ai.assistant_reply([{"role": "user", "content": "why so slow?"}], None) == "ok"
-    first = sent["msgs"][-1]["content"]
-    assert "hero" in first and "ram_gb" in first and first.endswith("why so slow?")
-
-
 def test_image_intent_detection():
     from projectiq.core import ai
     for t in ("/image a mossy rock texture", "Generate an image of a neon city", "make a seamless wood texture",
@@ -355,45 +263,57 @@ def test_image_intent_detection():
     assert ai.clean_image_prompt("/image  a red cube") == "a red cube"
 
 
-def test_generate_and_edit_image(fresh_db, monkeypatch, tmp_path):
-    import base64 as _b
-    from projectiq.core import ai
-    from projectiq.core.credentials import set_secret
-    sent = []
-    png = _b.b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
-
-    def fake(url, key, body=None, files=None, timeout=240):
-        sent.append((url, dict(body), files))
-        return {"data": [{"b64_json": png, "revised_prompt": "a red cube, studio light"}]}
-    monkeypatch.setattr(ai, "_image_request", fake)
-    with pytest.raises(ai.AIError, match="temporarily unavailable"):
-        ai.generate_image("a red cube")
-    set_secret(fresh_db, "ai.openai_key", "sk-x")
-    fresh_db.set_setting("ai.provider", "anthropic")           # chat stays on Claude; images use OpenAI
-    res = ai.generate_image("/image a red cube", "1536x1024")
-    assert Path(res["path"]).read_bytes().startswith(b"\x89PNG") and res["prompt"] == "a red cube, studio light"
-    assert sent[-1][0].endswith("/images/generations") and sent[-1][1]["model"] == ai.IMAGE_MODEL
-    assert sent[-1][1]["size"] == "1536x1024" and sent[-1][1]["prompt"] == "a red cube"
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(b"\x89PNG\r\n\x1a\nref")
-    ai.generate_image("make it blue", reference=str(ref))
-    assert sent[-1][0].endswith("/images/edits") and sent[-1][2] == [("image[]", str(ref))]
-    body, ctype = ai._multipart({"model": "m", "prompt": "p"}, [("image[]", str(ref))])
-    assert b'name="prompt"' in body and b'filename="ref.png"' in body and ctype.startswith("multipart/form-data")
+def test_scene_doctor_reads_render_on_this_computer(fresh_db, tmp_path, local_ai):
+    out = ai.scene_critique(_report(), {"stats": {"mean": 0.4}}, _png(tmp_path))
+    assert out.startswith("## Summary")
+    c = local_ai[-1]
+    assert c["system"] == ai.SCENE_DOCTOR and len(c["images"]) == 1
+    text = c["messages"][0]["content"]
+    assert "Secret Folder" not in text                                  # no folder paths, even locally
 
 
-def test_assistant_sends_attached_images(fresh_db, monkeypatch, tmp_path):
-    from projectiq.core import ai
-    from projectiq.core.credentials import set_secret
-    set_secret(fresh_db, "ai.anthropic_key", "k")
-    fresh_db.set_setting("ai.provider", "anthropic")
-    img = tmp_path / "render.png"
+def test_scene_compare_sends_both_renders(fresh_db, tmp_path, local_ai):
+    a, b = _png(tmp_path), _png(tmp_path)
+    ai.scene_compare({"mean": 0.3}, {"mean": 0.45}, a, b)
+    assert local_ai[-1]["system"] == ai.SCENE_COMPARE and len(local_ai[-1]["images"]) == 2
+
+
+def test_local_ai_errors_and_setup_message(fresh_db, monkeypatch):
+    from projectiq.core import localai
+    monkeypatch.setattr(localai, "installed", lambda: False)
+    with pytest.raises(ai.AIError, match="one-time download"):
+        ai.provider().chat("s", [{"role": "user", "content": "hi"}])
+    reason = ai.provider().unavailable_reason()
+    assert "api key" not in reason.lower() and "paste" not in reason.lower() and "GB" in reason
+    assert ai.provider().key_name == "local"
+    cloud = ai.provider("cloud")
+    assert not cloud.available()
+    with pytest.raises(ai.AIError):
+        cloud.chat("s", [])
+
+
+def test_assistant_history_context_and_hardware(fresh_db, local_ai):
+    from test_core import HW_SMALL
+    fresh_db.save_hardware(HW_SMALL)
+    fresh_db.upsert_project("C:/p/hero.blend", "blender")
+    hist = [{"role": "assistant", "content": "stray"}, {"role": "user", "content": "Why slow?"}]
+    ai.assistant_reply(hist, {"app": "blender"})
+    msgs = local_ai[-1]["messages"]
+    assert msgs[0]["role"] == "user" and len(msgs) == 1                  # leading assistant turn dropped
+    first = msgs[0]["content"]
+    assert "Context (JSON)" in first and first.endswith("Why slow?") and "hero" in first and "ram_gb" in first
+    assert len(first) < ai.MAX_JSON + 500                                 # fits the local model's reading window
+    with pytest.raises(ai.AIError):
+        ai.assistant_reply([{"role": "assistant", "content": "x"}], None)
+
+
+def test_assistant_sees_attached_images(fresh_db, local_ai, tmp_path):
     from PIL import Image
-    Image.new("RGB", (8, 8), (200, 10, 10)).save(img)
-    cap = {}
-    monkeypatch.setattr(ai, "_post", lambda url, h, body, timeout=180: cap.update(body=body) or
-                        {"content": [{"type": "text", "text": "It's red."}]})
-    hist = [{"role": "user", "content": "what colour is this?", "images": [str(img)]}]
-    assert ai.assistant_reply(hist, None, [str(img)]) == "It's red."
-    parts = cap["body"]["messages"][-1]["content"]
-    assert parts[0]["type"] == "image" and parts[0]["source"]["media_type"] == "image/png"
+    imgs = []
+    for i in range(5):
+        p = tmp_path / f"r{i}.png"
+        Image.new("RGB", (8, 8), (200, 10, 10)).save(p)
+        imgs.append(str(p))
+    ai.assistant_reply([{"role": "user", "content": "what colour is this?"}], None, imgs)
+    assert local_ai[-1]["images"] == imgs[:3]                            # at most three per question
+
