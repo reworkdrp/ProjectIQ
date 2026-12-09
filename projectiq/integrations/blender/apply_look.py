@@ -1,0 +1,200 @@
+"""Runs INSIDE Blender on the ORIGINAL file: writes one graded COPY of the project per colour look (the original is
+never saved).
+
+blender -b --factory-startup --disable-autoexec <src.blend> --python apply_look.py -- <plan.json> <result.json>
+plan = {"looks": [{"name", "slope": [r,g,b], "offset": [...], "power": [...], "sat": s, "output": "C:/…/x.blend"}]}
+
+The grade is added in the compositor, right before the output, so every render of the copy has the look:
+  image → (to display colours, exactly as the scene's view transform shows them) → ASC-CDL Color Balance →
+  saturation around Rec.709 luma → (back to linear) → output, with the view transform set to Standard.
+This matches ProjectIQ's preview. If the scene uses a view Look, exposure or gamma that can't be reproduced that way,
+the grade is applied to the linear image instead (close, not exact) and the result says so.
+"""
+import json
+import sys
+import traceback
+
+import bpy  # type: ignore
+
+argv = sys.argv[sys.argv.index("--") + 1:]
+plan = json.load(open(argv[0], encoding="utf-8"))
+result_path = argv[1]
+
+VIEW_SPACE = {"Standard": "sRGB", "AgX": "AgX Base sRGB", "Filmic": "Filmic sRGB",
+              "Khronos PBR Neutral": "Khronos PBR Neutral sRGB"}
+TAG = "ProjectIQ look"
+
+
+def colorspaces():
+    try:
+        return {i.identifier for i in bpy.types.CompositorNodeConvertColorSpace.bl_rna.properties["from_color_space"]
+                .enum_items}
+    except Exception:
+        return set()
+
+
+def linear_name(spaces):
+    for n in ("Linear Rec.709", "Linear", "Linear CIE-XYZ D65"):
+        if n in spaces:
+            return n
+    return None
+
+
+def compositor(scene):
+    """(tree, output socket feeder) for Blender 4.x (scene.node_tree + Composite) and 5.x (compositing group)."""
+    if hasattr(scene, "compositing_node_group"):          # Blender 5
+        tree = scene.compositing_node_group
+        if tree is None:
+            tree = bpy.data.node_groups.new("Compositor", "CompositorNodeTree")
+            scene.compositing_node_group = tree
+        out = next((n for n in tree.nodes if n.bl_idname == "NodeGroupOutput"), None)
+        if out is None or not any(n.bl_idname == "CompositorNodeRLayers" for n in tree.nodes):
+            rl = next((n for n in tree.nodes if n.bl_idname == "CompositorNodeRLayers"), None) or \
+                tree.nodes.new("CompositorNodeRLayers")
+            if out is None:
+                try:
+                    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+                except Exception:
+                    pass
+                out = tree.nodes.new("NodeGroupOutput")
+            if not out.inputs[0].is_linked:
+                tree.links.new(rl.outputs["Image"], out.inputs[0])
+        return tree, [out.inputs[0]]
+    scene.use_nodes = True
+    tree = scene.node_tree
+    outs = [n for n in tree.nodes if n.bl_idname == "CompositorNodeComposite"]
+    if not outs:
+        rl = next((n for n in tree.nodes if n.bl_idname == "CompositorNodeRLayers"), None) or \
+            tree.nodes.new("CompositorNodeRLayers")
+        comp = tree.nodes.new("CompositorNodeComposite")
+        tree.links.new(rl.outputs["Image"], comp.inputs["Image"])
+        outs = [comp]
+    viewers = [n for n in tree.nodes if n.bl_idname == "CompositorNodeViewer"]
+    return tree, [n.inputs["Image"] for n in outs + viewers]
+
+
+def add_grade(scene, look):
+    vs = scene.view_settings
+    tree, inputs = compositor(scene)
+    spaces = colorspaces()
+    lin = linear_name(spaces)
+    view_space = VIEW_SPACE.get(vs.view_transform)
+    exact = bool(lin and view_space in spaces and "sRGB" in spaces and vs.look in ("None", "") and
+                 abs(vs.gamma - 1.0) < 1e-6 and scene.display_settings.display_device == "sRGB")
+    created = []
+    quality = "exact" if exact else "approximate"
+
+    def node(kind, x, y):
+        n = tree.nodes.new(kind)
+        n.location = (x, y)
+        n.label = TAG
+        created.append(n)
+        return n
+
+    feed_socket = inputs[0].links[0].from_socket if inputs[0].is_linked else None
+    if feed_socket is None:
+        return False, "nothing feeds the compositor output"
+    base = inputs[0].node.location
+    x, y = base.x - 1400, base.y - 260
+    cur = feed_socket
+    if exact:
+        if abs(vs.exposure) > 1e-6:
+            ex = node("CompositorNodeExposure", x, y)
+            ex.inputs["Exposure"].default_value = vs.exposure
+            tree.links.new(cur, ex.inputs["Image"])
+            cur = ex.outputs["Image"]
+            x += 200
+        to_disp = node("CompositorNodeConvertColorSpace", x, y)
+        to_disp.from_color_space, to_disp.to_color_space = lin, view_space
+        tree.links.new(cur, to_disp.inputs["Image"])
+        cur = to_disp.outputs["Image"]
+        x += 200
+    cb = node("CompositorNodeColorBalance", x, y)
+    cb.correction_method = "OFFSET_POWER_SLOPE"
+    for key in ("slope", "power", "offset"):          # node properties (4.x) or input sockets (newer)
+        val = list(look[key])
+        try:
+            setattr(cb, key, val)
+        except (AttributeError, TypeError):
+            sock = next((s for s in cb.inputs if s.name.lower() == key), None)
+            if sock is not None:
+                sock.default_value = val + [1.0] * (len(sock.default_value) - 3)
+    for key in ("offset_basis",):
+        try:
+            setattr(cb, key, 0.0)
+        except (AttributeError, TypeError):
+            sock = next((s for s in cb.inputs if s.name.lower().replace(" ", "_") == key), None)
+            if sock is not None:
+                sock.default_value = 0.0
+    tree.links.new(cur, cb.inputs["Image"])
+    cur = cb.outputs["Image"]
+    x += 220
+    if abs(look["sat"] - 1.0) > 1e-4 and not hasattr(bpy.types, "CompositorNodeMixRGB"):
+        hs = node("CompositorNodeHueSat", x, y)       # no Mix node in this Blender: HSV saturation (close)
+        sock = next((s for s in hs.inputs if s.name == "Saturation"), None)
+        if sock is not None:
+            sock.default_value = look["sat"]
+        else:
+            hs.color_saturation = look["sat"]
+        tree.links.new(cur, hs.inputs["Image"])
+        cur = hs.outputs["Image"]
+        x += 220
+        quality = "close"
+    elif abs(look["sat"] - 1.0) > 1e-4:
+        bw = node("CompositorNodeRGBToBW", x, y - 160)
+        tree.links.new(cur, bw.inputs["Image"])
+        sub = node("CompositorNodeMixRGB", x + 180, y)
+        sub.blend_type, sub.use_clamp = "SUBTRACT", False
+        sub.inputs[0].default_value = 1.0
+        tree.links.new(cur, sub.inputs[1])
+        tree.links.new(bw.outputs[0], sub.inputs[2])
+        mul = node("CompositorNodeMixRGB", x + 360, y)
+        mul.blend_type, mul.use_clamp = "MULTIPLY", False
+        mul.inputs[0].default_value = 1.0
+        mul.inputs[2].default_value = (look["sat"], look["sat"], look["sat"], 1.0)
+        tree.links.new(sub.outputs[0], mul.inputs[1])
+        add = node("CompositorNodeMixRGB", x + 540, y)
+        add.blend_type, add.use_clamp = "ADD", True
+        add.inputs[0].default_value = 1.0
+        tree.links.new(mul.outputs[0], add.inputs[1])
+        tree.links.new(bw.outputs[0], add.inputs[2])
+        cur = add.outputs[0]
+        x += 740
+    if exact:
+        back = node("CompositorNodeConvertColorSpace", x, y)
+        back.from_color_space, back.to_color_space = "sRGB", lin
+        tree.links.new(cur, back.inputs["Image"])
+        cur = back.outputs["Image"]
+        vs.view_transform = "Standard"
+        vs.exposure = 0.0
+    for inp in inputs:
+        tree.links.new(cur, inp)
+    frame = tree.nodes.new("NodeFrame")
+    frame.label = f"{TAG}: {look['name']}"
+    for n in created:
+        n.parent = frame
+    created.append(frame)
+    return True, quality
+
+
+saved, errors = [], []
+try:
+    scene = bpy.context.scene
+    for look in plan["looks"]:
+        try:
+            ok, how = add_grade(scene, look)
+            if not ok:
+                errors.append({"look": look["name"], "error": how})
+                continue
+            bpy.ops.wm.save_as_mainfile(filepath=look["output"], copy=True, relative_remap=True)
+            saved.append({"look": look["name"], "output": look["output"], "match": how})
+        except Exception as exc:
+            errors.append({"look": look.get("name"), "error": f"{type(exc).__name__}: {exc}"})
+        finally:
+            bpy.ops.wm.revert_mainfile()          # back to the untouched original for the next look
+            scene = bpy.context.scene
+    result = {"ok": bool(saved), "saved": saved, "errors": errors}
+except Exception as exc:
+    result = {"ok": False, "error": str(exc), "trace": traceback.format_exc(), "saved": saved, "errors": errors}
+with open(result_path, "w", encoding="utf-8") as fh:
+    json.dump(result, fh)

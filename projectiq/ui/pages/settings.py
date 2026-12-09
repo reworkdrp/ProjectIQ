@@ -231,7 +231,7 @@ class SettingsPage(QWidget):
                                       "an executable manually.")
         apps = detect_apps()
         db = get_db()
-        for key in ("blender", "resolve", "aftereffects"):
+        for key in ("blender", "resolve", "aftereffects", "unreal"):
             a = apps[key]
             c = Card(padding=18)
             status = Pill("Connected" if a["installed"] else "Not found", C["good"] if a["installed"] else C["text3"])
@@ -244,8 +244,13 @@ class SettingsPage(QWidget):
                    "resolve": ".drp exports are analysed without Resolve. For live analysis of the open project, "
                               "Resolve Studio with External scripting set to Local is required.",
                    "aftereffects": ".aep/.aepx files are analysed without After Effects. Fix uses After Effects "
-                                   "to create the optimised copy. For exact data run ProjectIQ_Export.jsx."}[key]
+                                   "to create the optimised copy. For exact data run ProjectIQ_Export.jsx.",
+                   "unreal": ".uproject projects are analysed from their files (settings, content, caches and the "
+                             "latest editor log) without opening the editor. Rendering and colour looks use the "
+                             "Unreal Editor that matches the project's engine version."}[key]
             c.lay.addWidget(label(how, "Faint", wrap=True))
+            if a["installed"]:
+                c.lay.addLayout(self._helper_row(key))
             if len(a["candidates"]) > 1:
                 c.lay.addWidget(label("Other versions found: " + ", ".join(x["version"] or x["path"]
                                                                            for x in a["candidates"][1:]), "Faint", wrap=True))
@@ -265,6 +270,48 @@ class SettingsPage(QWidget):
                 row.insertWidget(1, button("Save export script…", "Ghost", "download", on_click=self._save_jsx))
             c.lay.addLayout(row)
             self.body.addWidget(c)
+
+    def _helper_row(self, key: str):
+        """ProjectIQ's small helper inside the app: activity per task (modelling, Color page…), Blender's node
+        panel and Ctrl+Shift+V paste."""
+        from ...core import helpers
+        what = {"blender": "Helper in Blender: time per activity, Node Library panel, Ctrl+Shift+V paste",
+                "aftereffects": "Helper in After Effects: time per activity and the open project",
+                "unreal": "Helper in the Unreal Editor: time per activity (needs the Python Editor Script Plugin)",
+                "resolve": "Pages (Edit, Color, Fusion…) come from Resolve's scripting — nothing to install"}[key]
+        row = hbox(spacing=8)
+        if key == "resolve":
+            row.addWidget(label("✓ " + what, "Faint", wrap=True), 1)
+            return row
+        st = {"blender": helpers.blender_status, "aftereffects": helpers.ae_status,
+              "unreal": helpers.unreal_status}[key]()
+        row.addWidget(label(("✓ " if st["ok"] else "") + what, "Faint", wrap=True), 1)
+        if not st["ok"]:
+            row.addWidget(button("Install helper", "Ghost", "download",
+                                 on_click=lambda _=False, k=key: self._install_helper(k)))
+        return row
+
+    def _install_helper(self, key: str):
+        from ...core import helpers
+        try:
+            if key == "blender":
+                n = len(helpers.install_blender())
+                msg = f"Installed for {n} Blender version{'s' if n != 1 else ''}. Restart Blender to load it."
+            elif key == "aftereffects":
+                res = helpers.install_ae(elevate=True)
+                msg = ("Installed. Restart After Effects to load it." if not res["needs_admin"] else
+                       "Windows didn't allow writing to After Effects' Scripts folder. Run ProjectIQ as "
+                       "administrator once and try again.")
+                if res["prefs_changed"]:
+                    msg += " “Allow Scripts to Write Files” is now on."
+            else:
+                helpers.install_unreal()
+                msg = "Installed. Restart the Epic Games Launcher and the Unreal Editor to load it."
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Install helper", str(exc))
+            return
+        QMessageBox.information(self, "Install helper", msg)
+        self.show_section("apps")
 
     def _locate(self, key):
         filt = "Applications (*.exe)" if os.name == "nt" else "All files (*)"
@@ -818,36 +865,44 @@ SELLING_POINT = ("ProjectIQ Pro turns ProjectIQ from a project-monitoring tool i
                  "workflow optimisation platform.")
 
 FREE_VS_PRO = [
-    ("Project analysis & health score", "Yes", "Yes"),
-    ("Resolve & After Effects inspectors", "Yes", "+ AI colour & expression help"),
-    ("Live CPU / RAM / GPU / VRAM monitor", "Live", "+ history & AI advice"),
-    ("Safe fixes per optimised copy", "Up to 2", "Unlimited"),
-    ("Scene Enhance", "Looks or 2 enhancements", "AI Enhance, any mix, variations"),
-    ("Colour palettes", "Extract & export", "+ AI mood & grading advice"),
-    ("Presets & Nodes library", "Yes", "Yes"),
-    ("Render queue", f"Up to 3 waiting", "Unlimited, scheduled, auto shut-down"),
+    ("Project analysis & health score (Blender, Resolve, After Effects, Unreal)", "Yes", "Yes"),
+    ("Command Centre: live CPU / RAM / GPU / VRAM per app", "Yes", "Yes"),
+    ("Time tracking per project and per activity", "Yes", "Yes"),
+    ("AI performance advice for recorded sessions", "Unlimited", "Unlimited"),
+    ("AI palette mood & lighting colours", "Unlimited", "Unlimited"),
+    ("Safe fixes per optimised copy", "Up to 2", "All at once, values picked for you"),
+    ("Exact duplicates → instances (same render)", "Yes", "Yes"),
+    ("Enhance", "Looks or 2 enhancements", "AI Enhance, any mix, variations"),
+    ("Colour looks", "10 looks, previews & LUT export", "AI-designed looks written into project copies"),
+    ("Presets & Nodes (Blender paste, Fusion, AE expressions)", "Yes", "Yes"),
+    ("Render queue (all four apps)", "Up to 3 waiting", "Unlimited, scheduled, auto shut-down"),
     ("Auto version backups", "Last 10 per project", "Unlimited + labels"),
     ("Pack & share", "Yes", "Yes"),
-    ("Scene Doctor", "Measured check", "+ AI critique"),
+    ("Scene Doctor", "Measured check", "+ AI critique and before / after"),
     ("AI project analysis", "—", "Yes"),
-    ("Smart Optimizer & batch optimising", "—", "Yes"),
-    ("AI Workflow Assistant", "—", "Yes"),
+    ("Smart Optimizer, proxies & batch optimising", "—", "Yes"),
+    ("AI Workflow Assistant (with image creation)", "—", "Yes"),
+    ("AI expression fixes (After Effects)", "—", "Yes"),
 ]
 
 PRO_GROUPS = [
-    ("AI Analysis & Scene Doctor", ["Deep AI analysis of Blender, DaVinci Resolve and After Effects projects",
-                                    "Explains complex bottlenecks and why they happen on your hardware",
+    ("AI Colour Assistant", ["Looks designed by the AI for your own frames and your direction",
+                             "Written straight into graded copies: a .blend, an .aep, a Resolve timeline or an "
+                             "Unreal level", "Every look also as a .cube LUT and an Unreal LUT texture",
+                             "Your original project is never changed"], "colour"),
+    ("AI Analysis & Scene Doctor", ["Deep AI analysis of Blender, Resolve, After Effects and Unreal projects",
+                                    "Explains bottlenecks and why they happen on your hardware",
                                     "Prioritised fixes and predicted render slowdowns",
                                     "AI critique of your render: lighting, composition, exposure, colour",
-                                    "Before/after render comparison and professional PDF reports"], "ai_analysis"),
-    ("Smart Optimizer", ["Choose texture sizes, subdivision levels and render settings yourself",
+                                    "Before / after comparison and professional PDF reports"], "ai_analysis"),
+    ("Smart Optimizer", ["Every safe fix in one pass — ProjectIQ picks the best values for you",
                          "Resolve and After Effects proxy optimisation",
                          "Batch-optimise many projects at once",
-                         "Before-and-after performance comparison",
+                         "Before-and-after renders to prove nothing changed",
                          "Always works on copies; never overwrites originals"], "optimizer"),
     ("AI Workflow Assistant", ["Ask questions about your projects",
-                               "Troubleshooting help for Blender, Resolve and After Effects",
-                               "Workflow and performance recommendations"], "assistant"),
+                               "Troubleshooting for Blender, Resolve, After Effects and Unreal",
+                               "Create and edit images with /image"], "assistant"),
 ]
 
 

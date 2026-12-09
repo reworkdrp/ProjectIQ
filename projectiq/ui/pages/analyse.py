@@ -39,7 +39,8 @@ class DropZone(QFrame):
         badge = IconBadge("upload", C["accent"], 46, 22)
         l.addWidget(badge, 0, Qt.AlignCenter)
         l.addWidget(label("Drop a project here", "H2"), 0, Qt.AlignCenter)
-        l.addWidget(label("Blender .blend  ·  DaVinci Resolve .drp  ·  After Effects .aep / .aepx", "Faint"),
+        l.addWidget(label("Blender .blend  ·  DaVinci Resolve .drp  ·  After Effects .aep / .aepx  ·  Unreal .uproject",
+                          "Faint"),
                     0, Qt.AlignCenter)
         row = hbox(None, button("Browse files…", "Primary", "folder", on_click=self.browse), None)
         l.addSpacing(4)
@@ -49,7 +50,8 @@ class DropZone(QFrame):
                                   ("resolve", "DaVinci Resolve", "Connects to a running DaVinci Resolve via its "
                                                                  "scripting API"),
                                   ("aftereffects", "After Effects", "The project open in After Effects (its last "
-                                                                    "saved version)")):
+                                                                    "saved version)"),
+                                  ("unreal", "Unreal Engine", "The project open in the Unreal Editor")):
             open_row.addWidget(button(text, icon_name=app_id, tip=tip,
                                       on_click=lambda _=False, a=app_id: self.analyse_open(a)))
         open_row.addStretch(1)
@@ -79,7 +81,7 @@ class DropZone(QFrame):
             if ae_live.ae_running():
                 return self.ae_live_requested()      # read it from After Effects itself: full detail
         from ...core import activity
-        label_ = {"blender": "Blender", "aftereffects": "After Effects"}[app_id]
+        label_ = {"blender": "Blender", "aftereffects": "After Effects", "unreal": "Unreal Engine"}[app_id]
         snap = activity.scan_open_projects(tracking=False)
         items = [i for i in snap["items"] if i["app"] == app_id]
         with_path = [i for i in items if i.get("path")]

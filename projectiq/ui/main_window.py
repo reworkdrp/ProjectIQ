@@ -126,6 +126,8 @@ class MainWindow(QMainWindow):
         self._store_timer.timeout.connect(self._refresh_purchase)
         self._store_timer.start()
         QTimer.singleShot(5000, self._refresh_purchase)
+        if takeover is None and not os.environ.get("PROJECTIQ_TEST"):
+            QTimer.singleShot(4000, self._install_helpers)
         if takeover is None:
             state.settings_changed.connect(self.activity.apply_settings)
             QApplication.instance().aboutToQuit.connect(self.activity.stop)
@@ -450,6 +452,13 @@ class MainWindow(QMainWindow):
         from .app import rebuild_window
         rebuild_window(self, _theme.resolve(choice))
         return True
+
+    def _install_helpers(self):
+        """Keep ProjectIQ's in-app helpers (activity per task, Blender node panel…) installed and up to date —
+        silently, for everything that doesn't need a Windows permission prompt."""
+        from ..core import helpers
+        from .widgets import run_bg
+        run_bg(lambda progress=None, cancel=None: helpers.auto_install(), lambda _r: None, lambda _m: None)
 
     def _move_indicator(self, btn, animate=True):
         ind = getattr(self, "nav_indicator", None)

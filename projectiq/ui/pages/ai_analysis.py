@@ -236,6 +236,10 @@ class AIAnalysisPage(QWidget):
     def run_ai(self):
         if self.worker or not self.report or not require_pro("ai_analysis", self):
             return
+        problem = ai.validate_project_file(self.report.get("path", ""), self.report.get("app"))
+        if problem:
+            QMessageBox.information(self, "AI Analysis", problem)
+            return
         from ..ai_ui import ensure_ai
         if not ensure_ai(self):
             return

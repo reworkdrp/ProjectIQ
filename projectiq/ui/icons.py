@@ -31,6 +31,8 @@ P = {
     "good": '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.8"/>',
     "star": '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>',
     "tag": '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+    "help": '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.2-2.4 3.6M12 17.2h.01"/>',
+    "code": '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
     "copy": '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
     "refresh": '<path d="M20 11A8 8 0 0 0 5.6 6.4L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.4 4.6L21 15"/><path d="M21 20v-5h-5"/>',
@@ -69,6 +71,7 @@ P = {
     "blender": '<circle cx="14" cy="13" r="6"/><circle cx="14" cy="13" r="2.4"/><path d="M8.5 10.5 3 7M10 8 6 4.5M3 13h5"/>',
     "resolve": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="8.5" r="2.4"/><circle cx="8.8" cy="14" r="2.4"/><circle cx="15.2" cy="14" r="2.4"/>',
     "aftereffects": '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 16 2.6-8h.8L13 16M8 13.5h4"/><path d="M14.5 13.5h3.5a1.8 1.8 0 0 0-3.5-.6v1.6a1.8 1.8 0 0 0 3.3.9"/>',
+    "unreal": '<circle cx="12" cy="12" r="9"/><path d="M9.5 7.5v6.2c0 1.6 1 2.6 2.5 2.6s2.5-1 2.5-2.6V7.5"/><path d="M14.5 16.5l2-1.2"/>',
     "drag": '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
 }
 

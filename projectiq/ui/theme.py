@@ -54,8 +54,9 @@ M: dict = {}
 SEV_COLORS: dict = {}
 LEVEL_COLORS: dict = {}
 MODE = DEFAULT_MODE
-APP_COLORS = {"blender": "#E87D0D", "resolve": "#3D8FE0", "aftereffects": "#7E7EF2"}
-APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects"}
+APP_COLORS = {"blender": "#E87D0D", "resolve": "#3D8FE0", "aftereffects": "#7E7EF2", "unreal": "#9AA3B5"}
+APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects",
+              "unreal": "Unreal Engine"}
 
 
 CHOICES = {"light": "Light", "dark": "Dark", "system": "Match Windows"}

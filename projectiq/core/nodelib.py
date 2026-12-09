@@ -90,15 +90,67 @@ def get(item_id: int) -> dict | None:
 
 def _add(app: str, kind: str, name: str, file: str, source: str, nodes: int, summary: str, tags: str = "") -> int:
     cur = get_db().execute(
-        "INSERT INTO node_items(app, kind, name, file, source, nodes, summary, tags, created_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?)", (app, kind, name, file, source, nodes, summary, tags, time.time()))
+        "INSERT INTO node_items(app, kind, name, file, source, nodes, summary, tags, created_at, block) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?)", (app, kind, name, file, source, nodes, summary, tags, time.time(), name))
+    if app == "blender":
+        write_blender_index()
     return int(cur.lastrowid)
+
+
+# ------------------------------------------------------------------ Blender: index, clipboard, inbox
+def write_blender_index() -> None:
+    """The list the Blender helper's Node Library panel shows (file, editor type, datablock name)."""
+    rows = [{"file": r["file"], "kind": r["kind"], "name": r["block"] or r["name"], "label": r["name"]}
+            for r in get_db().query("SELECT * FROM node_items WHERE app='blender' ORDER BY name")]
+    p = library_dir() / "blender_index.json"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def copy_for_blender(item_id: int) -> dict:
+    """'Copy' in ProjectIQ → Ctrl+Shift+V in any Blender node editor pastes it (via the ProjectIQ helper)."""
+    it = get(item_id)
+    if not it or it["app"] != "blender" or not os.path.exists(it["file"]):
+        raise FileNotFoundError("That node setup's file is missing.")
+    clip = {"file": it["file"], "kind": it["kind"], "name": it.get("block") or it["name"], "t": time.time()}
+    (library_dir() / "clipboard.json").write_text(json.dumps(clip), encoding="utf-8")
+    used(item_id)
+    return clip
+
+
+def import_inbox() -> int:
+    """Node setups saved from inside Blender (helper panel › Save selected nodes) join the library."""
+    inbox = library_dir() / "inbox"
+    if not inbox.is_dir():
+        return 0
+    n = 0
+    for f in sorted(inbox.glob("*.json")):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if os.path.exists(d.get("file", "")) and not get_db().one(
+                    "SELECT id FROM node_items WHERE file=?", (d["file"],)):
+                _add("blender", d.get("kind") or "GeometryNodeTree", d.get("name") or Path(d["file"]).stem,
+                     d["file"], d.get("source") or "Blender", int(d.get("nodes") or 0),
+                     f"{int(d.get('nodes') or 0)} nodes, saved from Blender")
+                n += 1
+        except (OSError, ValueError, KeyError):
+            pass
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    return n
 
 
 def rename(item_id: int, name: str) -> None:
     name = name.strip()
     if name:
-        get_db().execute("UPDATE node_items SET name=? WHERE id=?", (name, item_id))
+        db = get_db()
+        db.execute("UPDATE node_items SET block=COALESCE(block, name) WHERE id=?", (item_id,))  # keep the real name
+        db.execute("UPDATE node_items SET name=? WHERE id=?", (name, item_id))
+        if (get(item_id) or {}).get("app") == "blender":
+            write_blender_index()
 
 
 def set_tags(item_id: int, tags: str) -> None:
@@ -115,6 +167,8 @@ def delete(item_id: int) -> None:
     if not it:
         return
     get_db().execute("DELETE FROM node_items WHERE id=?", (item_id,))
+    if it["app"] == "blender":
+        write_blender_index()
     f = Path(it["file"])
     try:
         if f.exists() and library_dir() in f.resolve().parents:   # only files the library itself made
@@ -393,3 +447,129 @@ def export_copy(item_id: int, dest_folder: str) -> str:
     dst = _unique(Path(dest_folder), safe_name(it["name"]), src.suffix)
     shutil.copy2(src, dst)
     return str(dst)
+
+
+# ------------------------------------------------------------------ After Effects: expressions & user presets
+KIND_LABEL["expression"] = "Expression"
+AE_SNIPPETS = [
+    ("Wiggle (smooth shake)", "Position / Rotation / any property",
+     "// frequency (per second), amount (in the property's units)\nwiggle(2, 25);"),
+    ("Wiggle on one axis only", "Position",
+     "w = wiggle(2, 30);\n[w[0], value[1]];"),
+    ("Loop keyframes forever", "Any keyframed property",
+     "loopOut(\"cycle\");"),
+    ("Ping-pong loop", "Any keyframed property",
+     "loopOut(\"pingpong\");"),
+    ("Bounce after the last keyframe", "Position / Scale / Rotation",
+     "// overshoot that settles after the last keyframe\namp = .06; freq = 2.5; decay = 6;\n"
+     "n = 0;\nif (numKeys > 0) { n = nearestKey(time).index; if (key(n).time > time) n--; }\n"
+     "if (n == 0) { value; } else {\n  t = time - key(n).time;\n"
+     "  v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\n"
+     "  value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\n}"),
+    ("Inertia (settle) for scale", "Scale",
+     "amp = .1; freq = 2; decay = 5;\nn = numKeys ? nearestKey(time).index : 0;\n"
+     "if (n && key(n).time > time) n--;\nt = n ? time - key(n).time : 0;\n"
+     "if (n && t < 2) { v = velocityAtTime(key(n).time - .001);\n"
+     "  value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t); } else value;"),
+    ("Constant rotation", "Rotation",
+     "// degrees per second\ntime * 90;"),
+    ("Blink on / off", "Opacity",
+     "// blinks per second\nMath.round(time * 2) % 2 ? 0 : 100;"),
+    ("Fade in and out at layer ends", "Opacity",
+     "fade = .5; // seconds\nMath.min(linear(time, inPoint, inPoint + fade, 0, 100),\n"
+     "         linear(time, outPoint - fade, outPoint, 100, 0));"),
+    ("Counting number", "Source Text",
+     "start = 0; end = 1000; dur = 2; // seconds\n"
+     "Math.round(linear(time, inPoint, inPoint + dur, start, end)).toLocaleString();"),
+    ("Clock / timer text", "Source Text",
+     "s = Math.floor(time);\nm = Math.floor(s / 60);\n"
+     "(\"0\" + m).slice(-2) + \":\" + (\"0\" + (s % 60)).slice(-2);"),
+    ("Follow another layer (with delay)", "Position",
+     "delay = .15; // seconds\nthisComp.layer(\"Leader\").transform.position.valueAtTime(time - delay);"),
+    ("Look at a layer", "Rotation",
+     "target = thisComp.layer(\"Target\").transform.position;\n"
+     "d = target - transform.position;\nradiansToDegrees(Math.atan2(d[1], d[0]));"),
+    ("Keep stroke width constant when scaling", "Shape › Stroke Width",
+     "value / (length(toComp([0, 0]), toComp([0.7071, 0.7071])) || 0.001);"),
+    ("Scale to fit the comp", "Scale",
+     "r = sourceRectAtTime(time);\ns = Math.min(thisComp.width / r.width, thisComp.height / r.height) * 100;\n[s, s];"),
+    ("Text box auto-size (padding)", "Shape › Rectangle Size",
+     "r = thisComp.layer(\"Text\").sourceRectAtTime(time);\npad = 30;\n[r.width + pad * 2, r.height + pad * 2];"),
+    ("Snap to whole pixels", "Position",
+     "[Math.round(value[0]), Math.round(value[1])];"),
+    ("Map a slider to a range", "Any property",
+     "s = effect(\"Slider Control\")(\"Slider\");\nlinear(s, 0, 100, 0, 360);"),
+    ("Random value per layer (stable)", "Any property",
+     "seedRandom(index, true);\nrandom(0, 100);"),
+    ("Time remap: hold last frame", "Time Remap",
+     "Math.min(time, source.duration - thisComp.frameDuration);"),
+    ("Audio-driven scale", "Scale",
+     "a = thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\");\n"
+     "s = 100 + linear(a, 0, 30, 0, 40);\n[s, s];"),
+    ("Typewriter cursor", "Source Text",
+     "t = text.sourceText; n = Math.floor(linear(time, inPoint, inPoint + 2, 0, t.length));\n"
+     "t.substr(0, n) + (Math.round(time * 2) % 2 ? \"|\" : \"\");"),
+]
+
+
+def _expr_dir() -> Path:
+    p = library_dir() / "After Effects" / "Expressions"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def save_snippet(name: str, code: str, where: str = "", source: str = "You", tags: str = "") -> int:
+    name = (name or "").strip() or "Expression"
+    f = _unique(_expr_dir(), safe_name(name), ".txt")
+    f.write_text(code, encoding="utf-8")
+    return _add("aftereffects", "expression", name, str(f), source, 0, where, tags)
+
+
+def seed_snippets() -> int:
+    """Put ProjectIQ's ready-made expressions in the library once (the user can delete or edit them)."""
+    db = get_db()
+    if db.get_setting("nodes.snippets_seeded"):
+        return 0
+    n = 0
+    for name, where, code in AE_SNIPPETS:
+        save_snippet(name, code, where, "ProjectIQ", "built-in")
+        n += 1
+    db.set_setting("nodes.snippets_seeded", True)
+    return n
+
+
+def snippet_text(item_id: int) -> str:
+    it = get(item_id)
+    if not it:
+        raise FileNotFoundError("That expression is missing.")
+    used(item_id)
+    return Path(it["file"]).read_text(encoding="utf-8")
+
+
+def ae_user_preset_files() -> list[str]:
+    """Every .ffx in After Effects' User Presets folders (all versions), newest version first."""
+    docs = Path.home() / "Documents" / "Adobe"
+    out, seen = [], set()
+    for d in sorted(docs.glob("After Effects *"), key=lambda p: p.name, reverse=True) if docs.exists() else []:
+        for f in (d / "User Presets").rglob("*.ffx") if (d / "User Presets").is_dir() else []:
+            if f.name.lower() not in seen and "projectiq" not in str(f.parent).lower():
+                seen.add(f.name.lower())
+                out.append(str(f))
+    return out
+
+
+def import_ae_user_presets() -> tuple[int, int]:
+    """Import the user's own After Effects presets that aren't in the library yet. Returns (added, found)."""
+    db = get_db()
+    have = {r["source"] for r in db.query("SELECT source FROM node_items WHERE kind='ffx'")}
+    found = ae_user_preset_files()
+    added = 0
+    for f in found:
+        if f in have:
+            continue
+        try:
+            import_preset_file(f)
+            added += 1
+        except (OSError, ValueError):
+            continue
+    return added, len(found)

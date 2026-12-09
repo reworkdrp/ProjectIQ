@@ -98,6 +98,16 @@ CREATE TABLE IF NOT EXISTS work_sessions (
     saves INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_ws_key ON work_sessions(project_key);
+CREATE TABLE IF NOT EXISTS work_tasks (
+    session_id INTEGER NOT NULL,
+    app TEXT NOT NULL,
+    project_key TEXT NOT NULL,
+    task TEXT NOT NULL,
+    seconds REAL DEFAULT 0,
+    day TEXT NOT NULL,
+    PRIMARY KEY (session_id, task, day)
+);
+CREATE INDEX IF NOT EXISTS idx_wt_key ON work_tasks(project_key);
 CREATE INDEX IF NOT EXISTS idx_ws_seen ON work_sessions(last_seen);
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,6 +148,11 @@ CREATE TABLE IF NOT EXISTS optimisations (
 """
 
 
+MIGRATIONS = (
+    "ALTER TABLE node_items ADD COLUMN block TEXT",            # the datablock's own name inside a Blender item
+)
+
+
 class Database:
     """Thread-safe thin wrapper; one connection guarded by a lock."""
 
@@ -149,6 +164,11 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
+        for sql in MIGRATIONS:                   # columns added after the first release (no-op once present)
+            try:
+                self.conn.execute(sql)
+            except sqlite3.OperationalError:
+                pass
         self.conn.commit()
 
     # ---- generic helpers -------------------------------------------------

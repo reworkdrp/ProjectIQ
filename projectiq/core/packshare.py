@@ -72,6 +72,51 @@ def pack_aftereffects(path: str, footage: list[str], dest_parent: str, make_zip:
     return res
 
 
+UE_SKIP = {"deriveddatacache", "intermediate", "saved", ".vs", ".vscode", ".idea", ".git", ".svn"}
+
+
+def pack_unreal(uproject: str, dest_parent: str, make_zip: bool = False, cancel=None) -> dict:
+    """An Unreal project without everything the editor rebuilds (DerivedDataCache, Intermediate, Saved, IDE
+    folders). Binaries stay for Blueprint-only projects (they hold prebuilt plugin DLLs); C++ projects drop them —
+    the other PC rebuilds them from Source."""
+    up = Path(uproject)
+    if not up.is_file():
+        raise RunError(f"File not found: {uproject}")
+    root = up.parent
+    cpp = (root / "Source").is_dir()
+    skip = UE_SKIP | ({"binaries"} if cpp else set())
+    dest = _unique_dir(Path(dest_parent), f"{up.stem} (packed)")
+    copied, total, n = [], 0, 0
+    for dirpath, dirs, files in os.walk(root):
+        rel = Path(dirpath).relative_to(root)
+        if cancel is not None and cancel.is_set():
+            raise RunError("Cancelled.")
+        if rel == Path("."):
+            dirs[:] = [d for d in dirs if d.lower() not in skip]
+        else:
+            dirs[:] = [d for d in dirs if d.lower() not in (".vs", ".git", ".svn")]
+        if Path(dest).resolve() == Path(dirpath).resolve() or Path(dest).resolve() in Path(dirpath).resolve().parents:
+            dirs[:] = []
+            continue
+        for f in files:
+            if rel == Path(".") and f.lower().endswith((".sln", ".vcxproj", ".suo")):
+                continue
+            s = Path(dirpath) / f
+            d = dest / rel / f
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(s, d)
+            total += d.stat().st_size
+            n += 1
+    copied.append({"kind": "Project", "name": up.name, "files": n})
+    res = {"ok": True, "folder": str(dest), "copied": copied, "missing": [], "bytes": total,
+           "note": "Open the .uproject from this folder with the same engine version. The first start rebuilds "
+                   "shaders and caches" + (" and compiles the C++ code." if cpp else ".")}
+    _readme(dest, uproject, res)
+    if make_zip:
+        res["zip"] = _zip(dest)
+    return res
+
+
 def _zip(folder: Path) -> str:
     base = str(folder)
     return shutil.make_archive(base, "zip", root_dir=str(folder.parent), base_dir=folder.name)

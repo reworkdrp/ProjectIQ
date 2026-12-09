@@ -1,5 +1,9 @@
-"""Scene Enhance (Enhance tab): one-click looks and single enhancements on a copy of a Blender scene (free), plus
-AI Enhance, any mix with your own strengths, and variations side by side (Pro)."""
+"""Enhance (Enhance tab), for every app.
+
+Blender: one-click looks and single enhancements on a copy of the scene (free), plus AI Enhance, any mix with your
+own strengths, and variations side by side (Pro).
+DaVinci Resolve, After Effects, Unreal: the project's enhancement recommendations from its analysis (Unreal
+settings can be applied in one click, with Undo) and colour looks for the whole project (see Colour Assistant)."""
 from __future__ import annotations
 
 import os
@@ -25,8 +29,8 @@ from .fix import CompareSlider
 class SceneEnhancePage(QWidget):
     def __init__(self):
         super().__init__()
-        outer, body, right = page_scaffold("Scene Enhance", "Better light, colour and atmosphere for Blender scenes — "
-                                                            "always on a copy, with a before / after render",
+        outer, body, right = page_scaffold("Enhance", "Better light, colour and atmosphere — for Blender, Resolve, "
+                                                      "After Effects and Unreal, always safely on a copy",
                                            switch=switch("enhance"))
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -35,14 +39,19 @@ class SceneEnhancePage(QWidget):
         self.preset = "cinematic"
 
         src = Card(padding=18, spacing=10)
-        src.lay.addLayout(card_header("Scene", "A saved .blend with a camera"))
+        src.lay.addLayout(card_header("Project", "A saved .blend, .aep, .uproject — or the project open in its app"))
         self.path = QLineEdit()
-        self.path.setPlaceholderText("Drop a .blend here, choose one, or use the project open in Blender")
+        self.path.setPlaceholderText("Drop a project here, choose one, or use the one that's open")
         src.lay.addLayout(hbox(self.path, button("Choose…", None, "file", on_click=self._pick),
-                               button("Open in Blender", None, "blender", on_click=self._from_open), spacing=8))
+                               button("Use the open project", None, "pulse", on_click=self._from_open), spacing=8))
         body.addWidget(src)
+        self.other = Card(padding=18, spacing=10)          # Resolve / After Effects / Unreal
+        self.other.hide()
+        body.addWidget(self.other)
+        self.path.textChanged.connect(self._mode_for)
 
         looks = Card(padding=18, spacing=10)
+        self._blender_parts = [looks]
         looks.lay.addLayout(card_header("1. Pick a look", "Free: any one look at the standard strength"))
         grid = QGridLayout()
         grid.setSpacing(12)
@@ -87,6 +96,7 @@ class SceneEnhancePage(QWidget):
         body.addWidget(looks)
 
         pro = Card(padding=18, spacing=10)
+        self._blender_parts.append(pro)
         head = card_header("AI Enhance & variations", "The AI looks at your render, picks and tunes the "
                                                       "enhancements — optionally following your direction")
         head.addWidget(pro_tag())
@@ -102,6 +112,7 @@ class SceneEnhancePage(QWidget):
 
         run = hbox(spacing=10)
         self.go = button("Enhance a copy", "Primary", "enhance", on_click=self.enhance)
+        self._blender_parts.append(self.go)
         self.status = label("", "Muted")
         run.addWidget(self.go)
         run.addWidget(self.status)
@@ -134,27 +145,97 @@ class SceneEnhancePage(QWidget):
 
     def dropEvent(self, e):
         for u in e.mimeData().urls():
-            if u.toLocalFile().lower().endswith(".blend"):
+            if u.toLocalFile().lower().endswith((".blend", ".aep", ".aepx", ".uproject")):
                 self.path.setText(u.toLocalFile())
                 return
+
+    # ------------------------------------------------------------------ other apps
+    def _mode_for(self, text: str):
+        p = text.strip()
+        ext = Path(p).suffix.lower()
+        app = {".blend": "blender", ".aep": "aftereffects", ".aepx": "aftereffects", ".uproject": "unreal",
+               ".drp": "resolve"}.get(ext) or ("resolve" if p.startswith("resolve://") else None)
+        other = app not in (None, "blender")
+        for w in self._blender_parts:
+            w.setVisible(not other)
+        self.other.setVisible(other)
+        if other:
+            self._build_other(p, app)
+
+    def _latest_report(self, path: str) -> tuple[int | None, dict | None]:
+        db = get_db()
+        row = db.one("SELECT r.id FROM reports r JOIN projects p ON p.id=r.project_id WHERE p.path=? AND "
+                     "r.kind='analysis' ORDER BY r.created_at DESC LIMIT 1", (path,))
+        return (row["id"], db.report_data(row["id"])) if row else (None, None)
+
+    def _build_other(self, path: str, app: str):
+        from ..theme import APP_COLORS, APP_LABELS
+        clear_layout(self.other.lay)
+        self.other.lay.addLayout(hbox(IconBadge(app, APP_COLORS.get(app, C["accent"]), 34, 17),
+                                      vbox(label(f"Enhance this {APP_LABELS[app]} project", "H2"),
+                                           label(Path(path).name, "Faint"), spacing=1), None, spacing=10))
+        rid, rep = self._latest_report(path)
+        if rep is None:
+            self.other.lay.addWidget(label("ProjectIQ hasn't analysed this project yet — the analysis finds what to "
+                                           "improve (lighting, colour, motion, image quality).", "Muted", wrap=True))
+            self.other.lay.addLayout(hbox(button("Analyse it now", "Primary", "analyse",
+                                                 on_click=lambda: state.analyse_path.emit(path)), None))
+        else:
+            enh = rep.get("enhance") or []
+            self.other.lay.addWidget(label(f"{len(enh)} improvement{'s' if len(enh) != 1 else ''} found"
+                                           if enh else "No enhancement issues found — it already looks considered.",
+                                           "H3"))
+            for f in enh:
+                row = hbox(vbox(label(f["title"], "H3"), label(f"{f['detail']} {f['recommendation']}", "Muted",
+                                                               wrap=True), spacing=2), None, spacing=10)
+                if (f.get("fix") or {}).get("kind") == "ue_cvars":
+                    row.addWidget(button("Apply", "Ghost", "check",
+                                         on_click=lambda _=False, fx=f["fix"]: self._apply_ue(rid, rep, fx)))
+                self.other.lay.addLayout(row)
+        self.other.lay.addSpacing(6)
+        self.other.lay.addWidget(label("Colour looks for the whole project", "H3"))
+        self.other.lay.addWidget(label("Preview ten looks on your own frames (free, with LUT export) — or let the AI "
+                                       "design looks and write them into a graded copy of the project (Pro).",
+                                       "Muted", wrap=True))
+        self.other.lay.addLayout(hbox(button("Open looks for this project", "Primary", "palette",
+                                             on_click=lambda: self._to_colour(path)), None))
+
+    def _to_colour(self, path: str):
+        state.navigate.emit("colour")
+        page = self.window().pages.get("colour") if hasattr(self.window(), "pages") else None
+        if page is not None and not path.startswith("resolve://"):
+            page.set_project(path)
+
+    def _apply_ue(self, rid, rep, fix):
+        from ...core import optimizer
+        try:
+            pid = get_db().one("SELECT project_id FROM reports WHERE id=?", (rid,))["project_id"]
+            res = optimizer.optimise(pid, rid, rep, [fix])
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Enhance", str(exc))
+            return
+        n = len([c for c in res.get("changes", []) if c["action"] == "setting"])
+        state.toast.emit(f"Applied ({n} setting{'s' if n != 1 else ''}) — Config backed up; undo from Fix › "
+                         "history", "good")
 
     def set_path(self, p: str):
         self.path.setText(p)
 
     def _pick(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Choose a Blender scene", get_db().get_setting("last_dir",
-                                                                                                str(Path.home())),
-                                           "Blender files (*.blend)")
+        f, _ = QFileDialog.getOpenFileName(self, "Choose a project", get_db().get_setting("last_dir",
+                                                                                          str(Path.home())),
+                                           "Projects (*.blend *.aep *.aepx *.uproject)")
         if f:
             self.path.setText(f)
 
     def _from_open(self):
         from ...core import activity
-        its = [i for i in activity.scan_open_projects(tracking=False)["items"] if i["app"] == "blender"
-               and i.get("path") and os.path.exists(i["path"])]
+        its = [i for i in activity.scan_open_projects(tracking=False)["items"]
+               if i.get("path") and os.path.exists(i["path"])]
+        its.sort(key=lambda i: (not i.get("foreground"), i["app"] != "blender"))
         if not its:
-            QMessageBox.information(self, "Scene Enhance", "No saved project is open in Blender. Open and save your "
-                                                           "scene in Blender first, or choose the .blend.")
+            QMessageBox.information(self, "Enhance", "No saved project is open in Blender, After Effects or Unreal. "
+                                                     "Save it in its app first, or choose the project file.")
             return
         self.path.setText(its[0]["path"])
         if its[0].get("unsaved"):
@@ -215,9 +296,6 @@ class SceneEnhancePage(QWidget):
 
     def variations(self):
         if not require_pro("scene_enhance_pro", self):
-            return
-        from ..ai_ui import ensure_ai
-        if not ensure_ai(self):
             return
         src = self._src()
         if src:

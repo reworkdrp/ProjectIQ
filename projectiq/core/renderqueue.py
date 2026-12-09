@@ -1,5 +1,10 @@
-"""Render queue: line up Blender files and render them one after another in the background (with your own
-Blender preferences, so your GPU settings apply), with live progress, time left and a pop-up when done.
+"""Render queue: line up renders from Blender, After Effects, DaVinci Resolve and Unreal Engine and let them run
+one after another in the background, with live progress, time left and a pop-up when done.
+
+  Blender        blender -b (your own preferences, so your GPU settings apply)
+  After Effects  aerender.exe — a composition, or everything queued in the project's Render Queue
+  Resolve        the running DaVinci Resolve renders a timeline of the open project with a render preset
+  Unreal         UnrealEditor-Cmd renders a Level Sequence (Movie Render Queue preset, or the built-in capture)
 
 Free: up to FREE_QUEUE jobs waiting at once. Pro: unlimited jobs, a scheduled start time and an action when
 the queue finishes (sleep / shut down).
@@ -48,10 +53,32 @@ CREATE TABLE IF NOT EXISTS render_jobs (
 """
 
 
+COLUMNS = ("ALTER TABLE render_jobs ADD COLUMN app TEXT DEFAULT 'blender'",
+           "ALTER TABLE render_jobs ADD COLUMN target TEXT",          # AE comp · UE sequence · Resolve timeline
+           "ALTER TABLE render_jobs ADD COLUMN preset TEXT",          # AE templates · UE MRQ preset · Resolve preset
+           "ALTER TABLE render_jobs ADD COLUMN level TEXT")           # UE map
+APP_EXTS = {".blend": "blender", ".aep": "aftereffects", ".aepx": "aftereffects", ".uproject": "unreal"}
+_ready: set = set()
+
+
 def _db():
     db = get_db()
-    db.conn.executescript(SCHEMA)
+    if id(db) not in _ready:
+        db.conn.executescript(SCHEMA)
+        for sql in COLUMNS:
+            try:
+                db.conn.execute(sql)
+            except Exception:
+                pass
+        db.conn.commit()
+        _ready.add(id(db))
     return db
+
+
+def app_of(file: str) -> str | None:
+    if str(file).startswith("resolve://"):
+        return "resolve"
+    return APP_EXTS.get(Path(file).suffix.lower())
 
 
 def jobs(include_finished: bool = True) -> list[dict]:
@@ -65,20 +92,27 @@ def waiting() -> list[dict]:
 
 def add(file: str, mode: str = "animation", frame: int | None = None, frame_start: int | None = None,
         frame_end: int | None = None, output_dir: str | None = None, fmt: str = "file",
-        allow_scripts: bool = False) -> int:
-    if not os.path.isfile(file) or Path(file).suffix.lower() != ".blend":
-        raise ValueError("Choose a saved Blender .blend file.")
+        allow_scripts: bool = False, target: str | None = None, preset: str | None = None,
+        level: str | None = None) -> int:
+    app = app_of(file)
+    if app is None or (app != "resolve" and not os.path.isfile(file)):
+        raise ValueError("Choose a saved .blend, .aep / .aepx or .uproject file (or a Resolve timeline).")
+    if app == "unreal" and not target:
+        raise ValueError("Choose the Level Sequence to render.")
+    if app == "unreal" and not level:
+        raise ValueError("Choose the map (level) the sequence plays in.")
     if len(waiting()) >= FREE_QUEUE and not get_license().has("render_queue_pro"):
         require("render_queue_pro")      # raises ProRequired: the Free plan queues up to FREE_QUEUE at once
     if mode not in ("animation", "frame"):
         raise ValueError("mode must be animation or frame")
-    if fmt not in FORMATS:
+    if app == "blender" and fmt not in FORMATS:
         raise ValueError("unknown output format")
     pos = (_db().one("SELECT MAX(position) AS m FROM render_jobs")["m"] or 0) + 1
     cur = _db().execute(
         "INSERT INTO render_jobs(file, mode, frame, frame_start, frame_end, output_dir, format, allow_scripts, "
-        "position, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-        (file, mode, frame, frame_start, frame_end, output_dir or None, fmt, int(allow_scripts), pos, time.time()))
+        "position, created_at, app, target, preset, level) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (file, mode, frame, frame_start, frame_end, output_dir or None, fmt, int(allow_scripts), pos, time.time(),
+         app, target or None, preset or None, level or None))
     return int(cur.lastrowid)
 
 
@@ -195,17 +229,223 @@ class Progress:
         return max(0.0, (self.total - self.done) * avg)
 
 
+# ------------------------------------------------------------------ After Effects (aerender)
+def ae_command(aerender: str, job: dict) -> list[str]:
+    cmd = [aerender, "-project", job["file"]]
+    if job.get("target"):                       # one composition; without it AE renders its own Render Queue
+        cmd += ["-comp", job["target"]]
+        if job.get("preset"):
+            rs, _, om = job["preset"].partition("|")
+            if rs:
+                cmd += ["-RStemplate", rs]
+            if om:
+                cmd += ["-OMtemplate", om]
+        if job.get("output_dir"):
+            os.makedirs(job["output_dir"], exist_ok=True)
+            ext = ".mov" if "mov" in (job.get("preset") or "").lower() else ".mp4" if "264" in \
+                (job.get("preset") or "") else ""
+            cmd += ["-output", os.path.join(job["output_dir"],
+                                            safe_stem(job["target"]) + (ext or "_[#####].png"))]
+        if job["mode"] == "frame":
+            cmd += ["-s", str(int(job.get("frame") or 0)), "-e", str(int(job.get("frame") or 0))]
+        else:
+            if job.get("frame_start") is not None:
+                cmd += ["-s", str(int(job["frame_start"]))]
+            if job.get("frame_end") is not None:
+                cmd += ["-e", str(int(job["frame_end"]))]
+    cmd += ["-sound", "OFF", "-continueOnMissingFootage"]
+    return cmd
+
+
+def safe_stem(name: str) -> str:
+    return re.sub(r"[^\w .-]+", "_", name or "render").strip() or "render"
+
+
+TC_RE = re.compile(r"(\d+)[;:](\d+)[;:](\d+)[;:](\d+)")
+
+
+def _tc_frames(tc: str, fps: float) -> int | None:
+    m = TC_RE.search(tc)
+    if not m:
+        return None
+    h, mi, se, fr = (int(x) for x in m.groups())
+    return int(round(((h * 60 + mi) * 60 + se) * fps)) + fr
+
+
+class AEProgress(Progress):
+    """aerender: 'PROGRESS:  Duration: 0;00;10;00', 'PROGRESS:  Frame Rate: 30.00', then one
+    'PROGRESS:  0;00;00;05 (6): 0 Seconds' line per finished frame."""
+    DUR = re.compile(r"PROGRESS:\s+Duration:\s*(\S+)")
+    FPS = re.compile(r"PROGRESS:\s+Frame Rate:\s*([\d.]+)")
+    FRAME = re.compile(r"PROGRESS:\s+\S+\s+\((\d+)\):\s*\d+\s*Second")
+    OUT = re.compile(r"PROGRESS:\s+Output To:\s*(.+)$")
+
+    def __init__(self, job):
+        super().__init__(job)
+        self.fps = None
+        self.dur = None
+
+    def feed(self, line: str) -> bool:
+        line = line.strip()
+        m = self.FPS.search(line)
+        if m:
+            self.fps = float(m.group(1))
+        m = self.DUR.search(line)
+        if m:
+            self.dur = m.group(1)
+        if self.fps and self.dur and not self.total:
+            self.total = max(1, _tc_frames(self.dur, self.fps) or 0)
+            return True
+        m = self.OUT.search(line)
+        if m:
+            self.last_output = m.group(1).strip()
+        m = self.FRAME.search(line)
+        if m:
+            now = time.time()
+            if self._frame_started:
+                self.frame_times.append(now - self._frame_started)
+            self._frame_started = now
+            self.done += 1
+            if self.total and self.done > self.total:
+                self.total = self.done
+            return True
+        if "aerender ERROR" in line or "AE ERROR" in line.upper():
+            self.errors.append(line[:300])
+        return False
+
+
+# ------------------------------------------------------------------ Unreal (Movie Render Queue / capture)
+def ue_command(editor_cmd: str, job: dict) -> list[str]:
+    cmd = [editor_cmd, job["file"], job["level"], "-game", f"-LevelSequence={job['target']}",
+           "-windowed", "-log", "-stdout", "-FullStdOutLogOutput", "-unattended", "-nosplash", "-NoLoadingScreen",
+           "-NoTextureStreaming", "-RenderOffscreen"]
+    if job.get("preset"):                       # a Movie Render Queue preset saved in the project
+        cmd += [f"-MoviePipelineConfig={job['preset']}"]
+    else:                                       # Sequencer's built-in capture: PNG frames
+        out = job.get("output_dir") or os.path.join(os.path.dirname(job["file"]), "Saved", "VideoCaptures")
+        os.makedirs(out, exist_ok=True)
+        cmd += ["-MovieSceneCaptureType=/Script/MovieSceneCapture.AutomatedLevelSequenceCapture",
+                f"-MovieFolder={out}", "-MovieName={sequence}.{frame}", "-MovieFormat=PNG", "-MovieQuality=100",
+                "-MovieCinematicMode=yes", "-NoScreenMessages", "-ResX=1920", "-ResY=1080", "-ForceRes"]
+    cmd = list(dict.fromkeys(cmd))
+    return cmd
+
+
+class UEProgress(Progress):
+    FR = re.compile(r"(?:[Ff]rame|Output Frame)\D{0,12}(\d+)\s*(?:/|of)\s*(\d+)")
+    PCT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%\s*(?:complete|Complete)")
+
+    def feed(self, line: str) -> bool:
+        m = self.FR.search(line)
+        if m:
+            done, total = int(m.group(1)), int(m.group(2))
+            if total and (done != self.done or total != self.total):
+                now = time.time()
+                if self._frame_started and done > self.done:
+                    self.frame_times.append((now - self._frame_started) / max(1, done - self.done))
+                self._frame_started = now
+                self.done, self.total = min(done, total), total
+                return True
+        m = self.PCT.search(line)
+        if m and not self.total:
+            self.total = 100
+            self.done = int(float(m.group(1)))
+            return True
+        if re.search(r"Error:|Fatal error|LogWindows: Error", line):
+            self.errors.append(line.strip()[:300])
+        return False
+
+
+# ------------------------------------------------------------------ run one job
+def _run_process(job_id: int, cmd: list[str], prog: Progress, on_progress, cancel, env=None) -> tuple[int, list]:
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                            creationflags=_NO_WINDOW, env=env)
+    tail: list[str] = []
+
+    def reader():
+        for line in proc.stdout:  # type: ignore[union-attr]
+            tail.append(line.rstrip())
+            del tail[:-60]
+            if prog.feed(line):
+                update(job_id, frames_done=prog.done, frames_total=prog.total, last_output=prog.last_output)
+                if on_progress:
+                    on_progress(int(100 * prog.done / max(1, prog.total)), _status_text(prog))
+    th = threading.Thread(target=reader, daemon=True)
+    th.start()
+    while proc.poll() is None:
+        if cancel is not None and cancel.is_set():
+            proc.kill()
+            th.join(timeout=2)
+            update(job_id, status="cancelled", message="Stopped", finished_at=time.time())
+            raise RunError("Cancelled.")
+        time.sleep(0.2)
+    th.join(timeout=3)
+    return proc.returncode, tail
+
+
+def _finish(job_id: int, prog: Progress, ok: bool, msg: str) -> dict:
+    update(job_id, status="done" if ok else "failed", frames_done=prog.done, frames_total=prog.total,
+           last_output=prog.last_output, message=(msg or "")[:500], finished_at=time.time())
+    return {"ok": ok, "frames": prog.done, "total": prog.total, "output": prog.last_output, "message": msg}
+
+
 def render(job_id: int, on_progress=None, cancel: threading.Event | None = None) -> dict:
     """Render one job to the end (blocking; run it on a worker thread)."""
     job = get(job_id)
     if not job:
         raise RunError("That render job no longer exists.")
+    app = job.get("app") or app_of(job["file"]) or "blender"
+    if app != "resolve" and not os.path.isfile(job["file"]):
+        update(job_id, status="failed", message="File not found", finished_at=time.time())
+        raise RunError(f"File not found: {job['file']}")
+    if app == "aftereffects":
+        from .apps import aerender_exe
+        exe = aerender_exe()
+        if not exe:
+            raise RunError("aerender.exe (After Effects' command-line renderer) wasn't found. Set After Effects' "
+                           "location in Settings › Connected apps.")
+        update(job_id, status="rendering", started_at=time.time(), frames_done=0, message="")
+        prog = AEProgress(job)
+        code, tail = _run_process(job_id, ae_command(exe, job), prog, on_progress, cancel)
+        ok = code == 0 and not prog.errors
+        if ok and not prog.total:
+            prog.total = prog.done = max(1, prog.done)
+        return _finish(job_id, prog, ok, "" if ok else (prog.errors[-1] if prog.errors else "\n".join(tail[-6:])
+                                                         or "After Effects stopped"))
+    if app == "unreal":
+        from .apps import unreal_cmd
+        exe = unreal_cmd(job["file"])
+        if not exe:
+            raise RunError("The Unreal Editor wasn't found. Set its location in Settings › Connected apps.")
+        update(job_id, status="rendering", started_at=time.time(), frames_done=0, message="")
+        prog = UEProgress(job)
+        code, tail = _run_process(job_id, ue_command(exe, job), prog, on_progress, cancel)
+        ok = code == 0 and not [e for e in prog.errors if "Fatal" in e]
+        if ok and not prog.total:
+            prog.total = prog.done = 1
+        return _finish(job_id, prog, ok, "" if ok else (prog.errors[-1] if prog.errors else "\n".join(tail[-6:])
+                                                         or "Unreal stopped"))
+    if app == "resolve":
+        from ..integrations.resolve.live import render_timeline
+        update(job_id, status="rendering", started_at=time.time(), frames_done=0, message="")
+        prog = Progress({**job, "mode": "frame"})
+        prog.total = 100
+
+        def step(pct, text):
+            prog.done = int(pct)
+            update(job_id, frames_done=prog.done, frames_total=100)
+            if on_progress:
+                on_progress(int(pct), text)
+        res = render_timeline(job["file"][len("resolve://"):], job.get("target"), job.get("preset"),
+                              job.get("output_dir"), step, cancel)
+        if res.get("cancelled"):
+            update(job_id, status="cancelled", message="Stopped", finished_at=time.time())
+            raise RunError("Cancelled.")
+        prog.last_output = res.get("output")
+        return _finish(job_id, prog, bool(res.get("ok")), res.get("message", ""))
     exe = detect_apps()["blender"]["path"]
     if not exe or not Path(exe).exists():
         raise RunError("Blender was not found. Set its location in Settings › Connected apps.")
-    if not os.path.isfile(job["file"]):
-        update(job_id, status="failed", message="File not found", finished_at=time.time())
-        raise RunError(f"File not found: {job['file']}")
     update(job_id, status="rendering", started_at=time.time(), frames_done=0, message="")
     prog = Progress(job)
     proc = subprocess.Popen(build_command(exe, job), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

@@ -364,6 +364,10 @@ class EnhancePage(QWidget):
     def ask_ai(self, res: dict):
         if self.worker or not require_pro("scene_doctor_ai", self):
             return
+        problem = ai.validate_project_file((self.report or {}).get("path", ""), (self.report or {}).get("app"))
+        if problem:
+            QMessageBox.information(self, "AI Scene Doctor", problem)
+            return
         from ..ai_ui import ensure_ai
         if not ensure_ai(self):
             return

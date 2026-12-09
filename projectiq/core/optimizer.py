@@ -140,6 +140,8 @@ def optimise(project_id: int, before_report_id: int, report: dict, fixes: list[d
         result = _optimise_blender(src, folder, fixes, compare_renders, p, cancel)
     elif app == "resolve":
         result = _optimise_resolve(report, folder, fixes, p, cancel)
+    elif app == "unreal":
+        result = _optimise_unreal(report, folder, fixes, p, cancel)
     else:
         result = _optimise_ae(report, folder, fixes, p, cancel)
 
@@ -481,6 +483,135 @@ def _optimise_ae(report: dict, folder: Path, fixes: list[dict], p: Progress, can
               "Preview at Half or Quarter resolution with Adaptive Resolution enabled."):
         changes.append({"action": "guide", "target": "Recommendation", "before": "", "after": t})
     return {"output": str(folder), "changes": changes, "kind": "folder"}
+
+
+# ------------------------------------------------------------------ Unreal Engine
+def unreal_open(uproject: str) -> bool:
+    """True while the Unreal Editor has this project open (its settings and caches must not change underneath it)."""
+    try:
+        import psutil
+    except Exception:
+        return False
+    want = os.path.normcase(os.path.abspath(uproject))
+    for pr in psutil.process_iter(["name"]):
+        try:
+            if (pr.info.get("name") or "").lower() not in ("unrealeditor.exe", "unrealeditor"):
+                continue
+            if any(os.path.normcase(os.path.abspath(a)) == want for a in pr.cmdline()[1:]
+                   if a.lower().endswith(".uproject")):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def set_ini_values(ini: Path, section: str, values: dict) -> list[dict]:
+    """Set key=value inside [section] of an Unreal .ini, keeping everything else (comments, order, other sections)
+    exactly as it was. Returns the changes."""
+    text = ini.read_text(encoding="utf-8-sig") if ini.exists() else ""
+    lines = text.splitlines()
+    changes = []
+    start = next((i for i, l in enumerate(lines) if l.strip() == f"[{section}]"), None)
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append(f"[{section}]")
+        start = len(lines) - 1
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+    for key, val in values.items():
+        hit = None
+        for i in range(start + 1, end):
+            k = lines[i].split("=", 1)[0].strip().lstrip("+-.!")
+            if "=" in lines[i] and k == key and not lines[i].strip().startswith(";"):
+                hit = i
+        if hit is not None:
+            old = lines[hit].split("=", 1)[1].strip()
+            if old != str(val):
+                lines[hit] = f"{key}={val}"
+                changes.append({"action": "setting", "target": key, "before": old, "after": str(val)})
+        else:
+            ins = end
+            while ins > start + 1 and not lines[ins - 1].strip():
+                ins -= 1
+            lines.insert(ins, f"{key}={val}")
+            end += 1
+            changes.append({"action": "setting", "target": key, "before": "default", "after": str(val)})
+    ini.parent.mkdir(parents=True, exist_ok=True)
+    ini.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return changes
+
+
+def _optimise_unreal(report: dict, folder: Path, fixes: list[dict], p: Progress, cancel) -> dict:
+    """Unreal projects are too big to copy, so changes go into the project itself with a full backup of its
+    Config folder (Undo puts it back). Caches that get deleted are rebuilt by the editor; raw source files are
+    moved, never deleted."""
+    up = Path(report["path"])
+    root = up.parent
+    if unreal_open(str(up)):
+        raise RunError("Close the project in the Unreal Editor first — it would overwrite these changes when it "
+                       "saves its settings.")
+    backup = folder / "Config backup"
+    if (root / "Config").is_dir():
+        shutil.copytree(root / "Config", backup, dirs_exist_ok=True)
+    changes: list[dict] = [{"action": "backup", "target": "Config", "before": "", "after": str(backup)}]
+    cvars = {}
+    for fx in fixes:
+        if fx.get("kind") == "ue_cvars":
+            cvars.update((fx.get("params") or {}).get("cvars") or {})
+    if cvars:
+        p(20, "Updating rendering settings")
+        changes += set_ini_values(root / "Config" / "DefaultEngine.ini", "/Script/Engine.RendererSettings", cvars)
+    for fx in fixes:
+        if cancel is not None and cancel.is_set():
+            raise RunError("Cancelled.")
+        if fx.get("kind") == "ue_clean":
+            p(45, "Clearing regenerable caches")
+            for rel in (fx.get("params") or {}).get("dirs", []):
+                d = (root / rel).resolve()
+                if root.resolve() not in d.parents or not d.is_dir():
+                    continue
+                size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+                shutil.rmtree(d, ignore_errors=True)
+                changes.append({"action": "clean", "target": rel, "before": f"{size / 1024 ** 3:.2f} GB",
+                                "after": "removed (rebuilt by the editor)"})
+        elif fx.get("kind") == "ue_move_raw":
+            p(70, "Moving raw source files out of Content")
+            dest_root = root / "SourceArt"
+            for rel in (fx.get("params") or {}).get("files", []):
+                srcf = root / "Content" / rel
+                if not srcf.is_file():
+                    continue
+                dst = dest_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(srcf), str(dst))
+                changes.append({"action": "move", "target": rel, "before": "Content", "after": str(dst)})
+    (folder / "undo_unreal.json").write_text(json.dumps({"project": str(up), "config_backup": str(backup),
+                                                         "moved": [c["after"] for c in changes
+                                                                   if c["action"] == "move"]}), encoding="utf-8")
+    return {"output": str(up), "changes": changes, "kind": "unreal", "undo": str(folder / "undo_unreal.json")}
+
+
+def undo_unreal(undo_file: str) -> int:
+    """Put an Unreal project's Config back as it was and move raw files back into Content."""
+    d = json.loads(Path(undo_file).read_text(encoding="utf-8"))
+    root = Path(d["project"]).parent
+    if unreal_open(d["project"]):
+        raise RunError("Close the project in the Unreal Editor first.")
+    n = 0
+    if Path(d["config_backup"]).is_dir():
+        shutil.copytree(d["config_backup"], root / "Config", dirs_exist_ok=True)
+        n += 1
+    for moved in d.get("moved", []):
+        m = Path(moved)
+        try:
+            rel = m.relative_to(root / "SourceArt")
+        except ValueError:
+            continue
+        if m.exists():
+            (root / "Content" / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(m), str(root / "Content" / rel))
+            n += 1
+    return n
 
 
 # ------------------------------------------------------------------ change log

@@ -237,6 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     theme.set_mode(theme.resolve(db.get_setting("appearance.mode", theme.DEFAULT_MODE)))
     theme.set_accent(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
     apply_style(app)
+    if not smoke:
+        from . import dialogs
+        dialogs.install()                    # ProjectIQ-styled message boxes everywhere
     icon = app_icon()
     app.setWindowIcon(icon)
 

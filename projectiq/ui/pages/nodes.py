@@ -20,7 +20,7 @@ from ..widgets import (Card, FlowGrid, IconBadge, Pill, ago, button, card_header
 
 KIND_ICON = {"GeometryNodeTree": "nodes", "ShaderNodeTree": "sphere", "CompositorNodeTree": "image",
              "TextureNodeTree": "layers", "Material": "sphere", "fusion": "resolve", "ffx": "aftereffects",
-             "lut": "palette"}
+             "lut": "palette", "expression": "code"}
 APP_NAME = {"blender": "Blender", "fusion": "DaVinci Resolve", "resolve": "DaVinci Resolve",
             "aftereffects": "After Effects"}
 TIPS = {"blender": "Drag into Blender (then choose Append), or add the library to Blender's Asset Browser and drag "
@@ -29,7 +29,10 @@ TIPS = {"blender": "Drag into Blender (then choose Append), or add the library t
         "ffx": "Press “Add to After Effects”, then drag it from Effects & Presets › User Presets › ProjectIQ onto a "
                "layer",
         "lut": "Press “Add to Resolve”, then in Resolve's Color page drag it from the LUTs panel › ProjectIQ onto a "
-               "node (after LUTs › Update Lists)"}
+               "node (after LUTs › Update Lists)",
+        "expression": "Copy, then in After Effects Alt+click a property's stopwatch and paste (Ctrl+V)"}
+BLENDER_TIP = ("Copy, then in any Blender node editor press Ctrl+Shift+V — it follows your mouse, click to place. "
+               "Or use the ProjectIQ tab in the node editor's sidebar (N).")
 
 
 def drag_mime(item: dict) -> QMimeData:
@@ -48,16 +51,16 @@ class NodeCard(Card):
         self._press: QPoint | None = None
         blender = item["app"] == "blender"
         kind = item["kind"]
-        app_key = "aftereffects" if kind == "ffx" else ("blender" if blender else "resolve")
+        app_key = "aftereffects" if kind in ("ffx", "expression") else ("blender" if blender else "resolve")
         color = APP_COLORS.get(app_key, C["accent"])
         self.setCursor(Qt.OpenHandCursor)
-        self.setToolTip(TIPS.get(kind, TIPS["blender" if blender else "fusion"]))
+        self.setToolTip(BLENDER_TIP if blender else TIPS.get(kind, TIPS["fusion"]))
         more = button("", "Ghost", "chevron-down", tip="More", on_click=self._menu)
         self.more = more
         name = label(item["name"], "H3")
         name.setWordWrap(True)
         top = hbox(IconBadge(KIND_ICON.get(item["kind"], "nodes"), color, 34, 17),
-                   vbox(name, label(f"{'Blender' if blender else 'DaVinci Resolve'} · {ago(item['created_at'])}",
+                   vbox(name, label(f"{APP_NAME.get(app_key, 'DaVinci Resolve')} · {ago(item['created_at'])}",
                                     "Faint"), spacing=1), None, more, spacing=10)
         self.lay.addLayout(top)
         pills = hbox(Pill(item["label"], color), spacing=6)
@@ -68,14 +71,27 @@ class NodeCard(Card):
         pills.addStretch(1)
         self.lay.addLayout(pills)
         if item.get("summary"):
-            s = label(item["summary"], "Faint", wrap=True)
+            s = label(("Use on: " if kind == "expression" else "") + item["summary"], "Faint", wrap=True)
             s.setMaximumHeight(34)
             self.lay.addWidget(s)
+        if kind == "expression" and not item.get("missing"):
+            try:
+                code = Path(item["file"]).read_text(encoding="utf-8")
+            except OSError:
+                code = ""
+            lines = [ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("//")][:3]
+            pre = label("\n".join(ln[:60] for ln in lines), "Mono")
+            pre.setStyleSheet(f"background:{C['bg2']};border-radius:8px;padding:8px;")
+            self.lay.addWidget(pre)
         if item.get("missing"):
             self.lay.addWidget(label("The saved file is missing — it may have been moved or deleted.", "Faint"))
         actions = hbox(spacing=6)
         if blender:
-            actions.addWidget(button("Show file", "Ghost", "folder", on_click=self._show))
+            actions.addWidget(button("Copy", "Primary", "copy", tip=BLENDER_TIP,
+                                     on_click=lambda: page.copy_blender(item)))
+        elif kind == "expression":
+            actions.addWidget(button("Copy", "Primary", "copy", tip=TIPS["expression"],
+                                     on_click=lambda: page.copy_expression(item)))
         elif kind == "ffx":
             actions.addWidget(button("Add to After Effects", "Ghost", "aftereffects",
                                      on_click=lambda: page.install(item)))
@@ -85,7 +101,8 @@ class NodeCard(Card):
             actions.addWidget(button("Copy", "Ghost", "copy", tip="Copy the nodes, then press Ctrl+V in Fusion",
                                      on_click=self._copy))
         actions.addStretch(1)
-        actions.addWidget(label("⠿ drag", "Faint"))
+        if kind != "expression":
+            actions.addWidget(label("⠿ drag", "Faint"))
         self.lay.addLayout(actions)
 
     # drag out ---------------------------------------------------------------
@@ -95,7 +112,7 @@ class NodeCard(Card):
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
-        if self._press is None or not (e.buttons() & Qt.LeftButton):
+        if self._press is None or not (e.buttons() & Qt.LeftButton) or self.item["kind"] == "expression":
             return super().mouseMoveEvent(e)
         if (e.position().toPoint() - self._press).manhattanLength() < QApplication.startDragDistance():
             return
@@ -206,14 +223,24 @@ class NodesPage(QWidget):
         self.asset_row = hbox(spacing=8)
         bc.lay.addLayout(self.asset_row)
         add.addWidget(bc, 1)
+        bc.lay.addWidget(label("Paste into Blender: Copy a card here, then Ctrl+Shift+V in any node editor — or use "
+                               "the ProjectIQ tab in the node editor sidebar (N) to add or save nodes.",
+                               "Faint", wrap=True))
         fc = Card(padding=18, spacing=10)
-        fc.lay.addLayout(card_header("Resolve & After Effects", "Fusion: select nodes, Ctrl+C, then Paste here. "
-                                                                "Import .setting, .ffx presets or .cube / .3dl LUTs"))
+        fc.lay.addLayout(card_header("DaVinci Resolve", "Fusion: select nodes, Ctrl+C, then Paste here. "
+                                                        "Import .setting files or .cube / .3dl LUTs"))
         fc.lay.addLayout(hbox(button("Paste from Fusion", "Primary", "resolve", on_click=self.paste_fusion),
                               button("Import files…", None, "file", on_click=self.import_settings), None))
         fc.lay.addWidget(label("Using one: drag its card onto the Fusion Node Editor, or Copy and press Ctrl+V there.",
                                "Faint", wrap=True))
         add.addWidget(fc, 1)
+        ac = Card(padding=18, spacing=10)
+        ac.lay.addLayout(card_header("After Effects", "Expressions ready to paste, and your own animation presets"))
+        ac.lay.addLayout(hbox(button("Import my AE presets", "Primary", "aftereffects", on_click=self.import_ae_presets),
+                              button("New expression…", None, "code", on_click=self.new_expression), None))
+        ac.lay.addWidget(label("Expressions: Copy, then Alt+click a property's stopwatch in After Effects and paste.",
+                               "Faint", wrap=True))
+        add.addWidget(ac, 1)
         body.addLayout(add)
 
         self.busy_card = Card(padding=16, spacing=6)
@@ -247,11 +274,68 @@ class NodesPage(QWidget):
         body.addStretch(1)
         self._asset_row()
         self.setAcceptDrops(True)
+        state.nodes_changed.connect(self.reload)
         self.reload()
 
     # ------------------------------------------------------------------ view
     def on_show(self):
+        try:
+            nodelib.import_inbox()
+            nodelib.seed_snippets()
+        except Exception:  # noqa: BLE001
+            pass
         self.reload()
+
+    def copy_blender(self, item: dict):
+        try:
+            nodelib.copy_for_blender(item["id"])
+        except FileNotFoundError as exc:
+            QMessageBox.warning(self, "Copy", str(exc))
+            return
+        state.toast.emit("Copied — in Blender's node editor press Ctrl+Shift+V, then click to place it.", "good")
+
+    def copy_expression(self, item: dict):
+        try:
+            QApplication.clipboard().setText(nodelib.snippet_text(item["id"]))
+        except (OSError, FileNotFoundError) as exc:
+            QMessageBox.warning(self, "Copy", str(exc))
+            return
+        state.toast.emit("Expression copied — Alt+click a stopwatch in After Effects and press Ctrl+V.", "good")
+
+    def import_ae_presets(self):
+        added, found = nodelib.import_ae_user_presets()
+        self.reload()
+        if not found:
+            QMessageBox.information(self, "After Effects presets",
+                                    "No presets found in Documents › Adobe › After Effects › User Presets yet. In "
+                                    "After Effects select keyframes or effects and use Animation › Save Animation "
+                                    "Preset, then import again.")
+            return
+        state.toast.emit(f"Imported {added} new preset{'s' if added != 1 else ''} ({found} found)", "good")
+
+    def new_expression(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("New expression")
+        dlg.setMinimumWidth(520)
+        v = QVBoxLayout(dlg)
+        name = QLineEdit()
+        name.setPlaceholderText("Name, e.g. Bouncy scale")
+        where = QLineEdit()
+        where.setPlaceholderText("Use on (optional), e.g. Scale")
+        from PySide6.QtWidgets import QPlainTextEdit
+        code = QPlainTextEdit()
+        code.setPlaceholderText("Paste the expression here")
+        code.setMinimumHeight(180)
+        for w in (name, where, code):
+            v.addWidget(w)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted and code.toPlainText().strip():
+            nodelib.save_snippet(name.text(), code.toPlainText(), where.text())
+            self.reload()
+            state.toast.emit("Expression saved", "good")
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls() and e.source() is None:      # files from Explorer, not our own cards

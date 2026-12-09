@@ -1,5 +1,5 @@
-"""Activity: live timers for every open Blender / Resolve / After Effects project, time statistics and the
-history of statistic pop-ups."""
+"""Activity: live timers for every open Blender / Resolve / After Effects / Unreal project, time per activity inside
+each app (modelling, shading, the Color page, Sequencer…), time statistics and the history of pop-ups."""
 from __future__ import annotations
 
 import time
@@ -25,6 +25,60 @@ def _clock(sec: float) -> str:
     h, rem = divmod(s, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}"
+
+
+class TaskBars(QWidget):
+    """Horizontal stacked bar per app: how the time splits into activities, with a legend under it."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: list[tuple[str, list[tuple[str, float]]]] = []
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def setData(self, rows):
+        self.rows = rows
+        self.setFixedHeight(max(40, 74 * len(rows)))
+        self.update()
+
+    def paintEvent(self, _):
+        from ...core.livetask import color_for
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        y = 4
+        f = QFont(self.font())
+        f.setPointSizeF(8.5)
+        for app, tasks in self.rows:
+            total = sum(s for _, s in tasks) or 1
+            p.setPen(QColor(C["text"]))
+            fb = QFont(self.font())
+            fb.setBold(True)
+            p.setFont(fb)
+            p.drawText(QRectF(0, y, 200, 18), Qt.AlignLeft | Qt.AlignVCenter, APP_LABELS.get(app, app))
+            p.setFont(f)
+            p.setPen(QColor(C["text3"]))
+            p.drawText(QRectF(self.width() - 160, y, 160, 18), Qt.AlignRight | Qt.AlignVCenter,
+                       activity.fmt_dur(total))
+            x, w = 0.0, float(self.width())
+            bar = QRectF(0, y + 22, w, 12)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(C["surface3"]))
+            p.drawRoundedRect(bar, 6, 6)
+            for task, sec in tasks:
+                seg = w * sec / total
+                p.setBrush(QColor(color_for(app, task)))
+                p.drawRoundedRect(QRectF(x, y + 22, max(2.0, seg - 2), 12), 5, 5)
+                x += seg
+            lx = 0.0
+            for task, sec in tasks[:6]:
+                txt = f"{task} {sec / total:.0%}"
+                p.setBrush(QColor(color_for(app, task)))
+                p.drawEllipse(QRectF(lx, y + 44, 8, 8))
+                p.setPen(QColor(C["text2"]))
+                tw = p.fontMetrics().horizontalAdvance(txt)
+                p.drawText(QRectF(lx + 12, y + 40, tw + 4, 16), Qt.AlignLeft | Qt.AlignVCenter, txt)
+                p.setPen(Qt.NoPen)
+                lx += tw + 28
+            y += 74
 
 
 class DayBars(QWidget):
@@ -131,6 +185,17 @@ class ActivityPage(QWidget):
         row.addWidget(notes, 2)
         body.addLayout(row)
 
+        tasks = Card(padding=18, spacing=8)
+        tasks.lay.addLayout(card_header("Where your time goes", "Active time per activity inside each app — last 7 "
+                                                                "days"))
+        self.task_bars = TaskBars()
+        self.task_empty = label("Open a project and work as usual — ProjectIQ's helper inside each app records what "
+                                "you're doing (modelling, shading, Color page, Sequencer…). Resolve needs no helper.",
+                                "Faint", wrap=True)
+        tasks.lay.addWidget(self.task_bars)
+        tasks.lay.addWidget(self.task_empty)
+        body.addWidget(tasks)
+
         proj = Card(padding=18)
         proj.lay.addLayout(card_header("Time by project", "All tracked sessions"))
         self.table = QTableWidget(0, 7)
@@ -196,8 +261,8 @@ class ActivityPage(QWidget):
             return
         live = list(mon.tracker.live.values()) if mon else []
         if not live:
-            self.live_rows.addWidget(label("Nothing open right now. Open a project in Blender, DaVinci Resolve or "
-                                           "After Effects and ProjectIQ starts timing it within a few seconds.",
+            self.live_rows.addWidget(label("Nothing open right now. Open a project in Blender, DaVinci Resolve, "
+                                           "After Effects or Unreal and ProjectIQ starts timing it within seconds.",
                                            "Muted", wrap=True))
             return
         for s in sorted(live, key=lambda s: s["started"]):
@@ -233,6 +298,8 @@ class ActivityPage(QWidget):
                 bits.append("project from AE's recent list (estimate)")
             elif s.get("basis") == "app":
                 bits.append("project name hidden — timing the app")
+            if s.get("task"):
+                bits.append(f"now: {s['task']}" + (f" ({s['task_detail']})" if s.get("task_detail") else ""))
             if s["active"] >= 60:
                 bits.append(f"{activity.fmt_dur(s['active'])} active")
             if s["saves"]:
@@ -258,6 +325,13 @@ class ActivityPage(QWidget):
         self.t_top.set(nm if len(nm) <= 22 else nm[:20] + "…", activity.fmt_dur(top["seconds"]) if top else "")
         self.t_top.value.setToolTip(top["name"] if top else "")
         self.bars.setData(activity.daily_totals(db, 7, now))
+        per_app: dict = {}
+        for r in activity.task_breakdown(db, since=now - 7 * 86400):
+            per_app.setdefault(r["app"], []).append((r["task"], float(r["seconds"])))
+        rows = sorted(per_app.items(), key=lambda kv: -sum(s for _, s in kv[1]))
+        self.task_bars.setData(rows)
+        self.task_bars.setVisible(bool(rows))
+        self.task_empty.setVisible(not rows)
         rows = activity.project_summary(db)
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):

@@ -460,8 +460,60 @@ def fit(payload: dict, limit: int = MAX_JSON) -> str:
     return text
 
 
+# ------------------------------------------------------------------ only real, matching project files reach the AI
+APP_NAMES = {"blender": "Blender", "aftereffects": "After Effects", "unreal": "Unreal Engine",
+             "resolve": "DaVinci Resolve"}
+PROJECT_KINDS = {".blend": "blender", ".aep": "aftereffects", ".aepx": "aftereffects", ".uproject": "unreal",
+                 ".drp": "resolve"}
+
+
+def validate_project_file(path: str, app: str | None = None) -> str | None:
+    """None when `path` is a real project of the expected app; otherwise a plain-language reason. Checks the file's
+    own signature, not just its name (a renamed file or an export of the wrong app is refused)."""
+    if not path:
+        return "No project file was found. Analyse a project first."
+    if str(path).startswith("resolve://"):
+        return None if app in (None, "resolve") else \
+            f"This is a DaVinci Resolve project, not {APP_NAMES.get(app, app)}."
+    p = Path(path)
+    if p.name.lower().endswith(".projectiq.json"):
+        return None                                   # After Effects export written by ProjectIQ's own script
+    kind = PROJECT_KINDS.get(p.suffix.lower())
+    if kind is None:
+        return f"{p.name} isn't a project ProjectIQ works with (.blend, .aep/.aepx, .uproject, .drp)."
+    if app and kind != app:
+        return f"{p.name} is a {APP_NAMES[kind]} project, but this is for {APP_NAMES.get(app, app)} — pick the " \
+               "right project."
+    if not p.is_file():
+        return f"{p.name} can't be found any more — it may have been moved, renamed or deleted. Analyse it again."
+    try:
+        with open(p, "rb") as fh:
+            head = fh.read(4096)
+    except OSError as e:
+        return f"{p.name} can't be read ({e.strerror or e})."
+    if not head:
+        return f"{p.name} is empty."
+    ok = {"blender": head.startswith(b"BLENDER") or head[:2] == b"\x1f\x8b" or head[:4] == b"\x28\xb5\x2f\xfd",
+          "aftereffects": head.startswith(b"RIFX") if p.suffix.lower() == ".aep" else b"AfterEffectsProject" in head
+          or b"<?xml" in head[:64],
+          "unreal": head.lstrip(b"\xef\xbb\xbf \r\n\t").startswith(b"{") and (b"FileVersion" in head or
+                                                                           b"EngineAssociation" in head),
+          "resolve": head.startswith(b"PK")}[kind]
+    if not ok:
+        return f"{p.name} doesn't look like a real {APP_NAMES[kind]} project file (it may be damaged or renamed)."
+    return None
+
+
+def require_valid(report: dict) -> None:
+    """Raise a friendly AIError unless the report's project is a real file of the right app."""
+    problem = validate_project_file(report.get("path", ""), report.get("app"))
+    if problem:
+        raise AIError(problem)
+
+
 def deep_analysis(report: dict, extras: dict) -> tuple[str, dict]:
     _need("ai_analysis")
+    require_valid(report)
     payload = {"report": summarise_for_ai(report), **extras}
     msg = "Project analysis data (JSON):\n" + fit(payload)
     return provider().chat(DEEP_ANALYSIS, [{"role": "user", "content": msg}], max_tokens=2600), payload
@@ -469,6 +521,7 @@ def deep_analysis(report: dict, extras: dict) -> tuple[str, dict]:
 
 def scene_critique(report: dict, visual: dict, image: str | None) -> str:
     _need("scene_doctor_ai")
+    require_valid(report)
     payload = {"report": summarise_for_ai(report), "visual_inspection": visual}
     msg = "Scene data (JSON):\n" + fit(payload)
     return provider().chat(SCENE_DOCTOR, [{"role": "user", "content": msg}], images=[image] if image else None,

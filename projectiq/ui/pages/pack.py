@@ -48,6 +48,8 @@ class PackPage(QWidget):
                                       "opens on any PC."),
                           ("aftereffects", "After Effects: the project and all its footage in a (Footage) folder. On "
                                            "another PC relink one item and After Effects finds the rest."),
+                          ("unreal", "Unreal Engine: the project without its regenerable folders (DerivedDataCache, "
+                                     "Intermediate, Saved, .vs) — opens on any PC with the same engine version."),
                           ("resolve", "DaVinci Resolve: use File › Export Project Archive (.dra) in Resolve — it "
                                       "already packs projects with their media.")):
             info.lay.addLayout(hbox(IconBadge(app, C["accent"], 28, 14), label(line, "Muted", wrap=True), spacing=10))
@@ -65,7 +67,7 @@ class PackPage(QWidget):
     def dropEvent(self, e):
         for u in e.mimeData().urls():
             f = u.toLocalFile()
-            if Path(f).suffix.lower() in (".blend", ".aep", ".aepx"):
+            if Path(f).suffix.lower() in (".blend", ".aep", ".aepx", ".uproject"):
                 self.src.setText(f)
                 return
 
@@ -74,7 +76,7 @@ class PackPage(QWidget):
 
     def _pick(self):
         f, _ = QFileDialog.getOpenFileName(self, "Choose a project", get_db().get_setting("last_dir", str(Path.home())),
-                                           "Projects (*.blend *.aep *.aepx)")
+                                           "Projects (*.blend *.aep *.aepx *.uproject)")
         if f:
             self.src.setText(f)
 
@@ -98,6 +100,8 @@ class PackPage(QWidget):
         def job(progress=None, cancel=None):
             if ext == ".blend":
                 return packshare.pack_blender(src, dest, self.zip.isChecked(), cancel)
+            if ext == ".uproject":
+                return packshare.pack_unreal(src, dest, self.zip.isChecked(), cancel)
             from ...integrations.aftereffects import analyze_aep
             d = analyze_aep.analyse(src)
             return packshare.pack_aftereffects(src, d.get("footage") or [], dest, self.zip.isChecked())

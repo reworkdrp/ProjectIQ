@@ -342,7 +342,7 @@ class DashboardPage(QWidget):
     def _apps(self):
         clear_layout(self.apps_box)
         apps = detect_apps()
-        for key in ("blender", "resolve", "aftereffects"):
+        for key in ("blender", "resolve", "aftereffects", "unreal"):
             a = apps[key]
             status = Pill("Connected" if a["installed"] else "Not found",
                           C["good"] if a["installed"] else C["text3"])

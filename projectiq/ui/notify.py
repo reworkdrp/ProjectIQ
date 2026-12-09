@@ -311,6 +311,12 @@ class ActivityMonitor(QObject):
 
     def _apply(self, snap):
         self._busy = False
+        try:                                     # node setups saved from inside Blender join the library
+            from ..core import nodelib
+            if nodelib.import_inbox():
+                state.nodes_changed.emit()
+        except Exception:
+            pass
         if not self.timer.isActive():
             return
         self.feed(snap)

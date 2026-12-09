@@ -16,15 +16,20 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, 
 from ..core import store
 from ..core.licensing import PRICES, PRO_FEATURES, TRIAL_DAYS, get_license
 from .state import state
-from .theme import C
+from .theme import C, M
 from .widgets import IconBadge, IconLabel, button, hbox, label, run_bg, vbox
 
 POLL_MS = 4000
 WAIT_LIMIT = 45 * 60
 FEATURES = [
-    ("analyse", "AI Analysis & Scene Doctor", "Deep AI analysis of your projects and an AI critique of your renders"),
-    ("bolt", "Smart Optimizer", "Three or more fixes at once, your own settings, proxies and batch optimising"),
-    ("sparkle", "AI Assistant", "Ask anything about your projects, Blender, Resolve and After Effects"),
+    ("palette", "AI Colour Assistant", "The AI designs looks for your frames and writes them into graded copies of "
+                                       "your project — Blender, Resolve, After Effects and Unreal"),
+    ("analyse", "AI Analysis & Scene Doctor", "Deep AI analysis of any project and an AI critique of your renders"),
+    ("bolt", "Smart Optimizer", "Every fix at once with values picked for you, proxies, batch optimising and "
+                                "before / after renders"),
+    ("sparkle", "AI Assistant & AI Enhance", "Ask anything, create images, and let the AI light and grade your "
+                                             "Blender scenes"),
+    ("render", "Unlimited render queue", "Every app, scheduled starts and sleep / shut-down when done"),
 ]
 
 
@@ -55,7 +60,7 @@ class PlanCard(QFrame):
         acc = C["accent"]
         self.setStyleSheet(
             f"QFrame#PlanCard{{border-radius:16px;border:{2 if on else 1}px solid "
-            f"{acc if on else C['border2']};background:{'rgba(255,255,255,0.80)' if on else 'rgba(255,255,255,0.45)'};}}"
+            f"{acc if on else C['border2']};background:{M['glass_hover'] if on else M['glass']};}}"
             "QFrame#PlanCard QLabel{background:transparent;}")
 
     def mouseReleaseEvent(self, e):
@@ -93,7 +98,7 @@ class PaywallDialog(QDialog):
         v.addLayout(hbox(IconBadge("crown", C["accent2"], 44, 22),
                          vbox(label("Unlock ProjectIQ Pro", "H1"),
                               label((f"{PRO_FEATURES.get(feature, 'This')} is part of ProjectIQ Pro."
-                                     if feature else "Three powerful tools on top of everything that's free."),
+                                     if feature else "Everything that's free, plus the AI and the power tools."),
                                     "Muted", wrap=True), spacing=2), spacing=14))
         for ic, title, sub in FEATURES:
             v.addLayout(hbox(IconLabel(ic, C["accent"], 17), vbox(label(title, "H3"), label(sub, "Faint", wrap=True),

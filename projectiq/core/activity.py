@@ -20,6 +20,7 @@ try:
 except Exception:  # pragma: no cover
     psutil = None
 
+from . import livetask
 from .db import Database, get_db
 
 # process executable name (lower case) → app id
@@ -27,9 +28,12 @@ PROCESS_APPS = {
     "blender.exe": "blender", "blender": "blender",
     "resolve.exe": "resolve", "resolve": "resolve",
     "afterfx.exe": "aftereffects", "afterfx": "aftereffects",
+    "unrealeditor.exe": "unreal", "unrealeditor": "unreal", "ue4editor.exe": "unreal",
 }
-APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects"}
-APP_EXTS = {"blender": (".blend",), "resolve": (".drp",), "aftereffects": (".aep", ".aepx")}
+APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects",
+              "unreal": "Unreal Engine"}
+APP_EXTS = {"blender": (".blend",), "resolve": (".drp",), "aftereffects": (".aep", ".aepx"),
+            "unreal": (".uproject",)}
 
 POLL_SECONDS = 15
 CONFIRM_POLLS = 2       # a project must be seen on this many polls in a row before a session (and pop-up) starts
@@ -93,6 +97,13 @@ def parse_title(app: str, title: str) -> dict | None:
     t = (title or "").strip()
     if not t:
         return None
+    if app == "unreal":
+        # "MyProject - Unreal Editor" (the project, or the open level in some versions); the .uproject path itself
+        # comes from the editor's command line, which ProjectIQ checks first for Unreal
+        m = re.match(r"^\*?\s*(.+?)\s+-\s+Unreal Editor", t)
+        if not m:
+            return None
+        return {"name": m.group(1).strip(), "path": None, "unsaved": t.startswith("*") or None}
     if app == "resolve":
         m = re.match(r"^DaVinci Resolve(?: Studio)?(?:\s+[\d.]+)?\s+-\s+(.+)$", t)
         if not m:
@@ -201,7 +212,8 @@ def resolve_path(app: str, name: str, db: Database | None = None, recent: list[s
     for row in db.query("SELECT path FROM projects WHERE app=? AND (name=? OR name=?) "
                         "ORDER BY COALESCE(last_opened, added_at) DESC", (app, stem, name)):
         p = row["path"]
-        if Path(p).name.lower() == name.lower() and os.path.exists(p):
+        if (Path(p).name.lower() == name.lower() or (app == "unreal" and Path(p).stem.lower() == stem.lower())) \
+                and os.path.exists(p):
             return p
     if app == "blender":
         for p in (recent if recent is not None else _blender_recent_files()):
@@ -290,17 +302,30 @@ def scan_open_projects(db: Database | None = None, tracking: bool = True) -> dic
         if ours and not any(t.strip() for t in titles.get(pid, [])):
             continue
         found = None
-        for t in titles.get(pid, []):
+        if app == "unreal":                       # the editor is always started with the .uproject path
+            for arg in cmd[1:]:
+                if arg.lower().endswith(".uproject") and os.path.exists(arg):
+                    found = {"name": Path(arg).name, "path": arg,
+                             "unsaved": next((r["unsaved"] for r in (parse_title(app, t) for t in titles.get(pid, []))
+                                              if r), None), "basis": "command line"}
+                    break
+        for t in ([] if found else titles.get(pid, [])):
             found = parse_title(app, t)
             if found:
+                found["basis"] = "title"
                 break
-        if found:
-            found["basis"] = "title"
         if not found:  # opened from the command line or by double-clicking the file
             for arg in cmd[1:]:
                 if Path(arg).suffix.lower() in APP_EXTS[app] and os.path.exists(arg):
                     found = {"name": Path(arg).name, "path": arg, "unsaved": None, "basis": "command line"}
                     break
+        # the helper inside the app knows the open file exactly (AE 2024+ hides it from window titles)
+        # and what's being done inside the app (modelling, Color page, Sequencer…) — see livetask.py
+        hb = livetask.heartbeat(app, pid)
+        if hb and hb.get("file") and os.path.exists(str(hb["file"])) and (
+                not found or not found.get("path") or found.get("basis") in ("estimate", "app")):
+            found = {"name": Path(hb["file"]).name, "path": str(hb["file"]),
+                     "unsaved": bool(hb.get("dirty")) if hb.get("dirty") is not None else None, "basis": "plugin"}
         if not found and app == "aftereffects":
             visible = [t for t in titles.get(pid, []) if t.strip()]
             mru = _ae_recent_project() if any("after effects" in t.lower() for t in visible) else None
@@ -313,6 +338,17 @@ def scan_open_projects(db: Database | None = None, tracking: bool = True) -> dic
             if tracking or not visible or any("project manager" in t.lower() for t in visible):
                 continue  # no project open (splash, home screen, project manager, untitled file): nothing to track
             found = {"name": APP_LABELS[app], "path": None, "unsaved": None, "basis": "app"}
+        if found is not None:
+            task, detail = (hb or {}).get("task"), (hb or {}).get("detail")
+            if not task and app == "resolve":
+                try:
+                    from ..integrations.resolve.live import current_task
+                    task, detail = current_task()
+                except Exception:
+                    task = None
+            if not task and fg == pid:
+                task = next((x for x in (livetask.from_title(app, t) for t in titles.get(pid, [])) if x), None)
+            found["task"], found["task_detail"] = task, detail
         if found["path"] and not os.path.exists(found["path"]):
             found["path"] = None
         if not found["path"] and app != "resolve":
@@ -424,9 +460,19 @@ class ActivityTracker:
             s["missing_since"] = None
             s["unsaved"] = it.get("unsaved")
             s["rss"] = it.get("rss", 0)
-            if it.get("foreground") and (idle is None or idle < IDLE_LIMIT):
+            engaged = bool(it.get("foreground") and (idle is None or idle < IDLE_LIMIT))
+            if engaged:
                 s["active"] += dt
                 s["active_since_save"] += dt
+            task = it.get("task")
+            s["task"], s["task_detail"] = task, it.get("task_detail")
+            # time per activity inside the app: active editing only, except renders, which count while they run
+            if task and dt > 0 and (engaged or task == "Rendering"):
+                s["tasks"][task] = s["tasks"].get(task, 0.0) + dt
+                day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+                db.execute("INSERT INTO work_tasks(session_id, app, project_key, task, seconds, day) "
+                           "VALUES(?,?,?,?,?,?) ON CONFLICT(session_id, task, day) DO UPDATE SET "
+                           "seconds = seconds + excluded.seconds", (s["id"], s["app"], k, task, dt, day))
             st = _file_stat(s["path"])
             if st:
                 size, mtime = st
@@ -467,7 +513,8 @@ class ActivityTracker:
              "started": now, "last_seen": now, "missing_since": None, "active": 0.0, "active_since_save": 0.0,
              "saves": 0, "unsaved": it.get("unsaved"), "rss": it.get("rss", 0),
              "size": st[0] if st else None, "start_size": st[0] if st else None, "mtime": st[1] if st else None,
-             "milestones": 0, "last_save_nag": None, "flags": set(), "basis": it.get("basis", "title")}
+             "milestones": 0, "last_save_nag": None, "flags": set(), "basis": it.get("basis", "title"),
+             "tasks": {}, "task": it.get("task"), "task_detail": it.get("task_detail")}
         self.live[k] = s
         return s
 
@@ -643,6 +690,24 @@ def project_summary(db: Database, since: float | None = None, limit: int = 50) -
         params.append(since)
     q += " GROUP BY project_key ORDER BY seconds DESC LIMIT ?"
     params.append(limit)
+    return [dict(r) for r in db.query(q, params)]
+
+
+def task_breakdown(db: Database, key: str | None = None, since: float | None = None,
+                   app: str | None = None) -> list[dict]:
+    """Time per activity inside the apps (Modelling, Color page, Sequencer…), largest first."""
+    q = "SELECT app, task, SUM(seconds) AS seconds FROM work_tasks WHERE 1=1"
+    params: list = []
+    if key:
+        q += " AND project_key=?"
+        params.append(key)
+    if app:
+        q += " AND app=?"
+        params.append(app)
+    if since:
+        q += " AND day >= ?"
+        params.append(datetime.fromtimestamp(since).strftime("%Y-%m-%d"))
+    q += " GROUP BY app, task HAVING SUM(seconds) > 0 ORDER BY SUM(seconds) DESC"
     return [dict(r) for r in db.query(q, params)]
 
 

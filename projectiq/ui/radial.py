@@ -15,7 +15,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 from . import icons
 from .theme import C
 
-APP_NAMES = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects"}
+APP_NAMES = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects",
+             "unreal": "Unreal Engine"}
 
 # (key, label, icon, pro) per app — at most 8 so every slice stays easy to hit
 ACTIONS = {
@@ -30,6 +31,10 @@ ACTIONS = {
                      ("rq", "Render queue check", "render", False), ("backup", "Back up now", "history", False),
                      ("pack", "Pack project", "box", False), ("monitor", "Live monitor", "pulse", False),
                      ("ask", "Ask AI", "sparkle", True)],
+    "unreal": [("analyse", "Analyse", "analyse", False), ("render", "Render queue", "render", False),
+               ("colour", "Colour looks", "palette", False), ("backup", "Back up config", "history", False),
+               ("pack", "Pack project", "box", False), ("monitor", "Live monitor", "pulse", False),
+               ("ask", "Ask AI", "sparkle", True)],
 }
 
 

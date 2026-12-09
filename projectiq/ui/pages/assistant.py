@@ -433,6 +433,11 @@ class AssistantPage(QWidget):
         if rid:
             rep = get_db().report_data(rid)
             if rep:
+                problem = ai.validate_project_file(rep.get("path", ""), rep.get("app"))
+                if problem:            # never answer about a project file that isn't there or isn't what it claims
+                    QMessageBox.information(self, "Workflow Assistant", problem + "\n\nPick another project as "
+                                            "context, or none.")
+                    return
                 context = {"selected_project": ai.summarise_for_ai(rep)}
         history = self.messages + [{"role": "user", "content": text}]
         imgs = list(self.attached)

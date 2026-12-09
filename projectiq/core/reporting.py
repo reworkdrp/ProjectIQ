@@ -17,7 +17,8 @@ from .coverage import coverage
 from .findings import LEVEL_LABELS, LEVELS, finding_level, level_counts
 from .inventory import inventory
 
-APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects"}
+APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects",
+              "unreal": "Unreal Engine"}
 LEVEL_HEX = {"critical": "#D92D3A", "high": "#E0612E", "medium": "#C77C0E", "low": "#2F80ED", "info": "#6B6E7B"}
 RISK_HEX = {"High": "#D92D3A", "Medium": "#C77C0E", "Low": "#18A566"}
 

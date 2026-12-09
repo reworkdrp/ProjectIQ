@@ -1,4 +1,5 @@
-"""Render queue (Fix & Render tab): line up Blender renders and let them run one after another."""
+"""Render queue (Fix & Render tab): line up Blender, After Effects, DaVinci Resolve and Unreal renders and let them
+run one after another."""
 from __future__ import annotations
 
 import os
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QDateTime, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QLineEdit, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
 
 from ...core import renderqueue as RQ
@@ -85,12 +86,182 @@ class AddDialog(QDialog):
         return [{**base, "file": f} for f in self.files]
 
 
+def _report_stats(path: str) -> dict:
+    """The latest analysis of a project (for comp / map / sequence names), if ProjectIQ has one."""
+    db = get_db()
+    row = db.one("SELECT r.id FROM reports r JOIN projects p ON p.id=r.project_id WHERE p.path=? AND "
+                 "r.kind='analysis' ORDER BY r.created_at DESC LIMIT 1", (path,))
+    if row:
+        rep = db.report_data(row["id"]) or {}
+        return rep.get("stats") or {}
+    return {}
+
+
+class AEDialog(QDialog):
+    """After Effects: everything queued in the project's Render Queue, or one composition."""
+    RS = ["Best Settings", "Current Settings", "Draft Settings", "Multi-Machine Settings"]
+    OM = ["(as set in the project)", "Lossless", "High Quality", "H.264 - Match Render Settings - 15 Mbps",
+          "PNG Sequence"]
+
+    def __init__(self, parent, files: list[str]):
+        super().__init__(parent)
+        self.files = files
+        self.setWindowTitle("Add After Effects renders")
+        self.setMinimumWidth(540)
+        v = QVBoxLayout(self)
+        v.addWidget(label(", ".join(Path(f).name for f in files[:4]) + (" …" if len(files) > 4 else ""), "H3"))
+        form = QFormLayout()
+        self.what = QComboBox()
+        self.what.addItem("Everything queued in the project's Render Queue", None)
+        comps = [c.get("name") for c in (_report_stats(files[0]).get("compositions") or []) if c.get("name")] \
+            if len(files) == 1 else []
+        for c in comps[:300]:
+            self.what.addItem(f"Composition: {c}", c)
+        self.what.setEditable(len(files) == 1)
+        self.what.lineEdit().setPlaceholderText("…or type a composition name") if self.what.isEditable() else None
+        self.rs = QComboBox()
+        self.rs.addItems(self.RS)
+        self.om = QComboBox()
+        self.om.addItems(self.OM)
+        self.out = QLineEdit()
+        self.out.setPlaceholderText("Next to the project (leave empty)")
+        form.addRow("Render", self.what)
+        form.addRow("Render settings", self.rs)
+        form.addRow("Output module", self.om)
+        form.addRow("Output folder", hbox(self.out, button("Choose…", "Ghost", "folder", on_click=self._pick), spacing=6))
+        v.addLayout(form)
+        v.addWidget(label("Uses After Effects' own renderer (aerender) in the background — After Effects can stay "
+                          "open. Templates apply when you pick one composition.", "Faint", wrap=True))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Add to queue")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def _pick(self):
+        d = QFileDialog.getExistingDirectory(self, "Output folder", str(Path.home()))
+        if d:
+            self.out.setText(d)
+
+    def jobs(self) -> list[dict]:
+        comp = self.what.currentData()
+        if comp is None and self.what.isEditable():
+            t = self.what.currentText().strip()
+            comp = None if (not t or t.startswith("Everything")) else t.replace("Composition: ", "", 1)
+        om = "" if self.om.currentIndex() == 0 else self.om.currentText()
+        return [{"file": f, "mode": "animation", "fmt": "file", "allow_scripts": False, "target": comp,
+                 "preset": f"{self.rs.currentText()}|{om}" if comp else None,
+                 "output_dir": self.out.text().strip() or None} for f in self.files]
+
+
+class UEDialog(QDialog):
+    """Unreal: a Level Sequence in a map, with a Movie Render Queue preset (or Sequencer's PNG capture)."""
+
+    def __init__(self, parent, file: str):
+        super().__init__(parent)
+        self.file = file
+        self.setWindowTitle("Add an Unreal render")
+        self.setMinimumWidth(560)
+        v = QVBoxLayout(self)
+        v.addWidget(label(Path(file).name, "H3"))
+        st = _report_stats(file)
+        if not st.get("maps"):
+            try:
+                from ...integrations.unreal.analyze_uproject import analyse
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                st = analyse(file)
+            except Exception:  # noqa: BLE001
+                st = {}
+            finally:
+                QApplication.restoreOverrideCursor()
+        form = QFormLayout()
+        self.level, self.seq, self.preset = QComboBox(), QComboBox(), QComboBox()
+        for w in (self.level, self.seq):
+            w.setEditable(True)
+        self.level.addItems(st.get("maps") or [])
+        self.seq.addItems(st.get("sequences") or [])
+        self.preset.addItem("Sequencer capture (PNG frames, 1920×1080)", None)
+        for p in st.get("mrq_presets") or []:
+            self.preset.addItem(f"Movie Render Queue: {p.split('/')[-1]}", p)
+        self.out = QLineEdit()
+        self.out.setPlaceholderText("Saved/VideoCaptures in the project (leave empty)")
+        form.addRow("Map", self.level)
+        form.addRow("Level Sequence", self.seq)
+        form.addRow("Render with", self.preset)
+        form.addRow("Output folder", hbox(self.out, button("Choose…", "Ghost", "folder", on_click=self._pick), spacing=6))
+        v.addLayout(form)
+        v.addWidget(label("Close the project in the Unreal Editor first. A Movie Render Queue preset (saved in the "
+                          "project) gives the best quality and its own output settings.", "Faint", wrap=True))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Add to queue")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def _pick(self):
+        d = QFileDialog.getExistingDirectory(self, "Output folder", str(Path.home()))
+        if d:
+            self.out.setText(d)
+
+    def jobs(self) -> list[dict]:
+        return [{"file": self.file, "mode": "animation", "fmt": "file", "allow_scripts": False,
+                 "level": self.level.currentText().strip(), "target": self.seq.currentText().strip(),
+                 "preset": self.preset.currentData(), "output_dir": self.out.text().strip() or None}]
+
+
+class ResolveDialog(QDialog):
+    """DaVinci Resolve: a timeline of the open project, with one of its render presets."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        from ...integrations.resolve import live
+        self.setWindowTitle("Add a DaVinci Resolve render")
+        self.setMinimumWidth(520)
+        v = QVBoxLayout(self)
+        self.project = live.project_name() or ""
+        v.addWidget(label(f"Project: {self.project}", "H3"))
+        form = QFormLayout()
+        self.tl, self.preset = QComboBox(), QComboBox()
+        self.tl.addItems(live.timelines())
+        self.preset.addItem("(current Deliver page settings)", None)
+        for p in live.render_presets():
+            self.preset.addItem(p, p)
+        self.out = QLineEdit()
+        self.out.setPlaceholderText("As set in Resolve (leave empty)")
+        form.addRow("Timeline", self.tl)
+        form.addRow("Render preset", self.preset)
+        form.addRow("Output folder", hbox(self.out, button("Choose…", "Ghost", "folder", on_click=self._pick), spacing=6))
+        v.addLayout(form)
+        v.addWidget(label("DaVinci Resolve renders it while it stays open — you can keep working in ProjectIQ.",
+                          "Faint", wrap=True))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Add to queue")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def _pick(self):
+        d = QFileDialog.getExistingDirectory(self, "Output folder", str(Path.home()))
+        if d:
+            self.out.setText(d)
+
+    def jobs(self) -> list[dict]:
+        return [{"file": f"resolve://{self.project}", "mode": "animation", "fmt": "file", "allow_scripts": False,
+                 "target": self.tl.currentText() or None, "preset": self.preset.currentData(),
+                 "output_dir": self.out.text().strip() or None}]
+
+
+RENDER_EXTS = (".blend", ".aep", ".aepx", ".uproject")
+
+
 class RenderQueuePage(QWidget):
     def __init__(self):
         super().__init__()
-        outer, body, right = page_scaffold("Render queue", "Line up Blender renders and walk away — they run one after another",
+        outer, body, right = page_scaffold("Render queue", "Line up Blender, After Effects, Resolve and Unreal renders "
+                                                           "and walk away — they run one after another",
                                            switch=switch("renders"))
-        right.layout().addWidget(button("Add .blend files", "Primary", "plus", on_click=self.add_files))
+        right.layout().addWidget(button("Resolve timeline", None, "resolve", on_click=self.add_resolve))
+        right.layout().addWidget(button("Add project files", "Primary", "plus", on_click=self.add_files))
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.addWidget(outer)
@@ -156,8 +327,9 @@ class RenderQueuePage(QWidget):
                                                  button("Clear finished", "Ghost", "trash",
                                                         on_click=self._clear) if fin else None))
         if not jobs:
-            self.list_card.lay.addWidget(label("Add .blend files (or drop them here). They render one after another "
-                                               "with your own Blender settings.", "Faint", wrap=True))
+            self.list_card.lay.addWidget(label("Add .blend, .aep or .uproject files (or drop them here), or a timeline "
+                                               "from DaVinci Resolve. They render one after another.", "Faint",
+                                               wrap=True))
         for j in jobs:
             self.list_card.lay.addWidget(self._row(j))
         self._update_status()
@@ -167,9 +339,20 @@ class RenderQueuePage(QWidget):
         st = j["status"]
         col = {"rendering": C["accent"], "queued": C["text3"], "done": C["good"], "failed": C["critical"],
                "cancelled": C["warning"]}[st]
-        what = ("Frame " + str(j["frame"])) if j["mode"] == "frame" else (
-            f"Frames {j['frame_start']}–{j['frame_end']}" if j["frame_start"] is not None else "Animation")
-        info = f"{what} · {RQ.FORMATS.get(j['format'], j['format'])}" + (f" · → {j['output_dir']}" if j["output_dir"] else "")
+        app = j.get("app") or RQ.app_of(j["file"]) or "blender"
+        if app == "blender":
+            what = ("Frame " + str(j["frame"])) if j["mode"] == "frame" else (
+                f"Frames {j['frame_start']}–{j['frame_end']}" if j["frame_start"] is not None else "Animation")
+            what += f" · {RQ.FORMATS.get(j['format'], j['format'])}"
+        elif app == "aftereffects":
+            what = f"Composition {j['target']}" if j.get("target") else "Everything in the Render Queue"
+        elif app == "unreal":
+            what = f"{(j.get('target') or '').split('/')[-1]} in {(j.get('level') or '').split('/')[-1]}" + (
+                " · Movie Render Queue" if j.get("preset") else " · PNG capture")
+        else:
+            what = f"Timeline {j.get('target') or '(current)'}" + (f" · {j['preset']}" if j.get("preset") else "")
+        info = what + (f" · → {j['output_dir']}" if j["output_dir"] else "")
+        name = j["file"][len("resolve://"):] if app == "resolve" else Path(j["file"]).name
         acts = hbox(spacing=4)
         if st == "queued":
             acts.addWidget(button("", "Ghost", "chevron-down", tip="Later", on_click=lambda: self._move(j, 1)))
@@ -179,8 +362,9 @@ class RenderQueuePage(QWidget):
             acts.addWidget(button("", "Ghost", "x", tip="Remove", on_click=lambda: self._remove(j)))
         elif st == "done":
             acts.addWidget(button("Show output", "Ghost", "folder", on_click=lambda: self._show(j)))
-        c.lay.addLayout(hbox(IconBadge("blender", C["accent"], 30, 15),
-                             vbox(label(Path(j["file"]).name, "H3"), label(info, "Faint"), spacing=1), None,
+        from ..theme import APP_COLORS
+        c.lay.addLayout(hbox(IconBadge(app, APP_COLORS.get(app, C["accent"]), 30, 15),
+                             vbox(label(name, "H3"), label(info, "Faint"), spacing=1), None,
                              Pill(st.title(), col, st in ("rendering", "done", "failed")), acts, spacing=10))
         if st in ("rendering", "done") or j["frames_done"]:
             bar = QProgressBar()
@@ -191,7 +375,8 @@ class RenderQueuePage(QWidget):
             c.lay.addWidget(bar)
             if st == "rendering":
                 self._live_bar = bar
-                self._live_label = label(f"Frame {j['frames_done']}/{j['frames_total'] or '?'}", "Faint")
+                self._live_label = label(f"{j['frames_done']}/{j['frames_total'] or '?'}" if app != "resolve" else
+                                         f"{j['frames_done'] or 0}%", "Faint")
                 c.lay.addWidget(self._live_label)
         if st == "failed" and j["message"]:
             c.lay.addWidget(label(j["message"][:300], "Faint", wrap=True))
@@ -219,34 +404,60 @@ class RenderQueuePage(QWidget):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        files = [u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile().lower().endswith(".blend")]
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile().lower().endswith(RENDER_EXTS)]
         if files:
             self._add(files)
 
     def add_files(self):
         last = get_db().get_setting("last_dir", str(Path.home()))
-        files, _ = QFileDialog.getOpenFileNames(self, "Add Blender files", last, "Blender files (*.blend)")
+        files, _ = QFileDialog.getOpenFileNames(self, "Add projects to render", last,
+                                                "Projects (*.blend *.aep *.aepx *.uproject);;Blender (*.blend);;"
+                                                "After Effects (*.aep *.aepx);;Unreal (*.uproject)")
         if files:
             self._add(files)
 
     def add_path(self, path: str):
         self._add([path])
 
+    def add_resolve(self):
+        from ...integrations.resolve import live
+        if live.connect(retry_after=0) is None or not live.project_name():
+            QMessageBox.information(self, "Render queue", "Open your project in DaVinci Resolve first. ProjectIQ "
+                                    "talks to Resolve through its scripting (Preferences › System › General › "
+                                    "External scripting using: Local).")
+            return
+        self._queue(ResolveDialog(self))
+
     def _add(self, files: list[str]):
-        dlg = AddDialog(self, files)
+        groups: dict[str, list[str]] = {}
+        for f in files:
+            groups.setdefault(RQ.app_of(f) or "?", []).append(f)
+        if "?" in groups:
+            QMessageBox.warning(self, "Render queue", "These aren't projects ProjectIQ can render: " +
+                                ", ".join(Path(f).name for f in groups.pop("?")[:4]))
+        for app, fs in groups.items():
+            if app == "blender":
+                self._queue(AddDialog(self, fs))
+            elif app == "aftereffects":
+                self._queue(AEDialog(self, fs))
+            elif app == "unreal":
+                for f in fs:
+                    self._queue(UEDialog(self, f))
+
+    def _queue(self, dlg):
         if dlg.exec() != QDialog.Accepted:
             return
         added = 0
         for j in dlg.jobs():
+            kw = dict(output_dir=j.get("output_dir"), fmt=j["fmt"], allow_scripts=j["allow_scripts"],
+                      target=j.get("target"), preset=j.get("preset"), level=j.get("level"))
             try:
-                RQ.add(j["file"], j["mode"], j.get("frame"), j.get("frame_start"), j.get("frame_end"),
-                       j.get("output_dir"), j["fmt"], j["allow_scripts"])
+                RQ.add(j["file"], j["mode"], j.get("frame"), j.get("frame_start"), j.get("frame_end"), **kw)
                 added += 1
             except ProRequired:
                 if not require_pro("render_queue_pro", self):
                     break
-                RQ.add(j["file"], j["mode"], j.get("frame"), j.get("frame_start"), j.get("frame_end"),
-                       j.get("output_dir"), j["fmt"], j["allow_scripts"])
+                RQ.add(j["file"], j["mode"], j.get("frame"), j.get("frame_start"), j.get("frame_end"), **kw)
                 added += 1
             except ValueError as exc:
                 QMessageBox.warning(self, "Render queue", str(exc))
@@ -312,6 +523,8 @@ class RenderQueuePage(QWidget):
             self.worker = None
             if not res.get("ok"):
                 state.toast.emit(f"{Path(job['file']).name} failed — see the queue.", "critical")
+            else:
+                state.notify.emit("Render finished", f"{Path(job['file']).name} is done.")
             state.renders_changed.emit()
             self._next()
 

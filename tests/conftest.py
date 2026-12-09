@@ -21,3 +21,21 @@ from projectiq.core.db import get_db  # noqa: E402
 
 if get_db().get_setting("trial_started") is None:
     get_db().set_setting("trial_started", time.time())
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _project_files_exist(request, monkeypatch):
+    """Most tests use made-up project paths; AI features refuse projects whose file isn't real, so those checks
+    are switched off unless a test is marked real_validation (tests/test_validation.py covers them)."""
+    if request.node.get_closest_marker("real_validation"):
+        return
+    from projectiq.core import ai
+    monkeypatch.setattr(ai, "validate_project_file", lambda *a, **k: None)
+    monkeypatch.setattr(ai, "require_valid", lambda *a, **k: None)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_validation: run the real project-file checks")

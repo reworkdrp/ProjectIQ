@@ -79,6 +79,9 @@ class AppsCard(Card):
             its = self.open_projects.get(app_id, [])
             if app_id in running or its:
                 status = ("Open: " + ", ".join(i["name"] for i in its[:2])) if its else "Running"
+                task = next((i.get("task") for i in its if i.get("task")), None)
+                if task:
+                    status += f" · {task}"
             elif info.get("installed"):
                 status = f"Installed{' · ' + str(info.get('version')) if info.get('version') else ''}"
             else:
