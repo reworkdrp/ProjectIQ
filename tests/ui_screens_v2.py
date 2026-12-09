@@ -78,8 +78,34 @@ RQ.add(str(aep), target="Main Comp", preset="Best Settings|Lossless")
 RQ.add(str(up), target="/Game/Cine/Intro", level="/Game/Maps/Main", preset="/Game/Cine/HQ")
 RQ.add("resolve://Wedding Edit", target="Edit v3", preset="YouTube - 1080p")
 
-from projectiq.core import nodelib  # noqa: E402
-nodelib.seed_snippets()
+from projectiq.core import nodelib, looks as LK, nodepreview  # noqa: E402
+for lk in LK.preset_looks()[1:3]:
+    nodelib.import_preset_file(LK.write_cube(lk, str(tmp / (lk["name"].replace("&", "and") + ".cube")), 17))
+nodelib.save_fusion('{ Tools = ordered() { Glow1 = SoftGlow { }, Blur1 = Blur { Inputs = { Input = Input { '
+                    'SourceOp = "Glow1", Source = "Output", }, }, }, Merge1 = Merge { Inputs = { Foreground = '
+                    'Input { SourceOp = "Blur1", Source = "Output", }, }, }, } }', "Dreamy glow")
+nodelib.save_snippet("Slow spin", "time * 45;", "Rotation", str(tmp / "promo.aep"))
+_gb = nodelib.blender_dir() / "Rock scatter.blend"
+_gb.write_bytes(b"BLENDER")
+nodelib._add("blender", "GeometryNodeTree", "Rock scatter", str(_gb), str(tmp / "nebula_station.blend"), 14,
+             "14 nodes")
+_ueg = tmp / "UEGame"
+(_ueg / "Content" / "FX").mkdir(parents=True, exist_ok=True)
+(_ueg / "Showcase.uproject").write_text("{}")
+from PySide6.QtGui import QImage, QPainter, QRadialGradient, QColor  # noqa: E402
+from PySide6.QtCore import QBuffer, QByteArray  # noqa: E402
+_im = QImage(256, 256, QImage.Format_RGB32)
+_im.fill(QColor("#0b0f1a"))
+_pp = QPainter(_im)
+_gr = QRadialGradient(128, 128, 110)
+_gr.setColorAt(0, QColor("#ffd27a")); _gr.setColorAt(0.4, QColor("#ff6a2b")); _gr.setColorAt(1, QColor(0, 0, 0, 0))
+_pp.fillRect(_im.rect(), _gr); _pp.end()
+_ba = QByteArray(); _bf = QBuffer(_ba); _bf.open(QBuffer.WriteOnly); _im.save(_bf, "PNG")
+_ua = _ueg / "Content" / "FX" / "NS_Embers.uasset"
+_ua.write_bytes(b"\xc1\x83\x2a\x9e" + b"\x00" * 64 + b"NiagaraSystem" + bytes(_ba) + b"\x00" * 32)
+nodelib.import_uassets([str(_ua)])
+for it in nodelib.items():
+    nodepreview.make_preview(it)
 
 win = MainWindow()
 win.resize(1440, 960)
@@ -116,7 +142,7 @@ steps = [("01_command_centre", lambda: win.go("dashboard", False)),
          ("03_enhance_unreal", enhance_ue),
          ("04_render_queue", lambda: win.go("renders", False)),
          ("05_activity", lambda: win.go("activity", False)),
-         ("06_nodes", lambda: (win.go("nodes", False), win.pages["nodes"]._set_filter("aftereffects"))),
+         ("06_nodes", lambda: (win.go("nodes", False), win.pages["nodes"]._set_filter("all"))),
          ("07_settings_apps", lambda: (win.go("settings", False), win.pages["settings"].show_section("apps"))),
          ("08_settings_account", lambda: win.pages["settings"].show_section("account")),
          ("09_dialog_shot", dialog),
@@ -139,7 +165,8 @@ def run(i=0):
             win = tops[-1]
         if name == "10_light_colour":
             colour()
-        QTimer.singleShot(600, lambda: (win.grab().save(str(OUT / f"{name}.png")), run(i + 1)))
+        QTimer.singleShot(3500 if name == "06_nodes" else 600,
+                          lambda: (win.grab().save(str(OUT / f"{name}.png")), run(i + 1)))
     QTimer.singleShot(900, snap)
 
 

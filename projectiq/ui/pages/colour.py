@@ -88,9 +88,21 @@ class ColourPage(QWidget):
         self.cards: list[LookCard] = []
         self.worker = None
 
+        # ---- progress: Project › Looks › Graded copies
+        self.steps = []
+        srow = hbox(spacing=6)
+        for n, text in enumerate(("Project", "Looks", "Graded copies")):
+            st = label(text, "Faint")
+            self.steps.append(st)
+            srow.addWidget(st)
+            if n < 2:
+                srow.addWidget(label("›", "Faint"))
+        srow.addStretch(1)
+        body.addLayout(srow)
+
         # ---- 1. project
         top = Card(padding=18, spacing=10)
-        self.gauge = Gauge(200, "Shot match")
+        self.gauge = Gauge(200, "Shots match")
         self.proj_title = label("Choose a project to start", "H2")
         self.proj_sub = label("Pick a .blend, .aep, .uproject — or use the project open in its app. ProjectIQ gets "
                               "frames from it automatically.", "Faint", wrap=True)
@@ -109,13 +121,15 @@ class ColourPage(QWidget):
         # ---- 2. shot match
         self.grid_card = Card(padding=18, spacing=10)
         self.grid = FlowGrid(min_w=280, spacing=12)
-        self.grid_card.lay.addLayout(card_header("Shot match", "Measured per frame — flagged shots don't match the rest"))
+        self.grid_card.lay.addLayout(card_header("Shot consistency", "Exposure, contrast and colour balance per frame "
+                                                                     "against the rest of the project"))
         self.grid_card.lay.addLayout(self.grid)
         self.grid_card.hide()
         body.addWidget(self.grid_card)
 
         # ---- 3. looks
         lk = Card(padding=18, spacing=12)
+        self.looks_card = lk
         head = card_header("Looks", "Every look previewed on your frames. Tick the ones you like.")
         head.addWidget(pro_tag())
         lk.lay.addLayout(head)
@@ -152,6 +166,17 @@ class ColourPage(QWidget):
         state.license_changed.connect(self._labels)
         self._labels()
         self._show_looks()
+        lk.hide()
+
+    def _step(self):
+        """Highlight the step the user is on and show only what that step needs."""
+        picked = any(c.pick.isChecked() for c in self.cards)
+        cur = 0 if not (self.project or self.files) else (2 if picked else 1)
+        self.looks_card.setVisible(bool(self.project or self.files))
+        for i, st in enumerate(self.steps):
+            st.setStyleSheet(f"color:{C['text'] if i == cur else C['text3']};"
+                             f"font-weight:{700 if i == cur else 500};"
+                             f"border-bottom:2px solid {C['accent'] if i == cur else 'transparent'};padding-bottom:2px;")
 
     # ------------------------------------------------------------------ labels
     def resizeEvent(self, e):
@@ -225,6 +250,7 @@ class ColourPage(QWidget):
         self.project, self.app = path, app
         self.proj_title.setText(f"{APP_LABELS[app]} · {Path(path).name}")
         self._labels()
+        self._step()
         self.level.setVisible(app == "unreal")
         if app == "blender":
             self._frames_from_blender()
@@ -328,7 +354,7 @@ class ColourPage(QWidget):
             th.setAlignment(Qt.AlignCenter)
             c.lay.addWidget(th)
             c.lay.addLayout(hbox(label(f["name"], "H3"), None,
-                                 Pill("Off" if f.get("outlier") else "Match",
+                                 Pill("Mismatch" if f.get("outlier") else "Consistent",
                                       C["warning"] if f.get("outlier") else C["good"]), spacing=6))
             c.lay.addWidget(label(f"Bright {f['brightness']:.2f} · contrast {f['contrast']:.2f} · sat "
                                   f"{f['saturation']:.2f} · warm {f['warmth']:+.2f}", "Faint", wrap=True))
@@ -343,7 +369,10 @@ class ColourPage(QWidget):
         frame = self.files[0] if self.files else None
         self.cards = [LookCard(lk, frame, self) for lk in self.looks]
         self.looks_grid.setItems(self.cards)
+        for c in self.cards:
+            c.pick.toggled.connect(lambda _=False: self._step())
         self._relayout()
+        self._step()
 
     def save_luts(self, look: dict):
         from ...core.looks_apply import export_luts

@@ -319,7 +319,7 @@ def test_helper_scripts_are_valid_python_and_jsx():
     import ast
     from projectiq.core.paths import integration_script
     for app, f in (("blender", "startup/projectiq_helper.py"), ("blender", "apply_look.py"),
-                   ("blender", "piq_dedupe.py"), ("unreal", "python/init_unreal.py"),
+                   ("blender", "piq_dedupe.py"), ("blender", "preview_node_item.py"), ("unreal", "python/init_unreal.py"),
                    ("unreal", "python/apply_look_ue.py")):
         ast.parse(integration_script(app, f).read_text(encoding="utf-8"))
     for f in ("ProjectIQ_Helper.jsx", "apply_look.jsx"):
@@ -347,16 +347,18 @@ def test_blender_paste_clipboard_inbox_and_ae_expressions(fresh_db, tmp_path):
     (inbox / "1.json").write_text(json.dumps({"kind": "ShaderNodeTree", "name": "Glow", "file": str(g), "nodes": 4}))
     assert nodelib.import_inbox() == 1 and not list(inbox.glob("*.json"))
     assert any(i["name"] == "Glow" for i in nodelib.items("blender"))
-    assert nodelib.seed_snippets() == len(nodelib.AE_SNIPPETS) and nodelib.seed_snippets() == 0
-    ex = [i for i in nodelib.items("aftereffects") if i["kind"] == "expression"]
-    assert len(ex) == len(nodelib.AE_SNIPPETS) and ex[0]["label"] == "Expression"
-    assert "loopOut" in nodelib.snippet_text(next(i["id"] for i in ex if i["name"] == "Loop keyframes forever"))
+    sid = nodelib.save_snippet("Loop", 'loopOut("cycle");', "Position")
+    assert nodelib.get(sid)["kind"] == "expression" and "loopOut" in nodelib.snippet_text(sid)
+    # ready-made expressions from earlier builds are removed; the user's own stay
+    old = nodelib.save_snippet("Old built-in", "wiggle(2,5)", "", "ProjectIQ", "built-in")
+    assert nodelib.remove_builtin_snippets() == 1 and nodelib.get(old) is None and nodelib.get(sid)
 
 
 def test_nodes_page_copy_buttons(app, fresh_db):
     from PySide6.QtWidgets import QApplication
     from projectiq.core import nodelib
     from projectiq.ui.pages.nodes import NodesPage
+    nodelib.save_snippet("Spin", "time * 90;", "Rotation")
     page = NodesPage()
     page.on_show()
     ex = next(i for i in nodelib.items("aftereffects") if i["kind"] == "expression")
@@ -426,3 +428,144 @@ def test_v2_pages_build(app, fresh_db, tmp_path, monkeypatch):
     aep.write_bytes(b"RIFX")
     assert AEDialog(None, [str(aep)]).jobs()[0]["target"] is None
     RenderQueuePage()
+
+
+# ================================================================ library previews (what each item does)
+def test_library_previews_for_luts_fusion_expressions_and_presets(fresh_db, tmp_path):
+    from PIL import Image
+    from projectiq.core import looks as L, nodelib, nodepreview as NP
+    # LUT: before / after on the sample picture
+    cube = L.write_cube(L.preset_looks()[3], str(tmp_path / "night.cube"), 17)
+    lid = nodelib.import_preset_file(cube)
+    lut = nodelib.get(lid)
+    p = NP.make_preview(lut)
+    assert p and Image.open(p).size[0] == NP.SIZE
+    a = np.asarray(Image.open(p).convert("RGB"), float)
+    assert np.abs(a[:, :100] - a[:, -100:]).mean() > 1          # the right half is graded
+    assert nodelib.items("resolve")[0]["preview"] == p
+    # Fusion: the node graph with its connection
+    fus = ('{\n Tools = ordered() {\n  Blur1 = Blur { Inputs = { Input = Input { SourceOp = "Glow1", Source = '
+           '"Output", }, }, },\n  Glow1 = SoftGlow { Inputs = { }, },\n }\n}')
+    fid = nodelib.save_fusion(fus, "Soft glow + blur")
+    assert NP.fusion_links(fus) == [("Glow1", "Blur1")]
+    assert NP.make_preview(nodelib.get(fid))
+    # expressions: value over time for simple ones, nothing for ones that need a real comp
+    assert NP.eval_expression("time * 90;", 2.0) == 180
+    assert NP.eval_expression("x = Math.sin(time); x * 10", 0.0) == 0
+    assert abs(NP.eval_expression("Math.round(time * 2) % 2 ? 0 : 100;", 0.0) - 100) < 1e-9
+    assert NP.eval_expression('thisComp.layer("A").transform.position', 1.0) is None
+    assert NP.eval_expression("__import__('os').system('x')", 1.0) is None
+    spin = nodelib.get(nodelib.save_snippet("Spin", "time * 90;", "Rotation"))
+    assert NP.make_preview(spin)
+    own = nodelib.get(nodelib.save_snippet("Mine", 'thisComp.layer("A").transform.position'))
+    assert NP.make_preview(own) is None                         # needs a real comp: no made-up preview
+    # .ffx: what it contains
+    ffx = tmp_path / "glow.ffx"
+    ffx.write_bytes(b"RIFX\x00\x00ADBE Glo2\x00\x00ADBE Gaussian Blur 2\x00keyf\x00")
+    item = nodelib.get(nodelib.import_preset_file(str(ffx)))
+    assert NP.ffx_contents(item["file"])[:2] == ["Glow", "Gaussian Blur"]
+    assert NP.make_preview(item)
+    nodelib.delete(item["id"])
+    assert not Path(item["file"] + ".preview.png").exists()
+
+
+def test_ai_describes_items_from_their_output(fresh_db, tmp_path, monkeypatch):
+    from projectiq.core import ai, nodelib, nodepreview as NP
+    seen = {}
+
+    class P:
+        key_name, label, model = "x", "X", "m"
+
+        def available(self):
+            return True
+
+        def chat(self, system, messages, images=None, max_tokens=0):
+            seen["images"] = images
+            return "Adds a soft bloom around bright areas."
+    monkeypatch.setattr(ai, "provider", lambda *a: P())
+    fid = nodelib.save_fusion('{ Tools = ordered() { Glow1 = SoftGlow { }, } }', "Glow")
+    it = nodelib.get(fid)
+    NP.make_preview(it)
+    assert NP.describe(it).startswith("Adds a soft bloom")
+    assert seen["images"] and seen["images"][0].endswith(".preview.png")       # the AI saw the output
+    assert nodelib.get(fid)["ai_note"].startswith("Adds a soft bloom")
+
+
+def test_open_in_app_and_open_source_project(fresh_db, tmp_path, monkeypatch):
+    from projectiq.core import nodelib, openin
+    from projectiq.core.runner import RunError
+    launched = []
+    monkeypatch.setattr(openin, "_launch", lambda cmd: launched.append(cmd))
+    fake = tmp_path / "blender.exe"
+    fake.write_text("x")
+    from projectiq.core.apps import set_app_path
+    set_app_path("blender", str(fake))
+    scene = tmp_path / "forest.blend"
+    scene.write_bytes(b"BLENDER")
+    f = nodelib.blender_dir() / "Moss.blend"
+    f.write_bytes(b"BLENDER")
+    iid = nodelib._add("blender", "Material", "Moss", str(f), str(scene), 0, "")
+    item = nodelib.get(iid)
+    assert openin.source_project(item) == str(scene)
+    assert "Blender" in openin.open_project(str(scene)) and launched[-1] == [str(fake), str(scene)]
+    msg = openin.send_to_app(item)
+    assert "Moss" in msg and launched[-1][:2] == [str(fake), "--python-expr"]
+    job = json.loads(launched[-1][-1])
+    assert job == {"file": str(f), "kind": "Material", "name": "Moss"}
+    compile(openin.BLENDER_OPEN, "<blender>", "exec")                     # the script Blender runs is valid
+    with pytest.raises(RunError):
+        openin.open_project(str(tmp_path / "gone.blend"))
+    assert openin.app_of("x.uproject") == "unreal" and openin.app_of("resolve://P") == "resolve"
+    aep = tmp_path / "p.aep"
+    aep.write_bytes(b"RIFX")
+    set_app_path("aftereffects", None)
+    monkeypatch.setattr("projectiq.core.apps._find_ae", lambda: [])
+    with pytest.raises(RunError, match="After Effects wasn't found"):
+        openin.open_project(str(aep))
+    js = openin.AE_APPLY % {"out": '"o"', "kind": '"ffx"', "file": '"f"', "code": '""'}
+    assert js.count("{") == js.count("}")
+
+
+def test_unreal_assets_in_library(fresh_db, tmp_path, monkeypatch):
+    from projectiq.core import nodelib, nodepreview, openin, activity
+    from projectiq.core.runner import RunError
+    proj = tmp_path / "Game"
+    (proj / "Content" / "Mats").mkdir(parents=True)
+    (proj / "Game.uproject").write_text("{}")
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20 + b"IEND\xaeB`\x82"
+    a = proj / "Content" / "Mats" / "M_Rust.uasset"
+    a.write_bytes(b"\xc1\x83\x2a\x9e" + b"\x00" * 50 + b"MaterialFunction" + png + b"\x00" * 10)
+    ids = nodelib.import_uassets([str(a), str(a)])                 # same name twice: never renamed
+    items = [nodelib.get(i) for i in ids]
+    assert all(Path(i["file"]).name == "M_Rust.uasset" for i in items)
+    assert items[0]["file"] != items[1]["file"]
+    assert items[0]["source"] == str((proj / "Game.uproject").resolve())
+    assert {i["id"] for i in nodelib.items("unreal")} == set(ids)
+    assert nodelib.uasset_thumbnail(items[0]["file"]).startswith(b"\x89PNG") and \
+        nodelib.uasset_thumbnail(items[0]["file"]).endswith(b"IEND\xaeB`\x82")
+    bad = tmp_path / "fake.uasset"
+    bad.write_bytes(b"nope")
+    with pytest.raises(ValueError):
+        nodelib.import_uassets([str(bad)])
+    monkeypatch.setattr(activity, "scan_open_projects", lambda **k: {"items": []})
+    with pytest.raises(RunError, match="Unreal Editor"):
+        openin.send_to_app(items[0])
+    other = tmp_path / "Other"
+    other.mkdir()
+    (other / "Other.uproject").write_text("{}")
+    monkeypatch.setattr(activity, "scan_open_projects",
+                        lambda **k: {"items": [{"app": "unreal", "path": str(other / "Other.uproject")}]})
+    msg = openin.send_to_app(items[0])
+    assert (other / "Content" / "ProjectIQ" / "M_Rust.uasset").exists() and "Other" in msg
+
+
+def test_nodes_page_has_unreal_and_plus_buttons(app, fresh_db):
+    from PySide6.QtWidgets import QPushButton
+    from projectiq.ui.pages.nodes import NodesPage
+    page = NodesPage()
+    texts = [b.text() for b in page.findChildren(QPushButton)]
+    tips = [b.toolTip() for b in page.findChildren(QPushButton)]
+    assert "Unreal Engine" in texts                                   # filter chip
+    for app in ("Blender", "DaVinci Resolve", "After Effects", "Unreal Engine"):
+        assert f"Add from {app}" in tips
+    assert "Choose .uasset" in texts

@@ -209,5 +209,35 @@ assert paste.startswith("PIQ_PASTE PIQ Ring True 1"), hl[-3000:]
 out["helper"] = {"task": task, "beat": beat, "paste": paste}
 assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
 
+# ---------------------------------------------------------------- library previews rendered in Blender
+from projectiq.core import nodepreview  # noqa: E402
+matf = lib / "PIQ Gold.blend"
+run(f"import bpy; m=bpy.data.materials.new('PIQ Gold'); m.use_nodes=True; "
+    f"b=m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value=(1,0.7,0.2,1); "
+    f"b.inputs['Metallic'].default_value=1; m.asset_mark(); "
+    f"bpy.data.libraries.write(r'{matf}', {{m}}, fake_user=True)")
+gn = lib / "PIQ Twist.blend"
+run(f"""
+import bpy
+ng = bpy.data.node_groups.new('PIQ Twist', 'GeometryNodeTree')
+ng.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+ng.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+i, o = ng.nodes.new('NodeGroupInput'), ng.nodes.new('NodeGroupOutput')
+t = ng.nodes.new('GeometryNodeTransform')
+t.inputs['Scale'].default_value = (1.0, 1.0, 2.5)
+ng.links.new(i.outputs[0], t.inputs['Geometry']); ng.links.new(t.outputs['Geometry'], o.inputs[0])
+ng.asset_mark()
+bpy.data.libraries.write(r'{gn}', {{ng}}, fake_user=True)
+""")
+pv = {}
+for f, kind, name in ((matf, "Material", "PIQ Gold"), (gn, "GeometryNodeTree", "PIQ Twist")):
+    i = nodelib._add("blender", kind, name, str(f), "e2e", 0, "")
+    p = nodepreview.make_preview(nodelib.get(i))
+    assert p and os.path.exists(p), (kind, p)
+    arr = np.asarray(Image.open(p).convert("RGB"), np.float32)
+    assert arr.std() > 8, (kind, float(arr.std()))          # a real render, not a flat colour
+    pv[kind] = {"size": list(arr.shape[:2]), "std": round(float(arr.std()), 1)}
+out["library_previews"] = pv
+
 print(json.dumps(out, indent=1))
 print("E2E v2 OK")

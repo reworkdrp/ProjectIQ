@@ -27,14 +27,14 @@ from .runner import RunError, blender_json
 KIND_LABEL = {"GeometryNodeTree": "Geometry Nodes", "ShaderNodeTree": "Shader group",
               "CompositorNodeTree": "Compositor group", "TextureNodeTree": "Texture group",
               "Material": "Material", "fusion": "Fusion nodes", "ffx": "After Effects preset",
-              "lut": "Colour LUT"}
+              "lut": "Colour LUT", "uasset": "Unreal asset"}
 LIBRARY_NAME = "ProjectIQ Node Library"
 
 
 # ------------------------------------------------------------------ storage
 def library_dir() -> Path:
     p = data_dir() / "Node Library"
-    for sub in ("Blender", "Fusion", "After Effects", "LUTs"):
+    for sub in ("Blender", "Fusion", "After Effects", "LUTs", "Unreal"):
         (p / sub).mkdir(parents=True, exist_ok=True)
     return p
 
@@ -80,6 +80,8 @@ def items(app: str | None = None, query: str = "") -> list[dict]:
     for r in rows:
         r["label"] = KIND_LABEL.get(r["kind"], r["kind"])
         r["missing"] = not os.path.exists(r["file"])
+        pv = r["file"] + ".preview.png"
+        r["preview"] = pv if os.path.exists(pv) else None
     return rows
 
 
@@ -173,7 +175,7 @@ def delete(item_id: int) -> None:
     try:
         if f.exists() and library_dir() in f.resolve().parents:   # only files the library itself made
             f.unlink()
-            for extra in (f.with_suffix(f.suffix + "1"),):        # Blender's .blend1 backup, if any
+            for extra in (f.with_suffix(f.suffix + "1"), Path(str(f) + ".preview.png")):   # backup, preview
                 if extra.exists():
                     extra.unlink()
     except OSError:
@@ -225,6 +227,8 @@ def import_preset_file(path: str) -> int:
     ext = Path(path).suffix.lower()
     if ext in (".setting", ".comp"):
         return import_setting_file(path)
+    if ext == ".uasset":
+        return import_uassets([path])[0]
     if ext == ".ffx":
         head = Path(path).read_bytes()[:16]
         if not head.startswith(b"RIFX"):
@@ -451,67 +455,6 @@ def export_copy(item_id: int, dest_folder: str) -> str:
 
 # ------------------------------------------------------------------ After Effects: expressions & user presets
 KIND_LABEL["expression"] = "Expression"
-AE_SNIPPETS = [
-    ("Wiggle (smooth shake)", "Position / Rotation / any property",
-     "// frequency (per second), amount (in the property's units)\nwiggle(2, 25);"),
-    ("Wiggle on one axis only", "Position",
-     "w = wiggle(2, 30);\n[w[0], value[1]];"),
-    ("Loop keyframes forever", "Any keyframed property",
-     "loopOut(\"cycle\");"),
-    ("Ping-pong loop", "Any keyframed property",
-     "loopOut(\"pingpong\");"),
-    ("Bounce after the last keyframe", "Position / Scale / Rotation",
-     "// overshoot that settles after the last keyframe\namp = .06; freq = 2.5; decay = 6;\n"
-     "n = 0;\nif (numKeys > 0) { n = nearestKey(time).index; if (key(n).time > time) n--; }\n"
-     "if (n == 0) { value; } else {\n  t = time - key(n).time;\n"
-     "  v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\n"
-     "  value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\n}"),
-    ("Inertia (settle) for scale", "Scale",
-     "amp = .1; freq = 2; decay = 5;\nn = numKeys ? nearestKey(time).index : 0;\n"
-     "if (n && key(n).time > time) n--;\nt = n ? time - key(n).time : 0;\n"
-     "if (n && t < 2) { v = velocityAtTime(key(n).time - .001);\n"
-     "  value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t); } else value;"),
-    ("Constant rotation", "Rotation",
-     "// degrees per second\ntime * 90;"),
-    ("Blink on / off", "Opacity",
-     "// blinks per second\nMath.round(time * 2) % 2 ? 0 : 100;"),
-    ("Fade in and out at layer ends", "Opacity",
-     "fade = .5; // seconds\nMath.min(linear(time, inPoint, inPoint + fade, 0, 100),\n"
-     "         linear(time, outPoint - fade, outPoint, 100, 0));"),
-    ("Counting number", "Source Text",
-     "start = 0; end = 1000; dur = 2; // seconds\n"
-     "Math.round(linear(time, inPoint, inPoint + dur, start, end)).toLocaleString();"),
-    ("Clock / timer text", "Source Text",
-     "s = Math.floor(time);\nm = Math.floor(s / 60);\n"
-     "(\"0\" + m).slice(-2) + \":\" + (\"0\" + (s % 60)).slice(-2);"),
-    ("Follow another layer (with delay)", "Position",
-     "delay = .15; // seconds\nthisComp.layer(\"Leader\").transform.position.valueAtTime(time - delay);"),
-    ("Look at a layer", "Rotation",
-     "target = thisComp.layer(\"Target\").transform.position;\n"
-     "d = target - transform.position;\nradiansToDegrees(Math.atan2(d[1], d[0]));"),
-    ("Keep stroke width constant when scaling", "Shape › Stroke Width",
-     "value / (length(toComp([0, 0]), toComp([0.7071, 0.7071])) || 0.001);"),
-    ("Scale to fit the comp", "Scale",
-     "r = sourceRectAtTime(time);\ns = Math.min(thisComp.width / r.width, thisComp.height / r.height) * 100;\n[s, s];"),
-    ("Text box auto-size (padding)", "Shape › Rectangle Size",
-     "r = thisComp.layer(\"Text\").sourceRectAtTime(time);\npad = 30;\n[r.width + pad * 2, r.height + pad * 2];"),
-    ("Snap to whole pixels", "Position",
-     "[Math.round(value[0]), Math.round(value[1])];"),
-    ("Map a slider to a range", "Any property",
-     "s = effect(\"Slider Control\")(\"Slider\");\nlinear(s, 0, 100, 0, 360);"),
-    ("Random value per layer (stable)", "Any property",
-     "seedRandom(index, true);\nrandom(0, 100);"),
-    ("Time remap: hold last frame", "Time Remap",
-     "Math.min(time, source.duration - thisComp.frameDuration);"),
-    ("Audio-driven scale", "Scale",
-     "a = thisComp.layer(\"Audio Amplitude\").effect(\"Both Channels\")(\"Slider\");\n"
-     "s = 100 + linear(a, 0, 30, 0, 40);\n[s, s];"),
-    ("Typewriter cursor", "Source Text",
-     "t = text.sourceText; n = Math.floor(linear(time, inPoint, inPoint + 2, 0, t.length));\n"
-     "t.substr(0, n) + (Math.round(time * 2) % 2 ? \"|\" : \"\");"),
-]
-
-
 def _expr_dir() -> Path:
     p = library_dir() / "After Effects" / "Expressions"
     p.mkdir(parents=True, exist_ok=True)
@@ -525,17 +468,14 @@ def save_snippet(name: str, code: str, where: str = "", source: str = "You", tag
     return _add("aftereffects", "expression", name, str(f), source, 0, where, tags)
 
 
-def seed_snippets() -> int:
-    """Put ProjectIQ's ready-made expressions in the library once (the user can delete or edit them)."""
+def remove_builtin_snippets() -> int:
+    """Earlier 2.0 builds added ready-made expressions to the library; they're gone — only your own items stay."""
     db = get_db()
-    if db.get_setting("nodes.snippets_seeded"):
-        return 0
-    n = 0
-    for name, where, code in AE_SNIPPETS:
-        save_snippet(name, code, where, "ProjectIQ", "built-in")
-        n += 1
-    db.set_setting("nodes.snippets_seeded", True)
-    return n
+    rows = db.query("SELECT id FROM node_items WHERE kind='expression' AND source='ProjectIQ' AND tags LIKE "
+                    "'%built-in%'")
+    for r in rows:
+        delete(r["id"])
+    return len(rows)
 
 
 def snippet_text(item_id: int) -> str:
@@ -573,3 +513,90 @@ def import_ae_user_presets() -> tuple[int, int]:
         except (OSError, ValueError):
             continue
     return added, len(found)
+
+
+
+# ------------------------------------------------------------------ Unreal Engine assets
+UE_KINDS = (("MaterialFunction", "Material function"), ("MaterialInstanceConstant", "Material instance"),
+            ("Material", "Material"), ("NiagaraSystem", "Niagara system"), ("NiagaraEmitter", "Niagara emitter"),
+            ("WidgetBlueprint", "Widget Blueprint"), ("AnimBlueprint", "Anim Blueprint"), ("Blueprint", "Blueprint"),
+            ("PostProcess", "Post-process"), ("Texture2D", "Texture"), ("StaticMesh", "Static mesh"),
+            ("CurveFloat", "Curve"), ("SoundCue", "Sound cue"))
+
+
+def uasset_class(path: str) -> str:
+    """The asset's type from the class names in its header (no engine needed)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(262144)
+    except OSError:
+        return "Asset"
+    for key, nice in UE_KINDS:
+        if key.encode() in head:
+            return nice
+    return "Asset"
+
+
+def uasset_thumbnail(path: str) -> bytes | None:
+    """Unreal saves a thumbnail inside each .uasset (PNG or JPEG bytes) — the editor's own preview of the asset."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    i = data.find(b"\x89PNG\r\n\x1a\n")
+    if i >= 0:
+        j = data.find(b"IEND", i)
+        if j > 0:
+            return data[i:j + 8]
+    i = data.find(b"\xff\xd8\xff")
+    if i >= 0:
+        j = data.find(b"\xff\xd9", i + 3)
+        if j > 0:
+            return data[i:j + 2]
+    return None
+
+
+def _ue_project_of(path: str) -> str | None:
+    """The .uproject an asset lives in (the nearest folder above it that has one)."""
+    for parent in Path(path).resolve().parents:
+        ups = list(parent.glob("*.uproject"))
+        if ups:
+            return str(ups[0])
+    return None
+
+
+def import_uassets(paths: list[str]) -> list[int]:
+    """Save Unreal assets (.uasset) into the library. Self-contained assets (material functions, materials that
+    only use engine content, Niagara systems, curves) work in any project of the same engine version."""
+    ids = []
+    for p in paths:
+        if Path(p).suffix.lower() != ".uasset":
+            raise ValueError(f"{Path(p).name} isn't an Unreal asset (.uasset).")
+        head = Path(p).read_bytes()[:4]
+        if head != b"\xc1\x83\x2a\x9e":                   # every .uasset starts with this tag
+            raise ValueError(f"{Path(p).name} isn't a valid Unreal asset.")
+        # the file name must stay exactly as it is — Unreal matches it to the asset inside — so each asset gets
+        # its own folder instead of being renamed
+        n, box = 1, library_dir() / "Unreal" / Path(p).stem
+        while box.exists():
+            n += 1
+            box = library_dir() / "Unreal" / f"{Path(p).stem} {n}"
+        box.mkdir(parents=True)
+        dst = box / Path(p).name
+        shutil.copy2(p, dst)
+        src = _ue_project_of(p) or p
+        ids.append(_add("unreal", "uasset", Path(p).stem, str(dst), src, 0, uasset_class(p)))
+    return ids
+
+
+def install_uasset(item_id: int, uproject: str) -> str:
+    """Copy an Unreal asset into a project (Content/ProjectIQ). The open editor picks it up by itself."""
+    it = get(item_id)
+    if not it or not os.path.exists(it["file"]):
+        raise FileNotFoundError("The saved asset is missing.")
+    dest = Path(uproject).parent / "Content" / "ProjectIQ"
+    dest.mkdir(parents=True, exist_ok=True)
+    dst = dest / Path(it["file"]).name
+    shutil.copy2(it["file"], dst)
+    used(item_id)
+    return str(dst)

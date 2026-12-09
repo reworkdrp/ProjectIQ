@@ -7,22 +7,22 @@ from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QDrag
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QFrame, QLabel, QDialog, QDialogButtonBox, QFileDialog, QInputDialog,
                                QLineEdit, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from ...core import nodelib
 from ...core.db import get_db
 from ..state import state
-from ..theme import APP_COLORS, C
+from ..theme import APP_COLORS, C, rgba
 from ..nav import switch
-from ..widgets import (Card, FlowGrid, IconBadge, Pill, ago, button, card_header, clear_layout, hbox,
+from ..widgets import (Card, ClickCard, FlowGrid, IconBadge, Pill, ago, button, card_header, clear_layout, hbox,
                        label, page_scaffold, run_bg, scroll, vbox)
 
 KIND_ICON = {"GeometryNodeTree": "nodes", "ShaderNodeTree": "sphere", "CompositorNodeTree": "image",
              "TextureNodeTree": "layers", "Material": "sphere", "fusion": "resolve", "ffx": "aftereffects",
-             "lut": "palette", "expression": "code"}
+             "lut": "palette", "expression": "code", "uasset": "unreal"}
 APP_NAME = {"blender": "Blender", "fusion": "DaVinci Resolve", "resolve": "DaVinci Resolve",
-            "aftereffects": "After Effects"}
+            "aftereffects": "After Effects", "unreal": "Unreal Engine"}
 TIPS = {"blender": "Drag into Blender (then choose Append), or add the library to Blender's Asset Browser and drag "
                    "from there",
         "fusion": "Drag onto the Fusion page's Node Editor in DaVinci Resolve, or Copy and press Ctrl+V there",
@@ -42,6 +42,58 @@ def drag_mime(item: dict) -> QMimeData:
     return md
 
 
+class DropZone(QFrame):
+    """The obvious place to put things: drop files here, browse for them, or paste from the clipboard."""
+
+    def __init__(self, page: "NodesPage"):
+        super().__init__()
+        self.page = page
+        self.setAcceptDrops(True)
+        self.setMinimumHeight(118)
+        self._hot = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(6)
+        lay.addWidget(IconBadge("download", C["accent"], 38, 19), 0, Qt.AlignHCenter)
+        t = label("Drop presets and node setups here", "H3")
+        t.setAlignment(Qt.AlignCenter)
+        lay.addWidget(t)
+        f = label(".blend  ·  .setting / .comp (Fusion)  ·  .cube / .3dl (LUT)  ·  .ffx (After Effects)  ·  .txt / "
+                  ".jsx (expressions)", "Faint")
+        f.setAlignment(Qt.AlignCenter)
+        lay.addWidget(f)
+        lay.addLayout(hbox(None, button("Choose files…", "Primary", "folder", on_click=page.import_settings),
+                           button("Paste from clipboard", None, "copy", tip="Fusion nodes (Ctrl+C in Fusion) or an "
+                                                                          "After Effects expression",
+                                  on_click=page.paste_any), None, spacing=8))
+        self._style()
+
+    def _style(self):
+        self.setStyleSheet(f"DropZone{{border:1.5px dashed {C['accent'] if self._hot else C['border2']};"
+                           f"border-radius:14px;background:{rgba(C['accent'], 0.08 if self._hot else 0.025)};}}")
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() or e.mimeData().hasText():
+            self._hot = True
+            self._style()
+            e.acceptProposedAction()
+
+    def dragLeaveEvent(self, e):
+        self._hot = False
+        self._style()
+
+    def dropEvent(self, e):
+        self._hot = False
+        self._style()
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if files:
+            e.acceptProposedAction()
+            self.page.import_files(files)
+        elif e.mimeData().hasText():
+            e.acceptProposedAction()
+            self.page.paste_any(e.mimeData().text())
+
+
 class NodeCard(Card):
     """One saved node setup. Drag the card into Blender or the Fusion page to use it."""
 
@@ -51,10 +103,28 @@ class NodeCard(Card):
         self._press: QPoint | None = None
         blender = item["app"] == "blender"
         kind = item["kind"]
-        app_key = "aftereffects" if kind in ("ffx", "expression") else ("blender" if blender else "resolve")
+        app_key = "aftereffects" if kind in ("ffx", "expression") else \
+            ("blender" if blender else "unreal" if kind == "uasset" else "resolve")
         color = APP_COLORS.get(app_key, C["accent"])
         self.setCursor(Qt.OpenHandCursor)
         self.setToolTip(BLENDER_TIP if blender else TIPS.get(kind, TIPS["fusion"]))
+        # where it came from: a small bar with the source project, and a working "Open project"
+        from ...core.openin import source_project
+        src = item.get("source") or ""
+        src_name = Path(src).name if src and ("/" in src or "\\" in src) else (src or "—")
+        bar = hbox(label(f"From: {src_name}", "Faint"), None, spacing=6)
+        proj = source_project(item)
+        if proj:
+            bar.addWidget(button("Open project", "Ghost", "folder", tip=proj,
+                                 on_click=lambda: page.open_source(proj)))
+        self.lay.addLayout(bar)
+        # the item's real output: a render in Blender, the Fusion node graph, a LUT before/after, a value graph
+        self.thumb = QLabel()
+        self.thumb.setAlignment(Qt.AlignCenter)
+        self.thumb.setFixedHeight(150)
+        self.thumb.setStyleSheet(f"background:{C['bg2']};border-radius:10px;color:{C['text3']};")
+        self.set_preview(item.get("preview"))
+        self.lay.addWidget(self.thumb)
         more = button("", "Ghost", "chevron-down", tip="More", on_click=self._menu)
         self.more = more
         name = label(item["name"], "H3")
@@ -66,45 +136,67 @@ class NodeCard(Card):
         pills = hbox(Pill(item["label"], color), spacing=6)
         if item.get("nodes"):
             pills.addWidget(Pill(f"{item['nodes']} node{'s' if item['nodes'] != 1 else ''}", C["text2"], False))
-        for t in [t.strip() for t in (item.get("tags") or "").split(",") if t.strip()][:3]:
+        for t in [t.strip() for t in (item.get("tags") or "").split(",") if t.strip() and t.strip() != "built-in"][:3]:
             pills.addWidget(Pill(t, C["accent"], False))
         pills.addStretch(1)
         self.lay.addLayout(pills)
+        self.note = label("", "Muted", wrap=True)
+        self.note.setVisible(bool(item.get("ai_note")))
+        if item.get("ai_note"):
+            self.note.setText("✦ " + item["ai_note"])
+        self.lay.addWidget(self.note)
         if item.get("summary"):
             s = label(("Use on: " if kind == "expression" else "") + item["summary"], "Faint", wrap=True)
             s.setMaximumHeight(34)
             self.lay.addWidget(s)
         if kind == "expression" and not item.get("missing"):
             try:
-                code = Path(item["file"]).read_text(encoding="utf-8")
+                self.setToolTip(TIPS["expression"] + "\n\n" + Path(item["file"]).read_text(encoding="utf-8")[:600])
             except OSError:
-                code = ""
-            lines = [ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("//")][:3]
-            pre = label("\n".join(ln if len(ln) <= 42 else ln[:41] + "…" for ln in lines), "Mono")
-            pre.setToolTip(code)
-            pre.setStyleSheet(f"background:{C['bg2']};border-radius:8px;padding:8px;")
-            self.lay.addWidget(pre)
+                pass
         if item.get("missing"):
             self.lay.addWidget(label("The saved file is missing — it may have been moved or deleted.", "Faint"))
         actions = hbox(spacing=6)
+        open_label = {"blender": "Open in Blender", "fusion": "Open in Fusion", "lut": "Open in Resolve",
+                      "ffx": "Apply in After Effects", "expression": "Apply in After Effects",
+                      "uasset": "Open in Unreal"}
+        key = "blender" if blender else kind
+        actions.addWidget(button(open_label.get(key, "Open"), "Primary", app_key,
+                                 tip={"blender": "Opens Blender with this node setup added, ready to use",
+                                      "fusion": "Switches Resolve to the Fusion page with the nodes ready to paste "
+                                                "(Ctrl+V)",
+                                      "lut": "Adds the LUT to Resolve and opens the Color page",
+                                      "ffx": "Applies the preset to the layer(s) selected in After Effects",
+                                      "expression": "Sets the expression on the property selected in After "
+                                                    "Effects",
+                                      "uasset": "Copies the asset into the project open in the Unreal Editor "
+                                                "(Content › ProjectIQ)"}.get(key),
+                                 on_click=lambda: page.send(item)))
         if blender:
-            actions.addWidget(button("Copy", "Primary", "copy", tip=BLENDER_TIP,
-                                     on_click=lambda: page.copy_blender(item)))
+            actions.addWidget(button("Copy", None, "copy", tip=BLENDER_TIP, on_click=lambda: page.copy_blender(item)))
         elif kind == "expression":
-            actions.addWidget(button("Copy", "Primary", "copy", tip=TIPS["expression"],
+            actions.addWidget(button("Copy", None, "copy", tip=TIPS["expression"],
                                      on_click=lambda: page.copy_expression(item)))
-        elif kind == "ffx":
-            actions.addWidget(button("Add to After Effects", "Ghost", "aftereffects",
-                                     on_click=lambda: page.install(item)))
-        elif kind == "lut":
-            actions.addWidget(button("Add to Resolve", "Ghost", "resolve", on_click=lambda: page.install(item)))
-        else:
-            actions.addWidget(button("Copy", "Ghost", "copy", tip="Copy the nodes, then press Ctrl+V in Fusion",
+        elif kind == "fusion":
+            actions.addWidget(button("Copy", None, "copy", tip="Copy the nodes, then press Ctrl+V in Fusion",
                                      on_click=self._copy))
         actions.addStretch(1)
-        if kind != "expression":
-            actions.addWidget(label("⠿ drag", "Faint"))
         self.lay.addLayout(actions)
+
+    def set_preview(self, path: str | None):
+        from PySide6.QtGui import QPixmap
+        if path and os.path.exists(path):
+            pm = QPixmap(path)
+            self.thumb.setPixmap(pm.scaled(320, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            self.thumb.setText("Making a preview…" if not self.item.get("missing") else "File missing")
+
+    def no_preview(self):
+        self.thumb.hide()                       # nothing to show for this kind: keep the card compact
+
+    def set_note(self, text: str):
+        self.note.setText("✦ " + text)
+        self.note.show()
 
     # drag out ---------------------------------------------------------------
     def mousePressEvent(self, e):
@@ -140,6 +232,9 @@ class NodeCard(Card):
 
     def _menu(self):
         m = QMenu(self)
+        m.addAction("What does it do? (AI looks at its output)", lambda: self.page.describe(self))
+        m.addAction("Make the preview again", lambda: self.page.remake_preview(self))
+        m.addSeparator()
         m.addAction("Rename…", lambda: self.page.rename(self.item))
         m.addAction("Tags…", lambda: self.page.tags(self.item))
         if self.item["app"] == "fusion":
@@ -199,14 +294,17 @@ class NodesPage(QWidget):
     def __init__(self):
         super().__init__()
         self.worker = None
+        self._pv_worker = None
+        self._pv_failed: set = set()
+        self.cards = []
         self.app_filter = "all"
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search names, node types, tags…")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(260)
         self.search.textChanged.connect(lambda _: self.reload())
-        outer, body, right = page_scaffold("Presets & Nodes", "Your Blender node groups, Fusion nodes, After Effects "
-                                                              "presets and LUTs — drag them straight into any project",
+        outer, body, right = page_scaffold("Presets & Nodes", "Blender node groups, Fusion nodes, LUTs, After Effects "
+                                                              "presets and Unreal assets — saved once, used anywhere",
                                            switch=switch("nodes"))
         right.layout().addWidget(self.search)
         right.layout().addWidget(button("Open folder", None, "folder", on_click=self.open_folder))
@@ -215,36 +313,53 @@ class NodesPage(QWidget):
         v.addWidget(outer)
         self.body = body
 
-        # where things come from
-        add = hbox(spacing=16)
-        bc = Card(padding=18, spacing=10)
-        bc.lay.addLayout(card_header("Save from Blender", "Geometry Nodes, shader & compositor groups, materials"))
-        bc.lay.addLayout(hbox(button("Project open in Blender", "Primary", "blender", on_click=self.from_open_blender),
-                              button("Choose a .blend…", None, "file", on_click=self.from_blend_file), None))
-        self.asset_row = hbox(spacing=8)
-        bc.lay.addLayout(self.asset_row)
-        add.addWidget(bc, 1)
-        bc.lay.addWidget(label("Paste into Blender: Copy a card here, then Ctrl+Shift+V in any node editor — or use "
-                               "the ProjectIQ tab in the node editor sidebar (N) to add or save nodes.",
-                               "Faint", wrap=True))
-        fc = Card(padding=18, spacing=10)
-        fc.lay.addLayout(card_header("DaVinci Resolve", "Fusion: select nodes, Ctrl+C, then Paste here. "
-                                                        "Import .setting files or .cube / .3dl LUTs"))
-        fc.lay.addLayout(hbox(button("Paste from Fusion", "Primary", "resolve", on_click=self.paste_fusion),
-                              button("Import files…", None, "file", on_click=self.import_settings), None))
-        fc.lay.addWidget(label("Using one: drag its card onto the Fusion Node Editor, or Copy and press Ctrl+V there.",
-                               "Faint", wrap=True))
-        add.addWidget(fc, 1)
-        body.addLayout(add)
-        add = hbox(spacing=16)
-        ac = Card(padding=18, spacing=10)
-        ac.lay.addLayout(card_header("After Effects", "Expressions ready to paste, and your own animation presets"))
-        ac.lay.addLayout(hbox(button("Import my AE presets", "Primary", "aftereffects", on_click=self.import_ae_presets),
-                              button("New expression…", None, "code", on_click=self.new_expression), None))
-        ac.lay.addWidget(label("Expressions: Copy, then Alt+click a property's stopwatch in After Effects and paste.",
-                               "Faint", wrap=True))
-        add.addWidget(ac, 1)
-        body.addLayout(add)
+        # 1. add things — three big, plain choices
+        addc = Card(padding=18, spacing=12)
+        addc.lay.addLayout(card_header("Add to library", "Node setups, presets, LUTs and expressions — saved once, "
+                                                         "reusable in every project"))
+        tiles = QGridLayout()
+        tiles.setSpacing(12)
+        for n, (app_key, title, sub, acts) in enumerate((
+                ("blender", "Blender", "Node groups, Geometry Nodes, materials",
+                 (("Open project", "blender", self.from_open_blender),
+                  ("Choose .blend", "file", self.from_blend_file))),
+                ("resolve", "DaVinci Resolve", "Fusion nodes, LUTs",
+                 (("Paste nodes", "resolve", self.paste_fusion),
+                  ("Import file", "file", self.import_settings))),
+                ("aftereffects", "After Effects", "Animation presets, expressions",
+                 (("My presets", "aftereffects", self.import_ae_presets),
+                  ("Expression", "code", self.new_expression))),
+                ("unreal", "Unreal Engine", "Materials, Niagara, Blueprints (.uasset)",
+                 (("Open project", "unreal", self.from_open_unreal),
+                  ("Choose .uasset", "file", self.from_uasset_files))))):
+            t = Card(padding=14, spacing=10)
+            plus = button("", "PlusAdd", "plus", C["accent"], tip=f"Add from {title}")
+            plus.setFixedSize(32, 32)
+            plus.clicked.connect(lambda _=False, b=plus, a=acts: self._popup(b, [(x[0], x[2]) for x in a]))
+            t.lay.addLayout(hbox(IconBadge(app_key, APP_COLORS[app_key], 34, 17),
+                                 vbox(label(title, "H3"), label(sub, "Faint", wrap=True), spacing=1), 1, plus,
+                                 spacing=10))
+            row = hbox(spacing=6)
+            for k, (text, icon, fn) in enumerate(acts):
+                row.addWidget(button(text, "Primary" if k == 0 else None, icon, on_click=fn))
+            row.addStretch(1)
+            t.lay.addLayout(row)
+            tiles.addWidget(t, n // 2, n % 2)
+        addc.lay.addLayout(tiles)
+        steps = hbox(spacing=14)
+        for n, (head, txt) in enumerate((("Save", "Press + on an app above"),
+                                         ("Open in", "Each card opens its setup in the app"),
+                                         ("Or paste", "Copy, then Ctrl+Shift+V in Blender, Ctrl+V in Fusion")), start=1):
+            num = label(str(n), "H3")
+            num.setAlignment(Qt.AlignCenter)
+            num.setFixedSize(24, 24)
+            num.setStyleSheet(f"background:{rgba(C['accent'], 0.16)};color:{C['accent']};border:1px solid "
+                              f"{rgba(C['accent'], 0.35)};border-radius:6px;font-weight:700;font-size:12px;")
+            steps.addLayout(hbox(num, vbox(label(head, "H3"), label(txt, "Faint", wrap=True), spacing=0), 1,
+                                 spacing=10), 1)
+        addc.lay.addLayout(steps)
+        self.asset_row = hbox(spacing=8)          # kept for the Asset Browser status (Blender menu)
+        body.addWidget(addc)
 
         self.busy_card = Card(padding=16, spacing=6)
         self.busy_text = label("", "H3")
@@ -254,8 +369,8 @@ class NodesPage(QWidget):
 
         frow = hbox(spacing=8)
         self.chips: dict[str, QPushButton] = {}
-        for key, text in (("all", "All"), ("blender", "Blender"), ("resolve", "DaVinci Resolve"),
-                          ("aftereffects", "After Effects")):
+        for key, text in (("all", "My library"), ("blender", "Blender"), ("resolve", "DaVinci Resolve"),
+                          ("aftereffects", "After Effects"), ("unreal", "Unreal Engine")):
             b = QPushButton(text)
             b.setObjectName("Chip")
             b.setCheckable(True)
@@ -284,10 +399,169 @@ class NodesPage(QWidget):
     def on_show(self):
         try:
             nodelib.import_inbox()
-            nodelib.seed_snippets()
+            nodelib.remove_builtin_snippets()
         except Exception:  # noqa: BLE001
             pass
         self.reload()
+
+    # ------------------------------------------------------------------ add menus
+    def _popup(self, anchor, actions):
+        m = QMenu(self)
+        for text, fn in actions:
+            if text is None:
+                m.addSeparator()
+            else:
+                m.addAction(text, fn)
+        m.exec(anchor.mapToGlobal(QPoint(0, anchor.height())))
+
+    def _menu_blender(self, anchor):
+        done = bool(get_db().get_setting("nodes.blender_library"))
+        self._popup(anchor, [("Save from the project open in Blender", self.from_open_blender),
+                             ("Choose a .blend file…", self.from_blend_file), (None, None),
+                             ("Tip: in Blender select nodes, then N › ProjectIQ › Save selected", lambda: None),
+                             ("Already in Blender's Asset Browser ✓" if done else
+                              "Also show the library in Blender's Asset Browser", self.register_library)])
+
+    def _menu_resolve(self, anchor):
+        self._popup(anchor, [("Paste Fusion nodes (select them in Fusion, Ctrl+C first)", self.paste_fusion),
+                             ("Import .setting or LUT files…", self.import_settings)])
+
+    def _menu_ae(self, anchor):
+        self._popup(anchor, [("Import my After Effects presets", self.import_ae_presets),
+                             ("Add an expression…", self.new_expression),
+                             ("Import .ffx files…", self.import_settings)])
+
+    # ------------------------------------------------------------------ output previews
+    def _queue_previews(self):
+        """Make missing previews one at a time in the background (Blender items are real renders)."""
+        if getattr(self, "_pv_worker", None) is not None:
+            return
+        todo = [c for c in getattr(self, "cards", []) if not c.item.get("preview") and not c.item.get("missing")
+                and c.item["id"] not in self._pv_failed]
+        if not todo:
+            return
+        card = todo[0]
+        item = dict(card.item)
+        from ...core import nodepreview
+
+        def done(path):
+            self._pv_worker = None
+            if not path:
+                self._pv_failed.add(item["id"])
+            for c in getattr(self, "cards", []):
+                try:
+                    if c.item["id"] == item["id"]:
+                        c.item["preview"] = path
+                        c.set_preview(path)
+                        if not path:
+                            c.no_preview()
+                except RuntimeError:
+                    pass
+            self._queue_previews()
+
+        def fail(_msg):
+            done(None)
+        self._pv_worker = run_bg(lambda progress=None, cancel=None: nodepreview.make_preview(item, cancel), done,
+                                 fail)
+
+    def remake_preview(self, card):
+        from ...core import nodepreview
+        self._pv_failed.discard(card.item["id"])
+        card.item["preview"] = None
+        card.set_preview(None)
+        try:
+            os.remove(nodepreview.preview_path(card.item))
+        except OSError:
+            pass
+        self._queue_previews()
+
+    def describe(self, card):
+        from ..paywall import require_pro
+        if not require_pro("assistant", self):
+            return
+        from ...core import nodepreview
+        from ..ai_ui import run_ai
+        card.set_note("The AI is looking at its output…")
+        item = dict(card.item)
+
+        def ok(text):
+            try:
+                card.set_note(text)
+            except RuntimeError:
+                pass
+
+        def bad(msg):
+            try:
+                card.set_note(msg.split("\n")[0])
+            except RuntimeError:
+                pass
+        run_ai(self, lambda: nodepreview.describe(item), ok, bad)
+
+    def from_open_unreal(self):
+        from ...core import activity
+        its = [i for i in activity.scan_open_projects(tracking=False)["items"] if i["app"] == "unreal"
+               and i.get("path")]
+        start = str(Path(its[0]["path"]).parent / "Content") if its else str(Path.home())
+        if not its:
+            QMessageBox.information(self, "Unreal Engine", "No project is open in the Unreal Editor — choose the "
+                                    ".uasset files from your project's Content folder instead.")
+        self.from_uasset_files(start)
+
+    def from_uasset_files(self, start: str | None = None):
+        files, _ = QFileDialog.getOpenFileNames(self, "Choose Unreal assets", start if isinstance(start, str) else
+                                                str(Path.home()), "Unreal assets (*.uasset)")
+        if not files:
+            return
+        try:
+            n = len(nodelib.import_uassets(files))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Unreal Engine", str(exc))
+            return
+        self.reload()
+        state.toast.emit(f"Saved {n} Unreal asset{'s' if n != 1 else ''}", "good")
+
+    def send(self, item: dict):
+        """“Open in …”: put the item into its app (see core/openin.py)."""
+        from ...core.openin import send_to_app
+
+        def ok(msg):
+            state.toast.emit(msg, "good")
+
+        def bad(msg):
+            QMessageBox.information(self, "Open in app", msg.split("\n")[0])
+        run_bg(lambda progress=None, cancel=None: send_to_app(item), ok, bad) if item["kind"] in ("ffx", "expression") \
+            else self._send_now(item, ok, bad)
+
+    def _send_now(self, item, ok, bad):
+        from ...core.openin import send_to_app
+        try:
+            ok(send_to_app(item))           # clipboard / Resolve calls stay on the main thread
+        except Exception as exc:  # noqa: BLE001
+            bad(str(exc))
+
+    def open_source(self, path: str):
+        from ...core.openin import open_project
+        try:
+            state.toast.emit(open_project(path), "good")
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.information(self, "Open project", str(exc))
+
+    def paste_any(self, text: str | None = None):
+        """Clipboard (or dropped text): Fusion nodes go in as Fusion items, anything else is offered as an
+        After Effects expression."""
+        text = text if isinstance(text, str) else QApplication.clipboard().text()
+        if not text.strip():
+            QMessageBox.information(self, "Presets & Nodes", "The clipboard is empty. Copy nodes in Fusion (Ctrl+C) "
+                                                             "or an expression in After Effects first.")
+            return
+        if nodelib.looks_like_fusion(text):
+            name, ok = QInputDialog.getText(self, "Fusion nodes", "Name:", text="Fusion nodes")
+            if ok:
+                nodelib.save_fusion(text, name)
+                self.reload()
+                state.toast.emit("Fusion nodes saved", "good")
+            return
+        self.new_expression(text)
 
     def copy_blender(self, item: dict):
         try:
@@ -316,7 +590,7 @@ class NodesPage(QWidget):
             return
         state.toast.emit(f"Imported {added} new preset{'s' if added != 1 else ''} ({found} found)", "good")
 
-    def new_expression(self):
+    def new_expression(self, prefill: str | None = None):
         dlg = QDialog(self)
         dlg.setWindowTitle("New expression")
         dlg.setMinimumWidth(520)
@@ -328,6 +602,8 @@ class NodesPage(QWidget):
         from PySide6.QtWidgets import QPlainTextEdit
         code = QPlainTextEdit()
         code.setPlaceholderText("Paste the expression here")
+        if isinstance(prefill, str):
+            code.setPlainText(prefill)
         code.setMinimumHeight(180)
         for w in (name, where, code):
             v.addWidget(w)
@@ -363,7 +639,9 @@ class NodesPage(QWidget):
     def reload(self):
         app = None if self.app_filter == "all" else self.app_filter
         rows = nodelib.items(app, self.search.text().strip())
-        self.grid.setItems([NodeCard(r, self) for r in rows])
+        self.cards = [NodeCard(r, self) for r in rows]
+        self.grid.setItems(self.cards)
+        self._queue_previews()
         self.grid.cols = 0
         self.grid.relayout(max(300, self.grid_host.width() or 900))
         total = len(nodelib.items())
@@ -375,18 +653,14 @@ class NodesPage(QWidget):
         self.empty.show()
         if total:
             self.empty.lay.addWidget(label("Nothing matches", "H2"))
-            self.empty.lay.addWidget(label("Try another search, or switch the filter to All.", "Muted"))
+            self.empty.lay.addWidget(label("Try another search, or switch to My library.", "Muted"))
             return
-        self.empty.lay.addWidget(label("Nothing saved yet", "H2"))
-        for line in ("Blender: press “Project open in Blender” or choose any .blend, then pick the node groups or "
-                     "materials to keep.",
-                     "DaVinci Resolve: on the Fusion page select nodes, press Ctrl+C, then “Paste from Fusion”. LUTs: "
-                     "Import files.",
-                     "After Effects: Import files › choose .ffx presets (Animation › Save Animation Preset makes them).",
-                     "Or just drop files anywhere on this page. To use one later, drag its card into the app."):
-            self.empty.lay.addWidget(label("•  " + line, "Muted", wrap=True))
+        self.empty.lay.addWidget(label("Library is empty", "H2"))
+        self.empty.lay.addWidget(label("Press + on Blender, DaVinci Resolve, After Effects or Unreal Engine above "
+                                       "to save your first setup.", "Muted", wrap=True))
 
     def _asset_row(self):
+        return                                   # status now lives in the “From Blender” menu
         clear_layout(self.asset_row)
         done = bool(get_db().get_setting("nodes.blender_library"))
         self.asset_row.addWidget(label("✓ In Blender's Asset Browser as “ProjectIQ Node Library”" if done else
@@ -512,8 +786,9 @@ class NodesPage(QWidget):
     def import_settings(self):
         files, _ = QFileDialog.getOpenFileNames(
             self, "Import presets", str(Path.home()),
-            "Presets (*.setting *.comp *.ffx *.cube *.3dl);;Fusion (*.setting *.comp);;After Effects presets (*.ffx);;"
-            "LUTs (*.cube *.3dl)")
+            "Presets & node setups (*.blend *.setting *.comp *.ffx *.cube *.3dl *.txt *.jsx *.js *.uasset);;"
+            "Blender (*.blend);;Unreal assets (*.uasset);;"
+            "Fusion (*.setting *.comp);;After Effects presets (*.ffx);;LUTs (*.cube *.3dl);;Expressions (*.txt *.jsx *.js)")
         self.import_files(files)
 
     def import_files(self, files: list[str]):
@@ -521,6 +796,17 @@ class NodesPage(QWidget):
         for f in files:
             if f.lower().endswith(".blend"):
                 self.save_from_blend(f)
+                continue
+            if f.lower().endswith((".txt", ".jsx", ".js")):
+                try:
+                    code = Path(f).read_text(encoding="utf-8")
+                    if code.strip():
+                        nodelib.save_snippet(Path(f).stem, code, "", f)
+                        ok += 1
+                        continue
+                except (OSError, UnicodeDecodeError):
+                    pass
+                bad.append(Path(f).name)
                 continue
             try:
                 nodelib.import_preset_file(f)
@@ -532,7 +818,8 @@ class NodesPage(QWidget):
         if ok:
             state.toast.emit(f"Imported {ok} preset{'s' if ok != 1 else ''}.", "good")
         if bad:
-            QMessageBox.warning(self, "Import", "These aren't Fusion, After Effects preset or LUT files:\n" +
+            QMessageBox.warning(self, "Import", "These couldn't be added (not a Blender, Fusion, After Effects, Unreal or LUT "
+                                "file):\n" +
                                 "\n".join(bad))
 
     def install(self, item: dict):

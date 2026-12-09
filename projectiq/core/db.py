@@ -150,6 +150,7 @@ CREATE TABLE IF NOT EXISTS optimisations (
 
 MIGRATIONS = (
     "ALTER TABLE node_items ADD COLUMN block TEXT",            # the datablock's own name inside a Blender item
+    "ALTER TABLE node_items ADD COLUMN ai_note TEXT",          # what the AI saw the item's output do
 )
 
 

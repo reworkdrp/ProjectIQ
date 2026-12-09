@@ -213,6 +213,8 @@ QPushButton#Primary {{ background: {a}; border: 1px solid {a}; color: {on_accent
 QPushButton#Primary:hover {{ background: {rgba(a, 0.86)}; }}
 QPushButton#Primary:pressed {{ background: {rgba(a, 0.72)}; }}
 QPushButton#Primary:disabled {{ background: {rgba(a, 0.32)}; border-color: transparent; color: rgba(255,255,255,0.7); }}
+QPushButton#PlusAdd {{ background: transparent; border: 1px solid {C['accent']}; border-radius: 8px; padding: 0; }}
+QPushButton#PlusAdd:hover {{ background: {m['hover']}; }}
 QPushButton#Ghost {{ background: transparent; border: 1px solid transparent; color: {C['text2']}; }}
 QPushButton#Ghost:hover {{ background: {m['hover']}; color: {C['text']}; }}
 QPushButton#Chip {{ background: {m['inset']}; border: 1px solid {m['btn_edge']}; border-radius: 8px;
