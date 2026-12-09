@@ -1,7 +1,8 @@
 """AI provider layer used by Advanced AI Analysis, AI Scene Doctor Pro and the AI Workflow Assistant.
 
 Providers
-  * Anthropic (Claude) and OpenAI, using the customer's own API key (stored encrypted, see credentials.py).
+  * ProjectIQ AI (RelayProvider): every request goes through the ProjectIQ service, which holds the owner's key —
+    the app never asks anyone for a key. (A key stored by an older version on this PC is still used if present.)
   * "ProjectIQ Cloud" is reserved for a future hosted service; it is listed but reports itself unavailable
     until a hosted endpoint exists — nothing pretends to work.
 
@@ -310,10 +311,13 @@ class RelayProvider(Provider):
 
 
 def not_connected_text() -> str:
+    """Why AI can't run. Never asks anyone for a key: the key lives in the ProjectIQ service (Cloudflare)."""
     from .licensing import get_license
     if get_license().plan == "owner":
-        return "AI isn't connected on this PC yet. Click Connect AI and paste your Claude key once."
-    return "ProjectIQ AI isn't available in this copy yet. Check for an update, or connect your own AI key."
+        return ("ProjectIQ AI isn't switched on yet. Finish Step 5 of your setup guide once — add your Claude key to "
+                "the ProjectIQ service in Cloudflare — and AI works here and for every customer. The app itself "
+                "never asks for a key.")
+    return "ProjectIQ AI is temporarily unavailable. Please try again in a little while."
 
 
 class CloudProvider(Provider):
@@ -324,8 +328,7 @@ class CloudProvider(Provider):
         return False
 
     def unavailable_reason(self) -> str:
-        return ("ProjectIQ Cloud isn't available yet. Choose Anthropic or OpenAI in Settings › AI and add your own "
-                "API key.")
+        return not_connected_text()
 
     def chat(self, *a, **k):
         raise AIError(self.unavailable_reason())
@@ -678,7 +681,7 @@ def generate_image(prompt: str, size: str = "1024x1024", reference: str | None =
         return _save_image({"b64_json": res.get("b64"), "url": res.get("url"),
                             "revised_prompt": res.get("prompt")}, prompt, model)
     if not key:
-        raise AIError("Creating images needs an OpenAI key. Connect one in Settings › AI (Claude stays for the chat).")
+        raise AIError(not_connected_text())
     try:
         if reference:
             j = _image_request("https://api.openai.com/v1/images/edits", key, body, files=[("image[]", reference)])

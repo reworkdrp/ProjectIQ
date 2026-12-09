@@ -408,7 +408,7 @@ async function allow(env, install, pro) {
 }
 
 async function aiChat(request, env) {
-  if (!env.ANTHROPIC_API_KEY) return json({ ok: false, error: "ProjectIQ's AI isn't switched on yet (the owner needs to add ANTHROPIC_API_KEY to the service)." }, 503);
+  if (!env.ANTHROPIC_API_KEY) return json({ ok: false, error: "ProjectIQ AI is temporarily unavailable. Please try again in a little while." }, 503);
   const raw = await request.text();
   if (raw.length > MAX_BODY) return json({ ok: false, error: "That request is too large." }, 413);
   let b;
@@ -459,7 +459,7 @@ async function aiChat(request, env) {
 }
 
 async function aiImage(request, env) {
-  if (!env.OPENAI_API_KEY) return json({ ok: false, error: "Image creation isn't switched on yet (the owner needs to add OPENAI_API_KEY to the service)." }, 503);
+  if (!env.OPENAI_API_KEY) return json({ ok: false, error: "Image creation is temporarily unavailable. Please try again in a little while." }, 503);
   const raw = await request.text();
   if (raw.length > MAX_BODY) return json({ ok: false, error: "That request is too large." }, 413);
   const b = JSON.parse(raw);

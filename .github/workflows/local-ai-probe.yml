@@ -1,0 +1,23 @@
+name: Local AI probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/v2"]
+    paths: ["tools/local_ai_probe.py", ".github/workflows/local-ai-probe.yml"]
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download, checksum and run the local AI
+        run: python tools/local_ai_probe.py b13095 aiprobe

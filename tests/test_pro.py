@@ -101,11 +101,11 @@ def test_openai_request_and_parse(fresh_db, tmp_path, monkeypatch):
 
 def test_ai_errors_and_cloud_placeholder(fresh_db, monkeypatch):
     fresh_db.set_setting("ai.provider", "anthropic")
-    with pytest.raises(ai.AIError, match="connect your own AI key"):
-        ai.provider().chat("s", [{"role": "user", "content": "hi"}])         # no key, no ProjectIQ AI service
-    assert "API key in Settings" not in ai.provider().unavailable_reason()
+    with pytest.raises(ai.AIError, match="temporarily unavailable"):
+        ai.provider().chat("s", [{"role": "user", "content": "hi"}])         # no ProjectIQ AI service yet
+    assert "key" not in ai.provider().unavailable_reason().lower()
     cloud = ai.provider("cloud")
-    assert not cloud.available() and "isn't available yet" in cloud.unavailable_reason()
+    assert not cloud.available() and "temporarily unavailable" in cloud.unavailable_reason()
     with pytest.raises(ai.AIError):
         cloud.chat("s", [])
 
@@ -366,7 +366,7 @@ def test_generate_and_edit_image(fresh_db, monkeypatch, tmp_path):
         sent.append((url, dict(body), files))
         return {"data": [{"b64_json": png, "revised_prompt": "a red cube, studio light"}]}
     monkeypatch.setattr(ai, "_image_request", fake)
-    with pytest.raises(ai.AIError, match="needs an OpenAI key"):
+    with pytest.raises(ai.AIError, match="temporarily unavailable"):
         ai.generate_image("a red cube")
     set_secret(fresh_db, "ai.openai_key", "sk-x")
     fresh_db.set_setting("ai.provider", "anthropic")           # chat stays on Claude; images use OpenAI

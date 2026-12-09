@@ -638,76 +638,18 @@ class SettingsPage(QWidget):
     def _s_ai(self):
         db = get_db()
         from ...core.credentials import get_secret, set_secret
-        self._title("AI", "Powers AI Analysis, AI Scene Doctor and the AI Assistant (Pro)")
+        self._title("AI", "ProjectIQ AI — built in, no key needed")
+        relay = ai.RelayProvider()
         c = Card(padding=20)
-        c.lay.addLayout(card_header("AI provider", "Use your own API key. You pay the provider directly for usage."))
-        cur = ai.provider_name()
-        self.ai_group = []
-        for key, info in ai.PROVIDERS.items():
-            rb = QRadioButton(info["label"])
-            rb.setChecked(key == cur)
-            rb.setEnabled(key != "cloud")
-            # rebuild after the click has finished (the button is replaced by the rebuild)
-            rb.toggled.connect(lambda on, k=key: on and (db.set_setting("ai.provider", k),
-                                                         QTimer.singleShot(0, lambda: self.show_section("ai"))))
-            c.lay.addWidget(rb)
-            self.ai_group.append(rb)
-        c.lay.addWidget(label("ProjectIQ Cloud is planned as an option that needs no API key. It isn't available yet.",
-                              "Faint", wrap=True))
+        c.lay.addLayout(card_header("ProjectIQ AI", "Runs through the ProjectIQ service. Nobody types or pastes a key."))
+        if relay.available():
+            c.lay.addWidget(label("● Ready", "H3"))
+            c.lay.addWidget(label("Free: performance advice and palette mood. Pro: Assistant (with image creation), "
+                                  "Colour Assistant, AI Analysis, Scene Doctor, AI Enhance and expression fixes.",
+                                  "Faint", wrap=True))
+        else:
+            c.lay.addWidget(label(ai.not_connected_text(), "Muted", wrap=True))
         self.body.addWidget(c)
-
-        info = ai.PROVIDERS[cur]
-        c2 = Card(padding=20)
-        c2.lay.addLayout(card_header(f"{info['label']} key and model"))
-        keyed = QLineEdit(get_secret(db, info["key_setting"]))
-        keyed.setEchoMode(QLineEdit.Password)
-        keyed.setPlaceholderText(f"API key ({info['key_hint']})")
-        keyed.editingFinished.connect(lambda: set_secret(db, info["key_setting"], keyed.text()))
-        model = QLineEdit(ai.provider(cur).model)
-        model.setPlaceholderText(info["default_model"])
-        model.editingFinished.connect(
-            lambda: db.set_setting(f"ai.model.{cur}", model.text().strip() or info["default_model"]))
-        key_urls = {"anthropic": "https://console.anthropic.com/settings/keys",
-                    "openai": "https://platform.openai.com/api-keys"}
-        if cur in key_urls:
-            c2.lay.addLayout(hbox(label("Don't have a key yet? Create one in a minute, add a little credit, then paste "
-                                        "it here.", "Faint", wrap=True), None,
-                                  button(f"Get a {info['label'].split()[0]} key", icon_name="external",
-                                         on_click=lambda: QDesktopServices.openUrl(QUrl(key_urls[cur]))),
-                                  spacing=8))
-        c2.lay.addLayout(hbox(label("API key"), keyed, spacing=10))
-        c2.lay.addLayout(hbox(label("Model"), model, spacing=10))
-        self.ai_test_lbl = label("", "Faint", wrap=True)
-
-        def test():
-            set_secret(db, info["key_setting"], keyed.text())
-            db.set_setting(f"ai.model.{cur}", model.text().strip() or info["default_model"])
-            self.ai_test_lbl.setText("Testing…")
-            run_bg(lambda progress, cancel: ai.test_connection(cur),
-                   lambda r: self.ai_test_lbl.setText(f"Connected. The model replied: {r.strip()[:60]}"),
-                   lambda m: self.ai_test_lbl.setText(m.split(chr(10))[0]))
-        c2.lay.addLayout(hbox(button("Test connection", icon_name="refresh", on_click=test), self.ai_test_lbl, None,
-                              spacing=10))
-        c2.lay.addWidget(label("Your key is stored only on this PC, encrypted by Windows for your user account. The "
-                               "test sends a one-line message and no project data.", "Faint", wrap=True))
-        self.body.addWidget(c2)
-
-        img = Card(padding=20)
-        img.lay.addLayout(card_header("Image creation (Assistant)",
-                                      "The Assistant creates and edits images with OpenAI's image model — Claude "
-                                      "can't create images. One OpenAI key covers it, even if you chat with Claude."))
-        okey = QLineEdit(get_secret(db, ai.PROVIDERS["openai"]["key_setting"]))
-        okey.setEchoMode(QLineEdit.Password)
-        okey.setPlaceholderText("OpenAI API key (sk-…)")
-        okey.editingFinished.connect(lambda: set_secret(db, ai.PROVIDERS["openai"]["key_setting"], okey.text()))
-        imodel = QLineEdit(db.get_setting("ai.image_model") or ai.IMAGE_MODEL)
-        imodel.editingFinished.connect(lambda: db.set_setting("ai.image_model", imodel.text().strip() or None))
-        if cur != "openai":
-            img.lay.addLayout(hbox(label("OpenAI key"), okey, button("Get an OpenAI key", icon_name="external",
-                                   on_click=lambda: QDesktopServices.openUrl(QUrl(
-                                       "https://platform.openai.com/api-keys"))), spacing=10))
-        img.lay.addLayout(hbox(label("Image model"), imodel, spacing=10))
-        self.body.addWidget(img)
 
         c3 = Card(padding=20)
         c3.lay.addLayout(card_header("Privacy"))

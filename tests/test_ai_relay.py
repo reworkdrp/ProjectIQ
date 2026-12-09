@@ -103,11 +103,15 @@ def test_connect_stores_and_tests_key(fresh_db, monkeypatch):
     assert fresh_db.get_setting("ai.provider") == "anthropic"     # a failed key changes nothing
 
 
-def test_run_ai_offers_connect_instead_of_error(app, fresh_db, monkeypatch):
+def test_run_ai_never_asks_for_a_key(app, fresh_db, monkeypatch):
     from projectiq.ui import ai_ui
     fresh_db.set_setting("ai.provider", "anthropic")
-    asked = []
-    monkeypatch.setattr(ai_ui, "connect_ai", lambda parent: asked.append(1) or False)
+    assert not hasattr(ai_ui, "connect_ai")                          # the paste-a-key box is gone
     errs = []
     ai_ui.run_ai(None, lambda: "x", lambda t: None, errs.append)
-    assert asked == [1] and errs and "API key in Settings" not in errs[0]
+    assert errs and "key" not in errs[0].lower()                     # a customer: plain "unavailable"
+    monkeypatch.setattr("projectiq.core.licensing.get_license",
+                        lambda: type("L", (), {"plan": "owner"})())
+    errs.clear()
+    ai_ui.run_ai(None, lambda: "x", lambda t: None, errs.append)
+    assert "Cloudflare" in errs[0] and "never asks for a key" in errs[0]   # the owner: what to finish, once

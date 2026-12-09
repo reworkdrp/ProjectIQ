@@ -374,9 +374,8 @@ class AssistantPage(QWidget):
     def _image(self, text: str):
         prompt = ai.clean_image_prompt(text)
         ref = self.attached[0] if self.attached else None
-        if not ai.image_key():
-            QMessageBox.information(self, "Create image", "Creating images uses OpenAI's image model. Add an OpenAI "
-                                    "API key in Settings › AI — you can keep Claude for the chat.")
+        if not ai.image_key() and not ai.RelayProvider().available():
+            QMessageBox.information(self, "Create image", ai.not_connected_text())
             return
         if not ask_consent(self, "The assistant will send your description" + (" and the attached image" if ref
                                                                                else "") + " to OpenAI to create an "

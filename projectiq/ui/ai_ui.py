@@ -56,7 +56,7 @@ def provider_status() -> QWidget:
         l = hbox(IconLabel("good", C["good"], 14), label(txt, "Faint"), None, spacing=6)
     else:
         l = hbox(IconLabel("info", C["warning"], 14), label(prov.unavailable_reason(), "Faint", wrap=True), None,
-                 button("Connect AI", "Ghost", "sparkle", on_click=lambda: connect_ai(w)), spacing=6)
+                 spacing=6)
     w.setLayout(l)
     return w
 
@@ -81,76 +81,25 @@ def answer_view(markdown: str = "", min_height: int = 300) -> QTextBrowser:
     return tb
 
 
-def connect_ai(parent: QWidget | None) -> bool:
-    """One-time box: paste a Claude (or OpenAI) key, it's tested, encrypted and never asked for again."""
-    dlg = QDialog(parent)
-    dlg.setWindowTitle("Connect AI")
-    dlg.setMinimumWidth(520)
-    v = QVBoxLayout(dlg)
-    v.setContentsMargins(22, 20, 22, 18)
-    v.setSpacing(10)
-    v.addWidget(label("Connect AI — once", "H2"))
-    v.addWidget(label("Paste your Claude key from <a href='https://console.anthropic.com/settings/keys'>"
-                      "console.anthropic.com</a> (it starts with <b>sk-ant-</b>). An OpenAI key (sk-…) works too. "
-                      "It's tested, stored encrypted on this PC, and you won't be asked again.", "Muted", wrap=True))
-    v.itemAt(v.count() - 1).widget().setOpenExternalLinks(True)
-    field = QLineEdit()
-    field.setPlaceholderText("sk-ant-…")
-    field.setEchoMode(QLineEdit.Password)
-    v.addWidget(field)
-    msg = label("", "Faint", wrap=True)
-    v.addWidget(msg)
-    bb = QDialogButtonBox()
-    ok_btn = bb.addButton("Connect", QDialogButtonBox.AcceptRole)
-    ok_btn.setObjectName("Primary")
-    bb.addButton("Cancel", QDialogButtonBox.RejectRole)
-    bb.rejected.connect(dlg.reject)
-    v.addWidget(bb)
-
-    def go():
-        key = field.text().strip()
-        if not key.startswith("sk-"):
-            msg.setText("That doesn't look like an AI key — it should start with sk-ant- (Claude) or sk-.")
-            return
-        ok_btn.setEnabled(False)
-        msg.setText("Checking the key…")
-
-        def done(name):
-            state.toast.emit(f"AI connected ({name})", "good")
-            dlg.accept()
-
-        def fail(err):
-            ok_btn.setEnabled(True)
-            msg.setText(f"That key didn't work: {err}")
-        run_bg(lambda progress=None, cancel=None: ai.connect(key), done, fail)
-
-    bb.accepted.connect(go)
-    return dlg.exec() == QDialog.Accepted
+def _explain(parent: QWidget | None) -> None:
+    """AI isn't available: say why, without ever asking for a key."""
+    from PySide6.QtWidgets import QMessageBox
+    QMessageBox.information(parent, "ProjectIQ AI", ai.not_connected_text())
 
 
 def ensure_ai(parent: QWidget | None) -> bool:
-    """True when AI is ready; otherwise shows the one-time Connect AI box."""
-    return ai.provider().available() or connect_ai(parent)
-
-
-def _not_connected(err: str) -> bool:
-    return "Connect AI" in err or "isn't available in this copy" in err
+    """True when AI is ready; otherwise explains why (no key is ever asked for)."""
+    if ai.provider().available():
+        return True
+    _explain(parent)
+    return False
 
 
 def run_ai(parent: QWidget, fn, on_ok, on_err) -> None:
-    """Runs an AI call in the background. If AI isn't connected yet, offers the one-time Connect AI box and retries
+    """Runs an AI call in the background. If AI isn't available, reports why (no key is ever asked for)
     instead of showing an error."""
     prov = ai.provider()
     if not prov.available():
-        if connect_ai(parent):
-            run_ai(parent, fn, on_ok, on_err)
-        else:
-            on_err(prov.unavailable_reason())
+        on_err(prov.unavailable_reason())
         return
-
-    def fail(err: str):
-        if _not_connected(err) and connect_ai(parent):
-            run_ai(parent, fn, on_ok, on_err)
-        else:
-            on_err(err)
-    run_bg(lambda progress=None, cancel=None: fn(), on_ok, fail)
+    run_bg(lambda progress=None, cancel=None: fn(), on_ok, on_err)
