@@ -164,9 +164,8 @@ class PalettesPage(QWidget):
         if not self.colours:
             QMessageBox.information(self, "Palettes", "Open an image first.")
             return
-        if not require_pro("palette_ai", self):
-            return
         from ...core import ai
+        from ..ai_ui import run_ai
         self.ai_out.setText("Thinking…")
-        run_bg(lambda progress=None, cancel=None: ai.palette_mood(self.colours, PAL.mood(self.colours), self.image),
+        run_ai(self, lambda: ai.palette_mood(self.colours, PAL.mood(self.colours), self.image),
                self.ai_out.setText, self.ai_out.setText)

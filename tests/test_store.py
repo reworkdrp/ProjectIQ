@@ -229,12 +229,12 @@ def test_paywall_purchase_unlocks_instantly(app, fresh_db, svc, monkeypatch):
     dlg = PaywallDialog(None, "ai_analysis")
     dlg.timer.setInterval(150)
     dlg.show()
-    assert [c.key for c in dlg.cards] == ["monthly", "yearly", "lifetime"] and dlg.plan == "yearly"
-    dlg._pick("lifetime")
+    assert [c.key for c in dlg.cards] == ["monthly", "yearly"] and dlg.plan == "yearly"
+    dlg._pick("monthly")
     dlg.checkout()
     assert _wait(app, lambda: dlg.pages.currentIndex() == 1)          # waiting for payment
     assert opened and "checkout.dodopayments.com" in opened[0]
-    assert svc.checkouts[-1]["plan"] == "lifetime"
+    assert svc.checkouts[-1]["plan"] == "monthly"
     _wait(app, lambda: False, 0.5)
     assert dlg.pages.currentIndex() == 1 and licensing.get_license().plan == "free"
     svc.paid.add(store.install_id())                                  # payment confirmed

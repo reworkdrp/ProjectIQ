@@ -1,4 +1,4 @@
-"""Detect installed Blender, DaVinci Resolve and After Effects (with manual overrides)."""
+"""Detect installed Blender, DaVinci Resolve, After Effects and Unreal Engine (with manual overrides)."""
 from __future__ import annotations
 
 import glob
@@ -14,6 +14,7 @@ APPS = {
     "blender": {"label": "Blender", "exts": [".blend"]},
     "resolve": {"label": "DaVinci Resolve", "exts": [".drp"]},
     "aftereffects": {"label": "After Effects", "exts": [".aep", ".aepx"]},
+    "unreal": {"label": "Unreal Engine", "exts": [".uproject"]},
 }
 
 EXT_TO_APP = {ext: app for app, info in APPS.items() for ext in info["exts"]}
@@ -71,10 +72,65 @@ def _find_ae() -> list[dict]:
     return sorted(found, key=lambda f: _version_key(f["path"]), reverse=True)
 
 
+def _find_unreal() -> list[dict]:
+    """Epic Games Launcher installs (LauncherInstalled.dat), the default UE_5.x folders and source builds."""
+    import json
+    found, seen = [], set()
+
+    def add(root: Path, version: str):
+        exe = root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe"
+        if exe.exists() and str(exe).lower() not in seen:
+            seen.add(str(exe).lower())
+            found.append({"path": str(exe), "version": version})
+    pd = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+    try:
+        dat = json.loads((pd / "Epic" / "UnrealEngineLauncher" / "LauncherInstalled.dat").read_text(encoding="utf-8"))
+        for it in dat.get("InstallationList", []):
+            if str(it.get("AppName", "")).startswith("UE_"):
+                add(Path(it["InstallLocation"]), it["AppName"][3:])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    for pf in _pf_dirs():
+        for root in glob.glob(str(pf / "Epic Games" / "UE_*")):
+            add(Path(root), Path(root).name[3:])
+    return sorted(found, key=lambda f: _version_key(f["version"] or f["path"]), reverse=True)
+
+
+def unreal_for(uproject: str | None = None) -> str | None:
+    """The editor that matches a project's EngineAssociation (e.g. "5.4"), else the newest one."""
+    import json
+    info = detect_apps()["unreal"]
+    if uproject:
+        try:
+            want = str(json.loads(Path(uproject).read_text(encoding="utf-8-sig")).get("EngineAssociation", ""))
+            for c in info["candidates"]:
+                if want and c["version"].startswith(want):
+                    return c["path"]
+        except (OSError, ValueError):
+            pass
+    return info["path"]
+
+
+def unreal_cmd(uproject: str | None = None) -> str | None:
+    exe = unreal_for(uproject)
+    if not exe:
+        return None
+    cmd = Path(exe).with_name("UnrealEditor-Cmd.exe")
+    return str(cmd) if cmd.exists() else exe
+
+
+def aerender_exe() -> str | None:
+    ae = detect_apps()["aftereffects"]["path"]
+    if not ae:
+        return None
+    exe = Path(ae).with_name("aerender.exe")
+    return str(exe) if exe.exists() else None
+
+
 def detect_apps() -> dict[str, dict]:
     """Return {app_id: {label, path, version, installed, manual, candidates}}."""
     db = get_db()
-    finders = {"blender": _find_blender, "resolve": _find_resolve, "aftereffects": _find_ae}
+    finders = {"blender": _find_blender, "resolve": _find_resolve, "aftereffects": _find_ae, "unreal": _find_unreal}
     result = {}
     for app_id, info in APPS.items():
         manual = db.get_setting(f"app_path.{app_id}")

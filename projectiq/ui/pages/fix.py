@@ -7,9 +7,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QMessageBox,
-                               QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView)
 
 from ...core.apps import detect_apps
 from ...core.db import get_db
@@ -660,15 +659,9 @@ def param_editors(fx: dict):
         getters[key] = cb.currentData
 
     def spin(key, text, lo, hi, current, step=1, decimals=0):
-        sb = QDoubleSpinBox() if decimals else QSpinBox()
-        if decimals:
-            sb.setDecimals(decimals)
-        sb.setRange(lo, hi)
-        sb.setSingleStep(step)
-        sb.setValue(current)
-        l.addWidget(label(text, "Faint"))
-        l.addWidget(sb)
-        getters[key] = sb.value
+        # no number boxes: ProjectIQ picks the safest value from the analysis and just shows it
+        val = f"{current:.0%}" if key == "ratio" else (f"{current:g}" if decimals else str(int(current)))
+        l.addWidget(label(f"{text} {val}", "Faint"))
 
     if kind == "downscale_textures":
         combo("max_size", "Max texture size", [("1024 px", 1024), ("2048 px", 2048), ("4096 px", 4096),
@@ -692,7 +685,7 @@ def param_editors(fx: dict):
         combo("codec", "Codec", [("ProRes Proxy", "prores_proxy"), ("DNxHR LB", "dnxhr_lb")],
               p.get("codec", "prores_proxy"))
         combo("max_height", "Height", [("540p", 540), ("720p", 720), ("1080p", 1080)], int(p.get("max_height", 1080)))
-    if not getters:
+    if l.count() == 0:
         return None, None
     l.addStretch(1)
     return w, (lambda: {k: g() for k, g in getters.items()})

@@ -11,41 +11,60 @@ BYTES_PER_TRI_EEVEE = 64
 
 
 RAM_BYTES_PER_TRI = 90     # Blender's own mesh data per triangle (positions, corners, UVs, normals)
-GPU_OVERHEAD = 800 * MB    # CUDA/OptiX/HIP context, kernels and Cycles' fixed device buffers
+GPU_OVERHEAD = 600 * MB    # CUDA/OptiX/HIP context, kernels and Cycles' fixed device buffers
+VRAM_OVER = 1.15           # estimates carry ~±15% error: only call it "over" when clearly above the card
 RAM_OVERHEAD = 1536 * MB   # Blender itself, the UI, undo and add-ons
 
 
 def _image_bytes(i: dict, on_gpu: bool) -> int:
-    """Memory for one image. Cycles stores 8-bit images as 4 bytes/pixel (RGBA) or 1 (greyscale) and float images
-    as 16 bytes/pixel (RGBA float) or 4; Blender keeps decoded images the same way in system memory."""
+    """Memory for one image as Cycles stores it: 8-bit images as 4 bytes/pixel (RGB/RGBA) or 1 (greyscale);
+    half-float images (most EXRs) as 8 or 2; full 32-bit float as 16 or 4. RGB is padded to RGBA."""
     w, h = i.get("width") or 0, i.get("height") or 0
     ch = i.get("channels") or 4
     if i.get("float"):
-        per = 16 if ch > 1 else 4
+        bits = (i.get("depth") or 0) / max(1, ch)
+        per_ch = 2 if 0 < bits <= 16 else 4
     else:
-        per = 4 if ch > 1 else 1
-    return w * h * per
+        per_ch = 1
+    return w * h * per_ch * (4 if ch > 1 else 1)
+
+
+def render_images(d: dict) -> list[dict]:
+    """Images the render really loads (reports from before v1.8 don't know, so every image with users counts)."""
+    imgs = [i for i in d["images"] if i.get("users", 0) > 0]
+    if any("render_used" in i for i in imgs):
+        imgs = [i for i in imgs if i.get("render_used")]
+    return imgs
 
 
 def estimate_memory(d: dict) -> dict:
     """Two separate estimates, because they live in different places:
     * gpu — what a GPU render has to fit in the graphics card's own memory (VRAM);
     * ram — what Blender holds in system memory for this scene while rendering (its own copy of the scene, the
-      render engine's copy, the render result and Blender itself)."""
-    tris = d["totals"]["tris_evaluated"]
-    tris_base = d["totals"].get("tris_base", tris)
+      render engine's copy, the render result and Blender itself).
+    Geometry is counted ONCE per distinct mesh (instances and linked duplicates share it on the GPU), textures only
+    when a rendered material or the world actually uses them, and render buffers per tile."""
+    t = d["totals"]
+    tris = t["tris_evaluated"]
+    tris_base = t.get("tris_base", tris)
+    tris_gpu = t.get("tris_unique", tris)
     engine = d["render"]["engine"]
-    used = [i for i in d["images"] if i.get("users", 0) > 0]
-    tex = sum(_image_bytes(i, True) for i in used)
-    geo = tris * (BYTES_PER_TRI if engine == "CYCLES" else BYTES_PER_TRI_EEVEE)
+    tex = sum(_image_bytes(i, True) for i in render_images(d))
+    geo = tris_gpu * (BYTES_PER_TRI if engine == "CYCLES" else BYTES_PER_TRI_EEVEE) + t.get("render_instances", 0) * 160
     rx = d["render"]["res_x"] * d["render"]["res_pct"] / 100
     ry = d["render"]["res_y"] * d["render"]["res_pct"] / 100
-    fb = rx * ry * 4 * 4 * (6 if engine == "CYCLES" else 3)   # float RGBA buffers + passes
+    if engine == "CYCLES":
+        tile = d["render"].get("tile_size") or 2048
+        tiled = d["render"].get("use_auto_tile", True) is not False
+        bx, by = (min(rx, tile), min(ry, tile)) if tiled else (rx, ry)
+        fb = bx * by * 16 * 4                                   # combined + denoising passes on the device
+    else:
+        fb = rx * ry * 16 * 3
     vol = 300 * MB if (any(m["volume"] for m in d["materials"]) or d["world"].get("volume")) else 0
     gpu = {"textures": tex, "geometry": geo, "framebuffers": fb, "volumes": vol, "overhead": GPU_OVERHEAD}
     mesh_ram = (tris + tris_base) * RAM_BYTES_PER_TRI         # evaluated meshes + the originals under modifiers
     render_copy = geo + vol                                    # the render engine builds its own copy of the scene
-    ram = {"textures": tex, "meshes": mesh_ram, "render_copy": render_copy, "render_result": fb,
+    ram = {"textures": tex, "meshes": mesh_ram, "render_copy": render_copy, "render_result": rx * ry * 16 * 6,
            "overhead": RAM_OVERHEAD}
     return {**gpu, "total": sum(gpu.values()), "gpu": gpu, "gpu_total": sum(gpu.values()),
             "ram": ram, "ram_total": sum(ram.values())}
@@ -77,11 +96,19 @@ def classify_bottleneck(d: dict, mem: dict, hw: dict) -> dict:
     cost = compute_cost(d)
     verdicts = []
     primary = "balanced"
-    if device == "GPU" and vram and vram_need > vram * 0.9:
-        primary = "vram"
-        verdicts.append(f"GPU memory (VRAM): rendering on your {gpu['name']} needs about {vram_need:.1f} GB of "
-                        f"graphics memory, and the card has {vram:.0f} GB. Cycles may fall back to slow out-of-core "
-                        "rendering or stop with 'Out of GPU memory'.")
+    vram_state = "fits"
+    if device == "GPU" and vram:
+        if vram_need > vram * VRAM_OVER:
+            vram_state = "over"
+            primary = "vram"
+            verdicts.append(f"GPU memory (VRAM): a GPU render of this scene is estimated at about {vram_need:.1f} GB "
+                            f"and your {gpu['name']} has {vram:.0f} GB. Cycles can still render by keeping the "
+                            "overflow in system memory, but it renders slower; on cards or drivers without that "
+                            "fallback it stops with 'Out of GPU memory'.")
+        elif vram_need > vram * 0.85:
+            vram_state = "tight"
+            verdicts.append(f"GPU memory (VRAM): about {vram_need:.1f} GB of your {vram:.0f} GB — it should fit, "
+                            "with little room for other apps using the GPU at the same time.")
     if ram and ram_need > ram * 0.85:
         primary = "ram" if primary == "balanced" else primary
         verdicts.append(f"System memory (RAM): Blender needs about {ram_need:.1f} GB of RAM for this scene while "
@@ -97,6 +124,7 @@ def classify_bottleneck(d: dict, mem: dict, hw: dict) -> dict:
             "memory_estimate_gb": round(vram_need, 2),           # GPU render memory (kept for older reports)
             "vram_estimate_gb": round(vram_need, 2), "ram_estimate_gb": round(ram_need, 2),
             "vram_gb": vram, "ram_gb": ram, "device": device, "gpu": (gpu or {}).get("name"),
+            "vram_state": vram_state,
             "cost_index": cost, "cost_level": level,
             "breakdown": {k: round(v / GB, 3) for k, v in mem["gpu"].items()},
             "ram_breakdown": {k: round(v / GB, 3) for k, v in mem["ram"].items()},
@@ -198,22 +226,27 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
                          "Large particle counts increase memory and scene sync time.",
                          "Lower viewport display percentage and use children/instancing.", ["memory", "viewport"], hair))
 
-    # duplicate meshes
-    dups = d.get("duplicate_meshes") or []
-    if dups:
-        copies = sum(len(g) - 1 for g in dups)
+    # exact duplicates (meshes, materials, node groups, images) → one shared copy each
+    dd = d.get("duplicates") or {"meshes": d.get("duplicate_meshes") or []}
+    per = {k: sum(len(g) - 1 for g in (dd.get(k) or [])) for k in ("meshes", "materials", "node_groups", "images")}
+    copies = sum(per.values())
+    if copies:
+        names = {"meshes": "mesh", "materials": "material", "node_groups": "node group", "images": "image"}
+        parts = [f"{n} {names[k]}{'es' if k == 'meshes' and n != 1 else ('s' if n != 1 and k != 'meshes' else '')}"
+                 for k, n in per.items() if n]
+        first = next((g for k in ("meshes", "materials", "node_groups", "images") for g in (dd.get(k) or [])), [])
         F.append(Finding("geo.duplicates", "Geometry", "warning" if copies >= 5 else "info",
-                         "Duplicate geometry stored as separate copies",
-                         f"{copies} mesh data-block(s) are identical copies of another mesh "
-                         f"(e.g. {', '.join(dups[0][:3])}).",
-                         "Each copy is stored and uploaded separately. Linked duplicates (instances) share one "
-                         "mesh in memory.",
-                         "Link the copies to one shared mesh. Object transforms and materials stay the same.",
+                         "Identical copies stored separately",
+                         f"{', '.join(parts)} are exact copies of another one (e.g. {', '.join(first[:3])}).",
+                         "Each copy is stored, loaded and uploaded separately. Instanced (shared) data is stored "
+                         "once, so the file is smaller and loads, syncs and renders with less memory.",
+                         "Turn the copies into instances of one shared data-block. Objects keep their own position, "
+                         "modifiers and materials, so the render is identical.",
                          ["memory"], copies,
-                         fix={"kind": "link_duplicates", "label": f"Instance {copies} duplicate mesh copies",
-                              "params": {"groups": dups},
-                              "preserves": "Identical appearance — only shared data changes. Per-object "
-                                           "mesh edits after this will affect all instances.",
+                         fix={"kind": "link_duplicates", "label": f"Turn {copies} identical copies into instances",
+                              "params": {"groups": dd.get("meshes") or []},
+                              "preserves": "Pixel-identical render — only exact, bit-for-bit copies are shared. "
+                                           "Editing one instance's mesh afterwards edits all of them.",
                               "default": True}))
 
     # ---------------- textures ----------------
@@ -235,9 +268,12 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
                               "preserves": "Resized copies are written next to the optimised project; your "
                                            "original image files are never modified.", "default": True}))
     mid = [i for i in imgs if 2048 < max(i["width"], i["height"]) <= 4096]
-    if vram and tex_mem > vram * GB * 0.5 and mid:
+    gpu_tex = sum(_image_bytes(i, True) for i in render_images(d))
+    gpu_render = (d["render"].get("device") == "GPU") if cycles else True
+    if vram and gpu_render and gpu_tex > vram * GB * 0.6 and mid:
         F.append(Finding("tex.vram", "Textures", "warning", "Texture memory is large for your GPU",
-                         f"Textures need about {fmt_bytes(tex_mem)} — over half of your {vram:.0f} GB VRAM.",
+                         f"The textures this render uses need about {fmt_bytes(gpu_tex)} on the GPU — over 60% of "
+                         f"your {vram:.0f} GB VRAM.",
                          "Leaves little room for geometry and render buffers on the GPU.",
                          "Downscale secondary textures (roughness, normal, AO of background objects) to 2K.",
                          ["vram"], tex_mem,
@@ -401,10 +437,17 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
                          f"{len(d['objects']):,} objects in the scene.",
                          "Object count slows the outliner, depsgraph and scene sync even for simple meshes.",
                          "Merge static objects or use collection instances.", ["viewport"], len(d["objects"])))
-    if not any(o["type"] == "CAMERA" for o in d["objects"]):
+    cams = d.get("cameras") or []
+    if not cams and not any(o["type"] == "CAMERA" for o in d["objects"]):
         F.append(Finding("scene.nocam", "Scene", "warning", "No camera in scene",
-                         "The active scene has no camera.", "Renders will fail.",
+                         f"The scene “{d.get('scene', '')}” has no camera.", "Renders will fail.",
                          "Add a camera and set it as active.", ["quality"], None))
+    elif cams and not d.get("active_camera", "x") and not any(c.get("active") or c.get("marker") for c in cams):
+        F.append(Finding("scene.camunset", "Scene", "info", "No camera is set as the active camera",
+                         f"The scene has {len(cams)} camera(s) but none is set as the scene camera.",
+                         "F12 renders need a scene camera.",
+                         "Select the camera and press Ctrl+Numpad 0 (or set it in Scene Properties › Camera).",
+                         ["quality"], None))
 
     if not [f for f in F if f.severity in ("critical", "warning")]:
         F.append(Finding("ok", "Summary", "good", "No major performance problems found",
@@ -414,12 +457,13 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
     mem = estimate_memory(d)
     bottleneck = classify_bottleneck(d, mem, hw)
     if bottleneck["primary"] == "vram":
-        F.insert(0, Finding("hw.vram", "Hardware", "critical", "Scene likely exceeds GPU memory (VRAM)",
-                            f"A GPU render needs about {bottleneck['vram_estimate_gb']:.1f} GB of graphics memory; "
+        F.insert(0, Finding("hw.vram", "Hardware", "warning", "Scene may not fit entirely in GPU memory (VRAM)",
+                            f"Estimated GPU render memory: about {bottleneck['vram_estimate_gb']:.1f} GB "
+                            f"(textures the render uses, each distinct mesh once, render buffers); "
                             f"{bottleneck['gpu']} has {bottleneck['vram_gb']:.0f} GB.",
-                            "When a Cycles scene doesn't fit in VRAM it renders far slower or fails with "
-                            "'Out of GPU memory'.",
-                            "Apply the texture and geometry fixes below, or render this scene on CPU.",
+                            "Whatever doesn't fit is kept in system memory, which makes GPU renders slower. It's an "
+                            "estimate from the scene data, so if your renders are running fine you can ignore it.",
+                            "Apply the texture and geometry fixes below to make renders faster and safer.",
                             ["vram", "render"], bottleneck["memory_estimate_gb"]))
     elif bottleneck["primary"] == "ram":
         F.insert(0, Finding("hw.ram", "Hardware", "warning", "Scene is large for system memory (RAM)",
@@ -507,7 +551,7 @@ def enhance(d: dict, preview_stats: dict | None = None) -> list[Finding]:
                 f"The camera is rolled by {roll * 57.3:.1f}°.",
                 "A small tilt reads as a mistake; a deliberate Dutch angle is usually 10°+.",
                 "Level the horizon or commit to a clear tilt.")
-    else:
+    elif not any(o["type"] == "CAMERA" for o in d["objects"]):
         add("cam.none", "Camera", "No camera to frame the shot", "There is no camera.",
             "Composition can't be evaluated without a framing camera.", "Add and frame a camera.", "warning")
     if not d["world"].get("volume") and not any(m["volume"] for m in d["materials"]) and len(d["objects"]) > 30:

@@ -64,10 +64,16 @@ class EnhancePage(QWidget):
         self.body.addStretch(1)
         state.open_enhance.connect(self.load)
         state.reports_changed.connect(self._fill)
-        state.license_changed.connect(lambda: self.load(self.report_id) if self.report_id else self._empty())
+        state.license_changed.connect(self._on_license)
         self._fill()
         self._empty()
 
+
+    def _on_license(self):
+        if self.report_id:
+            self.load(self.report_id)
+        else:
+            self._empty()
     def _show_locked(self) -> bool:
         """Scene Doctor's measured check is free; only its AI features are Pro, so the page itself never locks."""
         return False
@@ -358,11 +364,8 @@ class EnhancePage(QWidget):
     def ask_ai(self, res: dict):
         if self.worker or not require_pro("scene_doctor_ai", self):
             return
-        if not ai.provider().available():
-            from ..ai_ui import open_ai_settings
-            if QMessageBox.question(self, "AI Scene Doctor", "Connect an AI service first (Settings › AI). Open "
-                                    "AI settings now?") == QMessageBox.Yes:
-                open_ai_settings()
+        from ..ai_ui import ensure_ai
+        if not ensure_ai(self):
             return
         visual = {"stats": res["stats"], "findings": [f["title"] for f in res.get("visual", [])]}
         img = res.get("preview") if res.get("preview") and Path(res["preview"]).exists() else None
@@ -440,9 +443,12 @@ class EnhancePage(QWidget):
         out.setVisible(False)
         prov = ai.provider()
         abtn = button("Ask the AI what changed", icon_name="sparkle")
-        abtn.setEnabled(prov.available() and bool(before.get("preview")) and Path(before["preview"]).exists())
+        abtn.setEnabled(bool(before.get("preview")) and Path(before["preview"]).exists())
 
         def ask():
+            from ..ai_ui import ensure_ai
+            if not ensure_ai(self):
+                return
             preview = ai.payload_preview({"before": before["stats"], "after": after["stats"]},
                                          [before["preview"], after["preview"]])
             if not ask_consent(self, "Scene Doctor will ask the AI to compare the two renders.", preview):

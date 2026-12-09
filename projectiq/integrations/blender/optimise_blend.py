@@ -118,19 +118,11 @@ def volume_step(p, log):
 
 
 def link_duplicates(p, log):
-    groups = p.get("groups") or []
-    for names in groups:
-        meshes = [bpy.data.meshes.get(n) for n in names]
-        meshes = [m for m in meshes if m]
-        if len(meshes) < 2:
-            continue
-        keep = meshes[0]
-        for m in meshes[1:]:
-            users = [o for o in bpy.data.objects if o.data == m]
-            for o in users:
-                o.data = keep
-            log.append({"action": "instance_duplicate", "target": m.name,
-                        "before": "separate copy", "after": f"instance of {keep.name}"})
+    """Every exact duplicate (images, node groups, materials, meshes) becomes one shared copy — instancing.
+    Detection is redone here on the actual file, bit-exact, so nothing about the render can change."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import piq_dedupe
+    piq_dedupe.merge_all(log)
 
 
 def purge_unused(p, log):

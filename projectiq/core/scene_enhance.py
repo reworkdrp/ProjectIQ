@@ -169,7 +169,7 @@ Reply with JSON only: {"summary": "<one sentence on the look>", "actions": [{"ki
 
 def ai_plan(before_png: str, report: dict | None = None, direction: str = "") -> dict:
     from . import ai
-    require("scene_enhance_pro")
+    ai._need("scene_enhance_pro")
     payload = {"direction": direction or "make it look its best", "scene": ai.summarise_for_ai(report) if report else {}}
     text = ai.provider().chat(AI_SYSTEM, [{"role": "user", "content": "Scene (JSON):\n" + ai.fit(payload)}],
                               images=[before_png], max_tokens=900)

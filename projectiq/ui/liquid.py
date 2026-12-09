@@ -558,7 +558,7 @@ class AuroraBackdrop(QWidget):
         self._pending.setSingleShot(True)
         self._pending.setInterval(160)
         self._pending.timeout.connect(self._rebuild)
-        self.glass = True         # a few small glass bubbles in the corners, kept subtle
+        self.glass = False        # no bubbles: a calm, flat backdrop
 
     def invalidate(self):
         self._key = None

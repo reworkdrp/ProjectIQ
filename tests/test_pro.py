@@ -101,8 +101,9 @@ def test_openai_request_and_parse(fresh_db, tmp_path, monkeypatch):
 
 def test_ai_errors_and_cloud_placeholder(fresh_db, monkeypatch):
     fresh_db.set_setting("ai.provider", "anthropic")
-    with pytest.raises(ai.AIError, match="API key"):
-        ai.provider().chat("s", [{"role": "user", "content": "hi"}])         # no key configured
+    with pytest.raises(ai.AIError, match="connect your own AI key"):
+        ai.provider().chat("s", [{"role": "user", "content": "hi"}])         # no key, no ProjectIQ AI service
+    assert "API key in Settings" not in ai.provider().unavailable_reason()
     cloud = ai.provider("cloud")
     assert not cloud.available() and "isn't available yet" in cloud.unavailable_reason()
     with pytest.raises(ai.AIError):
@@ -202,27 +203,27 @@ def test_batch_continues_after_failure(fresh_db, monkeypatch):
 
 # ================================================================ Smart Optimizer controls
 def test_param_editors_feed_the_optimiser(app, fresh_db):
-    from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QSpinBox
+    """No number boxes anywhere: choices stay as drop-downs, numbers are picked automatically and only shown."""
+    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QLabel
     from projectiq.ui.pages.fix import FixPage, param_editors
     w, get = param_editors({"kind": "downscale_textures", "params": {"max_size": 4096, "images": ["a"]}})
     w.findChild(QComboBox).setCurrentIndex(0)
     assert get() == {"max_size": 1024}
     w, get = param_editors({"kind": "decimate", "params": {"ratio": 0.5, "objects": ["Hero"]}})
-    w.findChild(QDoubleSpinBox).setValue(0.3)
-    assert get() == {"ratio": 0.3}
+    assert not w.findChildren(QAbstractSpinBox) and get() == {}
+    assert any("50%" in lb.text() for lb in w.findChildren(QLabel))
     assert param_editors({"kind": "purge_unused", "params": {}}) == (None, None)
     rep = _report()
     pid = fresh_db.upsert_project(rep["path"], "blender")
     rid = fresh_db.save_report(pid, rep)
     page = FixPage("optimizer")
     page.load(rid)
+    assert not page.findChildren(QAbstractSpinBox)
     for cb, fx in page.checks:
         cb.setChecked(fx["kind"] == "cap_subdivision")
-    spins = [s for s in page.findChildren(QSpinBox) if s.maximum() == 6]
-    spins[0].setValue(1)                     # render level ≤ 1
     sel = page.selected_fixes()
-    assert len(sel) == 1 and sel[0]["params"]["render_max"] == 1
-    assert next(fx for _, fx in page.checks if fx["kind"] == "cap_subdivision")["params"]["render_max"] != 1
+    orig = next(fx for _, fx in page.checks if fx["kind"] == "cap_subdivision")
+    assert len(sel) == 1 and sel[0]["params"]["render_max"] == orig["params"]["render_max"]
 
 
 def test_free_fix_keeps_proxies_pro_only(app, fresh_db):
@@ -365,7 +366,7 @@ def test_generate_and_edit_image(fresh_db, monkeypatch, tmp_path):
         sent.append((url, dict(body), files))
         return {"data": [{"b64_json": png, "revised_prompt": "a red cube, studio light"}]}
     monkeypatch.setattr(ai, "_image_request", fake)
-    with pytest.raises(ai.AIError, match="OpenAI API key"):
+    with pytest.raises(ai.AIError, match="needs an OpenAI key"):
         ai.generate_image("a red cube")
     set_secret(fresh_db, "ai.openai_key", "sk-x")
     fresh_db.set_setting("ai.provider", "anthropic")           # chat stays on Claude; images use OpenAI

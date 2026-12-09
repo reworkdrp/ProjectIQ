@@ -210,7 +210,6 @@ class AssistantPage(QWidget):
                                 spacing=8))
         row.addWidget(chat, 1)
         self.content.addLayout(row, 1)
-        self.send_btn.setEnabled(ai.provider().available())
         self._fill_convs()
         stagger_in([side, chat])
 
@@ -229,7 +228,7 @@ class AssistantPage(QWidget):
             if self.conv_id and unlocked:
                 self.open_conv(self.conv_id)
         elif unlocked:
-            self.send_btn.setEnabled(ai.provider().available() and self.worker is None)
+            self.send_btn.setEnabled(self.worker is None)
             self._fill_projects()
 
     def _fill_projects(self):
@@ -426,8 +425,8 @@ class AssistantPage(QWidget):
         if force_image or ai.wants_image(text):
             return self._image(text)
         prov = ai.provider()
-        if not prov.available():
-            QMessageBox.information(self, "Workflow Assistant", prov.unavailable_reason())
+        from ..ai_ui import ensure_ai
+        if not ensure_ai(self):
             return
         rid = self.project.currentData()
         context = None

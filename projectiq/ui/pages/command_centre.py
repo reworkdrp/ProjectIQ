@@ -24,7 +24,7 @@ TOOLS = [  # (key, title, line, icon, pro)
     ("renders", "Render queue", "Line up renders and walk away", "render", False),
     ("nodes", "Presets & Nodes", "Your node groups, Fusion nodes, presets, LUTs", "nodes", False),
     ("versions", "Versions", "Every save backed up, restore in one click", "history", False),
-    ("monitor", "Live monitor", "CPU, RAM, GPU and VRAM right now", "pulse", False),
+    ("pack", "Pack & share", "A project and all its files in one zip", "box", False),
     ("ai_analysis", "AI Analysis", "A senior TD reviews your project", "sparkle", True),
     ("colour", "Colour Assistant", "Match shots and grade with AI", "palette", True),
 ]
@@ -114,12 +114,9 @@ class CommandCentrePage(QWidget):
         # row 3: apps + renders
         r3 = QHBoxLayout()
         r3.setSpacing(14)
-        self.apps = Card(padding=18, spacing=10)
-        self.apps.lay.addLayout(card_header("Creative apps", "Installed, running and what's open"))
-        self.apps_box = vbox(spacing=8)
-        self.apps.lay.addLayout(self.apps_box)
-        self.apps.lay.addStretch(1)
-        r3.addWidget(self.apps, 1)
+        from .live import AppsCard, RecordingsCard, WorkstationCard
+        self.apps = AppsCard()
+        r3.addWidget(self.apps, 3)
         self.renders = Card(padding=18, spacing=10)
         self.renders.lay.addLayout(card_header("Renders", "Your render queue",
                                                button("Queue", "Ghost", "chevron-right",
@@ -127,7 +124,7 @@ class CommandCentrePage(QWidget):
         self.renders_box = vbox(spacing=8)
         self.renders.lay.addLayout(self.renders_box)
         self.renders.lay.addStretch(1)
-        r3.addWidget(self.renders, 1)
+        r3.addWidget(self.renders, 2)
         body.addLayout(r3)
 
         # row 4: warnings + next steps
@@ -139,7 +136,16 @@ class CommandCentrePage(QWidget):
         r4.addWidget(self.next, 1)
         body.addLayout(r4)
 
-        # row 5: tools
+        # row 5: recordings + workstation
+        r5 = QHBoxLayout()
+        r5.setSpacing(14)
+        self.recs = RecordingsCard()
+        r5.addWidget(self.recs, 3)
+        self.ws = WorkstationCard()
+        r5.addWidget(self.ws, 2)
+        body.addLayout(r5)
+
+        # row 6: tools
         body.addLayout(card_header("Your tools", "Everything ProjectIQ can do"))
         tg = QGridLayout()
         tg.setSpacing(14)
@@ -199,6 +205,7 @@ class CommandCentrePage(QWidget):
                           [x.vram_used for x in h])
             if s.vram_total:
                 self.vram.spark.max_value = s.vram_total
+        self.apps.update_sample(s)
         ws = hub().monitor.warnings(s)
         if [w[1] for w in ws] != getattr(self, "_live_ws", None):
             self._live_ws = [w[1] for w in ws]
@@ -266,26 +273,10 @@ class CommandCentrePage(QWidget):
             return detect_apps(), activity.scan_open_projects(tracking=False)
 
         def done(res):
-            apps, snap = res
-            clear_layout(self.apps_box)
-            running = {}
-            for it in snap.get("items", []):
-                running.setdefault(it["app"], []).append(it)
-            for app_id, lab in (("blender", "Blender"), ("resolve", "DaVinci Resolve"), ("aftereffects", "After Effects")):
-                info = apps.get(app_id, {})
-                its = running.get(app_id, [])
-                if its:
-                    status = "Open: " + ", ".join(i["name"] for i in its[:2])
-                    pill = Pill("Running", C["good"])
-                elif info.get("installed"):
-                    status = f"Installed{' · ' + str(info.get('version')) if info.get('version') else ''}"
-                    pill = Pill("Idle", C["text3"], False)
-                else:
-                    status = "Not found on this PC"
-                    pill = Pill("Not installed", C["text3"], False)
-                self.apps_box.addLayout(hbox(IconBadge(app_id, APP_COLORS.get(app_id, C["accent"]), 32, 16),
-                                             vbox(label(lab, "H3"), label(status, "Faint"), spacing=1), None, pill,
-                                             spacing=10))
+            try:
+                self.apps.set_static(*res)
+            except RuntimeError:
+                pass
         run_bg(job, done, lambda _m: None)
 
     # ------------------------------------------------------------------ renders

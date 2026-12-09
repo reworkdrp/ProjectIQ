@@ -276,9 +276,10 @@ class ActivityMonitor(QObject):
     notice = Signal(object)
     updated = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, tracker=None):
         super().__init__(parent)
-        self.tracker = activity.ActivityTracker(get_db())
+        # a tracker handed over from the previous window (instant light/dark switch) keeps live sessions running
+        self.tracker = tracker or activity.ActivityTracker(get_db())
         self.snapshot: dict = {"items": []}
         self._busy = False
         self.timer = QTimer(self)

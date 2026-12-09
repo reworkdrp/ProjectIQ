@@ -166,7 +166,8 @@ class InspectorPanel(Card):
         from ..core import ai
         items = [{k: f.get(k) for k in ("comp", "layer", "property", "code", "error", "issues")} for f in flagged]
         self.ai_out.setText("Thinking…")
-        run_bg(lambda progress=None, cancel=None: ai.expression_fixes(items), self.ai_out.setText, self.ai_out.setText)
+        from .ai_ui import run_ai
+        run_ai(self, lambda: ai.expression_fixes(items), self.ai_out.setText, self.ai_out.setText)
 
     def _read_ae(self):
         state.navigate.emit("analyse")

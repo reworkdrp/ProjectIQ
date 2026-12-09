@@ -86,14 +86,14 @@ def test_palettes_and_colour_pages(app, tmp_path):
 
 
 def test_command_centre_and_live_fill(app):
+    """Live is merged into the Command Centre: per-app CPU/RAM/GPU/VRAM bars live in its apps card."""
     from projectiq.core.monitor import Sample
     from projectiq.ui.pages.command_centre import CommandCentrePage
-    from projectiq.ui.pages.live import LivePage
     from projectiq.ui.perf import hub
-    cc, live = CommandCentrePage(), LivePage()
+    cc = CommandCentrePage()
     cc.show()
-    live.show()
     cc._refresh()
+    cc.apps.set_static({"blender": {"path": "x"}}, {})
     s = Sample(t=0, cpu=42.0, ram_used=8 * 1024 ** 3, ram_total=16 * 1024 ** 3, gpu=55.0,
                vram_used=6 * 1024 ** 3, vram_total=8 * 1024 ** 3, gpu_name="Test GPU",
                apps=[{"app": "blender", "label": "Blender", "pid": 99, "cpu": 30.0, "ram": 2 * 1024 ** 3,
@@ -101,13 +101,11 @@ def test_command_centre_and_live_fill(app):
     hub().monitor.history.append(s)
     hub().last = s
     cc._on_sample(s)
-    live._on_sample(s)
     assert cc.cpu.value.text() == "42%" and cc.vram.value.text() == "6.0 GB"
-    assert live.gpu.value.text() == "55%" and live._rows and 99 in live._rows
-    labels, bars = live._rows[99]
-    assert labels[0].text().startswith("CPU") and bars[3].value() == 37
+    assert "blender" in cc.apps._rows
+    labels, bars = cc.apps._rows["blender"]
+    assert labels[0].text().startswith("CPU") and bars[3].value() == 37      # 3 of 8 GB VRAM
     cc.hide()
-    live.hide()
 
 
 def test_render_queue_page_rows(app, tmp_path):

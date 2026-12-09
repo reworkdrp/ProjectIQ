@@ -160,5 +160,6 @@ class ColourPage(QWidget):
                             "outlier")} | {"notes": [n["text"] for n in f.get("notes", [])]} for f in self.res["frames"]]
         imgs = [f["file"] for f in sorted(self.res["frames"], key=lambda f: -f.get("distance", 0))][:6]
         self.ai_out.setText("Thinking…")
-        run_bg(lambda progress=None, cancel=None: ai.colour_advice(frames, imgs, self.direction.text().strip()),
-               self.ai_out.setText, self.ai_out.setText)
+        from ..ai_ui import run_ai
+        direction = self.direction.text().strip()
+        run_ai(self, lambda: ai.colour_advice(frames, imgs, direction), self.ai_out.setText, self.ai_out.setText)

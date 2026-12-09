@@ -87,9 +87,13 @@ class SettingsPage(QWidget):
         self.body.setSpacing(16)
         root.addWidget(scroll(self.body_w), 1)
         self.section = "appearance"
-        state.license_changed.connect(lambda: self.section == "account" and self.show_section("account"))
+        state.license_changed.connect(self._on_license)
         self.show_section("appearance")
 
+
+    def _on_license(self):
+        if self.section == "account":
+            self.show_section("account")
     def on_show(self):
         self.show_section(self.section)
 
@@ -123,8 +127,8 @@ class SettingsPage(QWidget):
             mrow.addWidget(mb)
         mrow.addStretch(1)
         mode_card.lay.addLayout(mrow)
-        mode_card.lay.addWidget(label("Switching reopens ProjectIQ on this page in a second or two. The moon / sun "
-                                      "button at the top of the sidebar does the same.", "Faint", wrap=True))
+        mode_card.lay.addWidget(label("Switches instantly — no restart. The moon / sun button at the top of the "
+                                      "sidebar does the same.", "Faint", wrap=True))
         self.body.addWidget(mode_card)
         rad = Card(padding=20)
         rad.lay.addLayout(card_header("Radial toolbar", "A ring of ProjectIQ tools right where you're working in "
@@ -199,7 +203,8 @@ class SettingsPage(QWidget):
     def _set_mode(self, key: str):
         win = self.window()
         if hasattr(win, "switch_theme"):
-            win.switch_theme(key)
+            if win.switch_theme(key):
+                return                       # the window was rebuilt in the new look (already on this page)
         else:
             get_db().set_setting("appearance.mode", key)
         self.show_section("appearance")
@@ -210,10 +215,15 @@ class SettingsPage(QWidget):
         from ..app import apply_style
         apply_style(QApplication.instance())
         icons.pixmap.cache_clear()
+        win = self.window()
+        if hasattr(win, "pages"):            # rebuild in place so every icon and chart picks up the accent now
+            from ..app import rebuild_window
+            rebuild_window(win, theme.MODE)
+            state.toast.emit(f"Accent set to {name}.", "good")
+            return
         state.settings_changed.emit()
         self.show_section("appearance")
-        self.show_section("appearance")
-        state.toast.emit(f"Accent set to {name}. Some icons update after restart.", "good")
+        state.toast.emit(f"Accent set to {name}.", "good")
 
     # ------------------------------------------------------------------ apps
     def _s_apps(self):

@@ -222,10 +222,37 @@ def aftereffects_inventory(d: dict) -> list[dict]:
     return secs
 
 
+def unreal_inventory(d: dict) -> list[dict]:
+    from .findings import fmt_bytes
+    c = d.get("content") or {}
+    rs = d.get("renderer") or {}
+    secs = [_section("project", "Project", "From the .uproject and Config", ["Item", "Value"],
+                     [["Engine", d.get("engine") or "—"], ["C++ project", "Yes" if d.get("cpp") else "No"],
+                      ["Graphics API", d.get("rhi") or "Default"], ["Maps", str(c.get("maps", 0))],
+                      ["Assets", str(c.get("assets", 0))], ["Content size", fmt_bytes(c.get("bytes", 0))],
+                      ["Level Sequences", str(len(d.get("sequences") or []))],
+                      ["Movie Render Queue presets", str(len(d.get("mrq_presets") or []))]])]
+    secs.append(_section("renderer", "Rendering settings", "Values set in Config/DefaultEngine.ini (blank = engine "
+                         "default)", ["Setting", "Value"], [[k, v] for k, v in rs.items() if v not in (None, "")]))
+    if c.get("folders"):
+        secs.append(_section("folders", "Largest Content folders", "Size on disk", ["Folder", "Size"],
+                             [[k, fmt_bytes(v)] for k, v in c["folders"].items()]))
+    if c.get("big_assets"):
+        secs.append(_section("big", "Very large assets", "Over 150 MB", ["Asset", "Size"],
+                             [[b["path"], fmt_bytes(b["bytes"])] for b in c["big_assets"]]))
+    if d.get("caches"):
+        secs.append(_section("caches", "Cache folders", "Rebuilt by the editor when deleted", ["Folder", "Size"],
+                             [[k, fmt_bytes(v)] for k, v in d["caches"].items()]))
+    if d.get("plugins_enabled"):
+        secs.append(_section("plugins", "Enabled plugins", "From the .uproject", ["Plugin"],
+                             [[p] for p in d["plugins_enabled"]]))
+    return secs
+
+
 def inventory(app: str, d: dict) -> list[dict]:
     try:
         fn = {"blender": blender_inventory, "resolve": resolve_inventory,
-              "aftereffects": aftereffects_inventory}.get(app)
+              "aftereffects": aftereffects_inventory, "unreal": unreal_inventory}.get(app)
         return fn(d) if fn else []
     except Exception:  # an unexpected shape in old reports must never break the report view
         return []

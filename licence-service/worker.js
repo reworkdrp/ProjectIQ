@@ -1,7 +1,7 @@
 // ProjectIQ licence service — a Cloudflare Worker (free plan is plenty).
 //
 // What it does:
-//   GET  /checkout?install=…&plan=monthly|yearly|lifetime[&email=…]  → creates a Dodo Payments checkout for this PC
+//   GET  /checkout?install=…&plan=monthly|yearly[&email=…]  → creates a Dodo Payments checkout for this PC
 //   POST /webhook                                                    → Dodo tells us a payment / subscription changed
 //   GET  /thanks?install=…[&payment_id=…|&subscription_id=…]         → page the buyer lands on after paying
 //   GET  /status?install=…                                           → the app asks "has this PC paid?"
@@ -15,16 +15,24 @@
 //   DODO_API_KEY          secret  Dodo Payments → Developer → API Keys
 //   DODO_WEBHOOK_SECRET   secret  Dodo Payments → Developer → Webhooks (starts with whsec_)
 //   DODO_API_BASE         text    https://live.dodopayments.com   (https://test.dodopayments.com while testing)
-//   PRODUCT_MONTHLY       text    Dodo product id of the $2.99/month subscription
-//   PRODUCT_YEARLY        text    Dodo product id of the $19/year subscription
-//   PRODUCT_LIFETIME      text    Dodo product id of the $39 one-time product
+//   PRODUCT_MONTHLY       text    Dodo product id of the $15/month subscription
+//   PRODUCT_YEARLY        text    Dodo product id of the $144/year subscription
+//   PRODUCT_LIFETIME      text    (optional, legacy) one-time product — not sold any more
+//   ANTHROPIC_API_KEY     secret  your Claude key (console.anthropic.com) — powers ProjectIQ's AI for everyone
+//   OPENAI_API_KEY        secret  (optional) OpenAI key — only for image creation in the Assistant
+//   FREE_MODEL / PRO_MODEL text   (optional) Claude models; defaults below
 // KV namespace binding:  LICENSES
+//
+//   POST /ai        {feature, install, token?, trial?, system?, messages, images?, max_tokens?} → {ok, text}
+//   POST /ai/image  {install, token?, trial?, prompt, size, quality, reference?}            → {ok, b64}
+// Free AI features use prompts that live HERE (so the relay can't be used as a free general chatbot);
+// Pro features need a valid signed licence (or the 7-day trial, tracked here per PC).
 
 const GRACE = 3 * 86400;          // keep Pro a few days past a renewal date while the payment goes through
 const TOKEN_DAYS = 8;             // subscription tokens are short-lived; the app refreshes them
 const LIFETIME_TOKEN_DAYS = 30;
 const INSTALL_RE = /^piq_[0-9a-f]{32}$/;
-const PLANS = ["monthly", "yearly", "lifetime"];
+const PLANS = ["monthly", "yearly"];          // lifetime is no longer sold (AI is included, so it has running costs)
 
 export default {
   async fetch(request, env) {
@@ -35,7 +43,10 @@ export default {
       if (url.pathname === "/thanks" && request.method === "GET") return await thanks(url, env);
       if (url.pathname === "/status" && request.method === "GET") return await status(url, env);
       if (url.pathname === "/activate" && request.method === "POST") return await activate(request, env);
-      if (url.pathname === "/" ) return json({ ok: true, service: "ProjectIQ licence service" });
+      if (url.pathname === "/ai" && request.method === "POST") return await aiChat(request, env);
+      if (url.pathname === "/ai/image" && request.method === "POST") return await aiImage(request, env);
+      if (url.pathname === "/" ) return json({ ok: true, service: "ProjectIQ licence service",
+                                               ai: Boolean(env.ANTHROPIC_API_KEY) });
       return json({ error: "Not found" }, 404);
     } catch (e) {
       return json({ error: "The licence service had a problem. Please try again." , detail: String(e && e.message || e) }, 500);
@@ -314,4 +325,168 @@ async function activate(request, env) {
   rec.license_key = key;
   await putRec(env, install, rec);
   return json({ status: "active", token: await tokenFor(env, rec) });
+}
+
+
+// =============================================================================================== AI relay
+const PUBLIC_KEY_B64 = "Cdn9CyGwmmK+N2+N3cgGRIDGOTwb3P3IR4xDy5+3Lko=";   // same key the app checks licences with
+const TRIAL_DAYS = 7;
+const FREE_PER_DAY = 40;          // fair use per PC — far beyond normal use, stops scripts draining the account
+const PRO_PER_DAY = 400;
+const MAX_BODY = 12 * 1024 * 1024;
+const FREE_FEATURES = {
+  perf_advice: {
+    max_tokens: 1400,
+    system: "You are a technical director who tunes workstations for Blender, DaVinci Resolve, After Effects and " +
+      "Unreal Engine. You get a recorded session: peak and average CPU %, system RAM, GPU % and VRAM, the PC's " +
+      "totals and GPU name, and the hardware profile. Explain in plain words what limited the session (CPU, RAM, " +
+      "GPU or VRAM — or nothing), with the numbers, then give 3–6 specific, practical fixes in order of impact " +
+      "(settings in the apps, not 'buy hardware' unless it's truly the only fix). Markdown, short headings, no " +
+      "preamble. Only discuss the session data you were given."
+  },
+  palette_mood: {
+    max_tokens: 900,
+    system: "You are a colourist and lighting artist. You get a colour palette (hex, share, names) and its measured " +
+      "warmth, saturation and contrast, and sometimes the image it came from. Describe the mood in one line, then " +
+      "give: complementary accent colours (hex), a grading direction for Resolve (wheels/temperature), and " +
+      "lighting colours for Blender (key / fill / rim hex and rough Kelvin). Markdown, short, no preamble. Only " +
+      "discuss the palette you were given."
+  },
+};
+const PRO_FEATURES = ["ai_analysis", "scene_doctor_ai", "assistant", "colour_assistant", "expression_ai",
+                      "scene_enhance_pro", "test"];
+
+function b64std(s) {
+  s = s.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  return s;
+}
+
+async function verifyLicence(token) {
+  try {
+    const [p, sig] = token.trim().replace(/^PIQ-/, "").split(".");
+    const payload = Uint8Array.from(atob(b64std(p)), (c) => c.charCodeAt(0));
+    const signature = Uint8Array.from(atob(b64std(sig)), (c) => c.charCodeAt(0));
+    const raw = Uint8Array.from(atob(PUBLIC_KEY_B64), (c) => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify({ name: "Ed25519" }, key, signature, payload))) return null;
+    const data = JSON.parse(new TextDecoder().decode(payload));
+    if (data.exp && Date.now() / 1000 > Number(data.exp)) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function isPro(env, install, token, trial) {
+  if (token) {
+    const d = await verifyLicence(token);
+    if (d && (d.plan === "owner" || d.plan === "pro" || d.type === "store")) {
+      if (d.type === "store" && d.install !== install) return false;
+      return true;
+    }
+  }
+  if (trial) {                      // the 7-day trial: the first AI use on this PC starts the clock here too
+    const k = "trial:" + install;
+    let started = Number(await env.LICENSES.get(k));
+    if (!started) {
+      started = Math.floor(Date.now() / 1000);
+      await env.LICENSES.put(k, String(started));
+    }
+    return Date.now() / 1000 - started < TRIAL_DAYS * 86400;
+  }
+  return false;
+}
+
+async function allow(env, install, pro) {
+  const day = new Date().toISOString().slice(0, 10);
+  const k = `ai:${install}:${day}`;
+  const n = Number(await env.LICENSES.get(k)) || 0;
+  if (n >= (pro ? PRO_PER_DAY : FREE_PER_DAY)) return false;
+  await env.LICENSES.put(k, String(n + 1), { expirationTtl: 2 * 86400 });
+  return true;
+}
+
+async function aiChat(request, env) {
+  if (!env.ANTHROPIC_API_KEY) return json({ ok: false, error: "ProjectIQ's AI isn't switched on yet (the owner needs to add ANTHROPIC_API_KEY to the service)." }, 503);
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) return json({ ok: false, error: "That request is too large." }, 413);
+  let b;
+  try { b = JSON.parse(raw); } catch (e) { return json({ ok: false, error: "Bad request." }, 400); }
+  const install = String(b.install || "");
+  if (!INSTALL_RE.test(install)) return json({ ok: false, error: "Bad request." }, 400);
+  const free = FREE_FEATURES[b.feature];
+  let pro = false;
+  if (!free) {
+    if (!PRO_FEATURES.includes(b.feature)) return json({ ok: false, error: "Unknown AI feature." }, 400);
+    pro = await isPro(env, install, b.token, b.trial);
+    if (!pro) return json({ ok: false, error: "This AI feature is part of ProjectIQ Pro.", pro_required: true }, 402);
+  }
+  if (!(await allow(env, install, pro))) {
+    return json({ ok: false, error: "You've reached today's fair-use limit for AI on this PC. It resets tomorrow." }, 429);
+  }
+  const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-16).map((m, i, all) => {
+    const content = [];
+    if (i === all.length - 1 && m.role === "user") {
+      for (const img of (b.images || []).slice(0, pro ? 6 : 2)) {
+        content.push({ type: "image", source: { type: "base64", media_type: img.media_type, data: img.data } });
+      }
+    }
+    content.push({ type: "text", text: String(m.content || "").slice(0, 120000) });
+    return { role: m.role === "assistant" ? "assistant" : "user", content };
+  });
+  if (!msgs.length) return json({ ok: false, error: "Bad request." }, 400);
+  const body = {
+    model: free ? (env.FREE_MODEL || "claude-haiku-5-5") : (env.PRO_MODEL || "claude-sonnet-5-5"),
+    max_tokens: Math.min(Number(b.max_tokens) || 1500, free ? free.max_tokens : 4000),
+    system: free ? free.system : String(b.system || "").slice(0, 20000),
+    messages: msgs,
+  };
+  let r;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (![429, 500, 502, 503, 529].includes(r.status)) break;
+    await new Promise((res) => setTimeout(res, 1500 * (attempt + 1)));
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return json({ ok: false, error: "The AI service is busy or unavailable right now. Try again in a minute." }, 502);
+  const text = (j.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
+  return json({ ok: true, text, model: body.model });
+}
+
+async function aiImage(request, env) {
+  if (!env.OPENAI_API_KEY) return json({ ok: false, error: "Image creation isn't switched on yet (the owner needs to add OPENAI_API_KEY to the service)." }, 503);
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) return json({ ok: false, error: "That request is too large." }, 413);
+  const b = JSON.parse(raw);
+  const install = String(b.install || "");
+  if (!INSTALL_RE.test(install)) return json({ ok: false, error: "Bad request." }, 400);
+  if (!(await isPro(env, install, b.token, b.trial))) return json({ ok: false, error: "Image creation is part of ProjectIQ Pro.", pro_required: true }, 402);
+  if (!(await allow(env, install, true))) return json({ ok: false, error: "You've reached today's fair-use limit for AI on this PC." }, 429);
+  const model = b.model || "gpt-image-2";
+  let r;
+  if (b.reference) {
+    const fd = new FormData();
+    fd.append("model", model);
+    fd.append("prompt", String(b.prompt || "").slice(0, 4000));
+    fd.append("size", b.size || "1024x1024");
+    fd.append("n", "1");
+    const bytes = Uint8Array.from(atob(b.reference.data), (c) => c.charCodeAt(0));
+    fd.append("image[]", new Blob([bytes], { type: b.reference.media_type || "image/png" }), "reference.png");
+    r = await fetch("https://api.openai.com/v1/images/edits", { method: "POST",
+      headers: { authorization: "Bearer " + env.OPENAI_API_KEY }, body: fd });
+  } else {
+    r = await fetch("https://api.openai.com/v1/images/generations", { method: "POST",
+      headers: { authorization: "Bearer " + env.OPENAI_API_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ model, prompt: String(b.prompt || "").slice(0, 4000), size: b.size || "1024x1024",
+                             quality: b.quality || "auto", n: 1 }) });
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.data || !j.data[0]) return json({ ok: false, error: "The image service couldn't make that image." }, 502);
+  return json({ ok: true, b64: j.data[0].b64_json || null, url: j.data[0].url || null,
+                prompt: j.data[0].revised_prompt || b.prompt });
 }

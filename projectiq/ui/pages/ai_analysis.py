@@ -43,11 +43,17 @@ class AIAnalysisPage(QWidget):
         self.body.addLayout(self.content)
         self.body.addStretch(1)
         state.reports_changed.connect(self._fill)
-        state.license_changed.connect(lambda: self.load(self.report_id) if self.report_id else self._empty())
+        state.license_changed.connect(self._on_license)
         self._fill()
         self._empty()
 
     # ------------------------------------------------------------------ data
+
+    def _on_license(self):
+        if self.report_id:
+            self.load(self.report_id)
+        else:
+            self._empty()
     def _fill(self):
         self.picker.blockSignals(True)
         self.picker.clear()
@@ -199,13 +205,18 @@ class AIAnalysisPage(QWidget):
                                                          "step-by-step plan"))
         c.lay.addWidget(provider_status())
         self.ai_btn = button("Run AI analysis", "Primary", "sparkle", on_click=self.run_ai)
-        self.ai_btn.setEnabled(ai.provider().available())
         self.thinking = ThinkingDrops("The AI is reading your project…")
         self.thinking.setVisible(False)
         c.lay.addLayout(hbox(self.ai_btn, self.thinking, None, spacing=12))
         self.ai_view = answer_view("", 380)
         prev = self._previous()
         self.ai_meta = label("", "Faint")
+        if prev and prev.get("source_report") != self.report_id:
+            # an answer written for an older analysis of this project could describe a scene that has since changed
+            # (e.g. a camera added) — don't show it as if it were current
+            self.ai_meta.setText("The project changed since the last AI analysis — run it again for an up-to-date "
+                                 "answer.")
+            prev = None
         if prev:
             self.ai_view.setMarkdown(prev["ai"])
             self.ai_meta.setText(f"Previous analysis · {time.strftime('%d %b %Y %H:%M', time.localtime(prev['created']))}"
@@ -224,6 +235,9 @@ class AIAnalysisPage(QWidget):
     # ------------------------------------------------------------------ actions
     def run_ai(self):
         if self.worker or not self.report or not require_pro("ai_analysis", self):
+            return
+        from ..ai_ui import ensure_ai
+        if not ensure_ai(self):
             return
         extras = {"priorities": [{"title": p["finding"]["title"], "level": p["level"], "why_first": p["why_first"]}
                                  for p in prioritise(self.report)],
@@ -265,7 +279,7 @@ class AIAnalysisPage(QWidget):
             return
         from ..report_export import export_report
         prev = self._previous()
-        export_report(self, self.report, prev["ai"] if prev else None)
+        export_report(self, self.report, prev["ai"] if prev and prev.get("source_report") == self.report_id else None)
 
     def _to_optimizer(self):
         state.navigate.emit("optimizer")

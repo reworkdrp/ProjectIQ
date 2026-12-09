@@ -75,11 +75,14 @@ def fmt_size(b: float) -> str:
 
 
 # ======================================================================= window titles
-_PATH_RE = {app: re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]()]*?\.(?:%s))(?=$|[\s\]\)*])" % "|".join(
+# Paths and names may contain spaces, brackets and parentheses ("Shot (v2).blend", "D:\Work (2024)\...").
+_BRACKET_RE = {app: re.compile(r"\[([A-Za-z]:[\\/][^\[\]<>\"|?*]*?\.(?:%s))\]" % "|".join(
     e[1:] for e in exts), re.I) for app, exts in APP_EXTS.items()}
-_NAME_RE = {app: re.compile(r"([^\\/<>\"|?*\[\]()]+?\.(?:%s))(?=$|[\s\]\)*])" % "|".join(
+_PATH_RE = {app: re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]]*?\.(?:%s))(?=$|[\s\]*]|\)\s*$)" % "|".join(
     e[1:] for e in exts), re.I) for app, exts in APP_EXTS.items()}
-_DIR_RE = re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]()]*[\\/])(?=\s|$|\])")
+_NAME_RE = {app: re.compile(r"([^\\/<>\"|?*\[\]]+?\.(?:%s))(?=$|[\s\]*])" % "|".join(
+    e[1:] for e in exts), re.I) for app, exts in APP_EXTS.items()}
+_DIR_RE = re.compile(r"([A-Za-z]:[\\/][^<>\"|?*\[\]]*[\\/])(?=\s|$|\])")
 
 
 def parse_title(app: str, title: str) -> dict | None:
@@ -100,7 +103,7 @@ def parse_title(app: str, title: str) -> dict | None:
         return {"name": name, "path": None, "unsaved": None}
 
     unsaved = bool(re.match(r"^\*", t) or re.search(r"Blender\*|\*\s*$|\*\s*\[|\(Unsaved\)|\s\*\s", t))
-    pm = _PATH_RE[app].search(t)
+    pm = _BRACKET_RE[app].search(t) or _PATH_RE[app].search(t)
     if pm:
         path = pm.group(1).strip().lstrip("* ")
         return {"name": Path(path.replace("\\", "/")).name, "path": path, "unsaved": unsaved}
@@ -270,9 +273,11 @@ def scan_open_projects(db: Database | None = None, tracking: bool = True) -> dic
                     cmd = p.cmdline()
                 except (psutil.Error, OSError):
                     cmd = []
-                if _headless(app, cmd) or _ours(p):
+                if _headless(app, cmd):
                     continue
-                procs.append((p.pid, app, cmd, p.memory_info().rss))
+                # Apps ProjectIQ opened for the user ("Open in Blender") are real work sessions; only ProjectIQ's
+                # own windowless helper runs are skipped (checked below once window titles are known).
+                procs.append((p.pid, app, cmd, p.memory_info().rss, _ours(p)))
         except (psutil.Error, OSError):
             continue
     if not procs:
@@ -281,7 +286,9 @@ def scan_open_projects(db: Database | None = None, tracking: bool = True) -> dic
     snap["idle"] = idle
     recent = None
     seen = set()
-    for pid, app, cmd, rss in procs:
+    for pid, app, cmd, rss, ours in procs:
+        if ours and not any(t.strip() for t in titles.get(pid, [])):
+            continue
         found = None
         for t in titles.get(pid, []):
             found = parse_title(app, t)

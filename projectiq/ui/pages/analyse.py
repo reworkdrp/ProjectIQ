@@ -532,12 +532,18 @@ class AnalysePage(QWidget):
         self.stack.addWidget(self.report_view)
 
         state.analyse_path.connect(self._external)
-        state.analyse_live.connect(lambda app: self.start_live() if app == "resolve" else self.start_ae_live())
+        state.analyse_live.connect(self._on_live)
         state.open_report.connect(self.load_report)
         state.reports_changed.connect(self._fill_history)
         self._fill_history()
         self._fill_recent()
 
+
+    def _on_live(self, app: str):
+        if app == "resolve":
+            self.start_live()
+        else:
+            self.start_ae_live()
     def on_show(self):
         self._fill_recent()
 

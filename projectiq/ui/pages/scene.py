@@ -216,6 +216,9 @@ class SceneEnhancePage(QWidget):
     def variations(self):
         if not require_pro("scene_enhance_pro", self):
             return
+        from ..ai_ui import ensure_ai
+        if not ensure_ai(self):
+            return
         src = self._src()
         if src:
             self._run(src, [{"name": p["label"], "preset": k, "actions": SE.preset_actions(k)}
@@ -223,6 +226,9 @@ class SceneEnhancePage(QWidget):
 
     def ai_enhance(self):
         if not require_pro("scene_enhance_pro", self):
+            return
+        from ..ai_ui import ensure_ai
+        if not ensure_ai(self):
             return
         src = self._src()
         if not src:

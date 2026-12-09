@@ -281,7 +281,7 @@ def test_main_window_activity_page_and_popup(app, fresh_db, tmp_path):
     win.resize(1440, 900)
     win.show()
     win.activity.timer.stop()
-    assert "activity" in win.pages and win.nav_buttons.get("monitor") is not None   # Activity lives under Live
+    assert "activity" in win.pages and win.nav_buttons.get("monitor") is None   # Activity lives under the Command Centre
     shown = []
     win.popups.push = lambda n, cb=None: shown.append(n)
     t = time.time()

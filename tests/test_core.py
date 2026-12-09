@@ -88,7 +88,10 @@ def test_blender_rules_detect_everything():
     d_gpu = blend_data()
     d_gpu["render"]["device"] = "GPU"
     Fg, bg, _ = rules_blender.analyse(d_gpu, HW_SMALL)
-    assert bg["primary"] == "vram" and Fg[0].id == "hw.vram"    # same scene on a 6 GB GPU
+    assert bg["vram_state"] == "tight" and not any(f.id == "hw.vram" for f in Fg)   # ~6.6 GB est. on 6 GB: tight
+    hw4 = {**HW_SMALL, "gpus": [{**HW_SMALL["gpus"][0], "vram_gb": 4.0}]}
+    F4, b4, _ = rules_blender.analyse(d_gpu, hw4)
+    assert b4["primary"] == "vram" and F4[0].id == "hw.vram" and F4[0].severity == "warning"
     assert any(s["label"] == "Triangles" for s in summary)
     rep = build_report("blender", "x.blend", blend_data(), F, HW_SMALL, b, summary,
                        rules_blender.enhance(blend_data()))
@@ -274,3 +277,25 @@ def test_vram_and_ram_are_estimated_separately():
     d["render"]["device"] = "CPU"
     b2 = rb.classify_bottleneck(d, rb.estimate_memory(d), hw)
     assert not any(v.startswith("GPU memory") for v in b2["verdicts"])
+
+
+
+def test_vram_estimate_counts_instances_once_and_only_used_textures():
+    """The old estimate added every linked duplicate / instance and every loaded image — it called scenes 'over
+    VRAM' that render fine. Geometry must count once per distinct mesh and only textures the render uses."""
+    d = blend_data()
+    d["render"]["device"] = "GPU"
+    d["objects"][0]["modifiers"] = []
+    d["totals"].update({"tris_evaluated": 60_000_000, "tris_unique": 600_000, "render_instances": 100})
+    d["images"] = [
+        {"name": "used_8k.png", "width": 8192, "height": 8192, "channels": 4, "float": False, "users": 1,
+         "render_used": True, "memory_bytes": 0, "filepath": "", "packed": False, "exists": True, "source": "FILE"},
+        {"name": "brush_only_16k.png", "width": 16384, "height": 16384, "channels": 4, "float": False, "users": 1,
+         "render_used": False, "memory_bytes": 0, "filepath": "", "packed": False, "exists": True, "source": "FILE"},
+        {"name": "sky.exr", "width": 8192, "height": 4096, "channels": 4, "float": True, "depth": 64, "users": 1,
+         "render_used": True, "memory_bytes": 0, "filepath": "", "packed": False, "exists": True, "source": "FILE"}]
+    mem = rules_blender.estimate_memory(d)
+    assert mem["gpu"]["textures"] == 8192 * 8192 * 4 + 8192 * 4096 * 8         # half-float EXR = 8 bytes/pixel
+    assert mem["gpu"]["geometry"] < 0.1 * 1024 ** 3
+    F, b, _ = rules_blender.analyse(d, HW_SMALL)
+    assert b["vram_state"] == "fits" and not any(f.id in ("hw.vram", "tex.vram") for f in F)

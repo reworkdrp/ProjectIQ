@@ -1,24 +1,23 @@
-"""Live: CPU, RAM, GPU and VRAM of the PC and of each creative app, updated every second (free), plus recorded
-sessions with peaks and AI advice (Pro)."""
+"""Live sections of the Command Centre: what each creative app is using right now, session recordings with AI
+advice, and this workstation's hardware."""
 from __future__ import annotations
 
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QInputDialog, QMessageBox, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QInputDialog, QMessageBox, QProgressBar
 
-from ...core.licensing import get_license
-from ..nav import switch
-from ..paywall import require_pro
 from ..perf import hub, recordings
 from ..state import state
 from ..theme import APP_COLORS, C
-from ..viz import MetricCard, fmt_gb, pct
-from ..widgets import (Card, IconBadge, Pill, ago, button, card_header, clear_layout, hbox, label, page_scaffold,
-                       pro_tag, run_bg, vbox)
+from ..viz import fmt_gb, pct
+from ..widgets import Card, IconBadge, ago, button, card_header, clear_layout, hbox, label, run_bg, vbox
+
+APP_LABELS = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects": "After Effects",
+              "unreal": "Unreal Engine"}
 
 
-def _bar(value: float | None, color: str) -> QProgressBar:
+def _bar(value, color):
     b = QProgressBar()
     b.setRange(0, 100)
     b.setValue(int(value or 0))
@@ -29,122 +28,37 @@ def _bar(value: float | None, color: str) -> QProgressBar:
     return b
 
 
-class LivePage(QWidget):
+class AppsCard(Card):
+    """Every creative app: installed / running / what's open, and live CPU, RAM, GPU and VRAM while it runs."""
+
     def __init__(self):
-        super().__init__()
-        outer, body, right = page_scaffold("Live", "Your PC and your creative apps, right now — updated every second",
-                                           switch=switch("monitor"))
-        self.source = label("", "Faint")
-        right.layout().addWidget(self.source)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.addWidget(outer)
-        self.body = body
+        super().__init__(padding=18, spacing=10)
+        self.lay.addLayout(card_header("Creative apps", "What's installed, what's open, and what each app is using "
+                                                        "right now"))
+        self.box = vbox(spacing=10)
+        self.lay.addLayout(self.box)
+        self.lay.addStretch(1)
+        self.installed: dict = {}
+        self.open_projects: dict = {}
+        self._rows: dict = {}
+        self._sig = None
 
-        grid = QGridLayout()
-        grid.setSpacing(14)
-        self.cpu = MetricCard("CPU", "cpu", "#F5A524", 100)
-        self.ram = MetricCard("System memory (RAM)", "memory", "#8B6CFF")
-        self.gpu = MetricCard("GPU", "gpu", "#2EC4B6", 100)
-        self.vram = MetricCard("Graphics memory (VRAM)", "layers", "#E255C9")
-        for i, c in enumerate((self.cpu, self.ram, self.gpu, self.vram)):
-            grid.addWidget(c, 0, i)
-        body.addLayout(grid)
+    def set_static(self, apps: dict, snap: dict):
+        self.installed = apps
+        self.open_projects = {}
+        for it in snap.get("items", []):
+            self.open_projects.setdefault(it["app"], []).append(it)
+        self._sig = None
+        self.update_sample(hub().last)
 
-        self.warn = Card(padding=16, spacing=6)
-        body.addWidget(self.warn)
-
-        self.apps = Card(padding=18, spacing=10)
-        self.apps.lay.addLayout(card_header("Your creative apps", "What Blender, DaVinci Resolve and After Effects "
-                                                                  "are using right now"))
-        self.apps_box = vbox(spacing=8)
-        self.apps.lay.addLayout(self.apps_box)
-        body.addWidget(self.apps)
-
-        self.rec = Card(padding=18, spacing=10)
-        body.addWidget(self.rec)
-        self.hw_card = Card(padding=18, spacing=10)
-        self.hw_card.lay.addLayout(card_header("This workstation", "Used for hardware-aware analysis"))
-        self.hw_box = vbox(spacing=10)
-        self.hw_card.lay.addLayout(self.hw_box)
-        body.addWidget(self.hw_card)
-        body.addStretch(1)
-        self._hw()
-        self._rec_card()
-        hub().sample.connect(self._on_sample)
-        state.license_changed.connect(self._rec_card)
-
-    def on_show(self):
-        hub().start()
-        if hub().last is not None:
-            self._on_sample(hub().last)
-
-    # ------------------------------------------------------------------ live
-    def _on_sample(self, s):
-        if not self.isVisible():
-            return
-        h = list(hub().monitor.history)
-        self.cpu.set(pct(s.cpu), f"{len([a for a in s.apps])} creative app{'s' if len(s.apps) != 1 else ''} running",
-                     [x.cpu for x in h])
-        self.ram.set(fmt_gb(s.ram_used), f"of {fmt_gb(s.ram_total)}" if s.ram_total else "",
-                     [x.ram_used for x in h])
-        if s.ram_total:
-            self.ram.spark.max_value = s.ram_total
-        if s.gpu is None and s.vram_used is None:
-            self.gpu.set("—", "GPU numbers aren't available on this PC")
-            self.vram.set("—", "")
-        else:
-            self.gpu.set(pct(s.gpu), s.gpu_name or "", [x.gpu for x in h])
-            self.vram.set(fmt_gb(s.vram_used), f"of {fmt_gb(s.vram_total)}" if s.vram_total else "",
-                          [x.vram_used for x in h])
-            if s.vram_total:
-                self.vram.spark.max_value = s.vram_total
-        src = hub().gpu.source if hub().gpu else "none"
-        self.source.setText({"nvidia-smi": "GPU: NVIDIA driver", "windows": "GPU: Windows counters"}.get(src, ""))
-        # warnings (rebuilt only when they change)
-        ws = hub().monitor.warnings(s)
-        if ws != getattr(self, "_last_ws", None):
-            self._last_ws = ws
-            clear_layout(self.warn.lay)
-            if ws:
-                for lvl, text in ws:
-                    self.warn.lay.addLayout(hbox(IconBadge("alert", C[lvl], 28, 15), label(text, wrap=True),
-                                                 spacing=10))
-            else:
-                self.warn.lay.addLayout(hbox(IconBadge("good", C["good"], 28, 15),
-                                             label("Everything has headroom right now.", "Muted"), None, spacing=10))
-        # apps (rows rebuilt only when an app opens or closes; otherwise just the numbers move)
-        pids = tuple(a["pid"] for a in s.apps)
-        if pids != getattr(self, "_pids", None):
-            self._pids = pids
-            self._rows = {}
-            clear_layout(self.apps_box)
-            if not s.apps:
-                self.apps_box.addWidget(label("None of your creative apps are open. Open Blender, DaVinci Resolve or "
-                                              "After Effects and their usage shows up here.", "Muted", wrap=True))
-            for a in s.apps:
-                col = APP_COLORS.get(a["app"], C["accent"])
-                row = QGridLayout()
-                row.setHorizontalSpacing(14)
-                row.addWidget(IconBadge(a["app"], col, 30, 16), 0, 0, 2, 1)
-                row.addWidget(label(a["label"], "H3"), 0, 1)
-                row.addWidget(label(f"process {a['pid']}", "Faint"), 1, 1)
-                labels, bars = [], []
-                for i in range(4):
-                    lb, br = label("", "Muted"), _bar(0, col)
-                    row.addWidget(lb, 0, 2 + i)
-                    row.addWidget(br, 1, 2 + i)
-                    labels.append(lb)
-                    bars.append(br)
-                for c in range(2, 6):
-                    row.setColumnStretch(c, 1)
-                row.setColumnMinimumWidth(1, 150)
-                holder = Card(padding=12, spacing=0)
-                holder.lay.addLayout(row)
-                self.apps_box.addWidget(holder)
-                self._rows[a["pid"]] = (labels, bars)
-        for a in s.apps:
-            labels, bars = self._rows.get(a["pid"], ([], []))
+    def update_sample(self, s):
+        running = {a["app"]: a for a in s.apps} if s is not None else {}
+        sig = (tuple(sorted(running)), tuple(sorted(self.open_projects)), tuple(sorted(self.installed)))
+        if sig != self._sig:
+            self._sig = sig
+            self._build(running)
+        for app_id, a in running.items():
+            labels, bars = self._rows.get(app_id, ([], []))
             if not labels:
                 continue
             ram_pct = 100 * a["ram"] / s.ram_total if s.ram_total else 0
@@ -155,11 +69,117 @@ class LivePage(QWidget):
                                                                ("VRAM", fmt_gb(a.get("vram")), vram_pct))):
                 lb.setText(f"{name}  {txt}")
                 br.setValue(int(val or 0))
-        if hub().recording:
-            n = len(hub().recording["samples"])
-            self.rec_status.setText(f"Recording “{hub().recording['name']}” · {n // 60}m {n % 60:02d}s")
 
-    def _hw(self):
+    def _build(self, running: dict):
+        clear_layout(self.box)
+        self._rows = {}
+        for app_id, lab in APP_LABELS.items():
+            info = self.installed.get(app_id, {})
+            col = APP_COLORS.get(app_id, C["accent"])
+            its = self.open_projects.get(app_id, [])
+            if app_id in running or its:
+                status = ("Open: " + ", ".join(i["name"] for i in its[:2])) if its else "Running"
+            elif info.get("installed"):
+                status = f"Installed{' · ' + str(info.get('version')) if info.get('version') else ''}"
+            else:
+                status = "Not found on this PC"
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(14)
+            grid.setVerticalSpacing(4)
+            grid.addWidget(IconBadge(app_id, col, 32, 16), 0, 0, 2, 1)
+            grid.addWidget(label(lab, "H3"), 0, 1)
+            grid.addWidget(label(status, "Faint"), 1, 1)
+            grid.setColumnMinimumWidth(1, 190)
+            if app_id in running:
+                labels, bars = [], []
+                for i in range(4):
+                    lb, br = label("", "Muted"), _bar(0, col)
+                    grid.addWidget(lb, 0, 2 + i)
+                    grid.addWidget(br, 1, 2 + i)
+                    grid.setColumnStretch(2 + i, 1)
+                    labels.append(lb)
+                    bars.append(br)
+                self._rows[app_id] = (labels, bars)
+            else:
+                grid.setColumnStretch(2, 1)
+                grid.addWidget(label("Idle" if info.get("installed") else "Not installed", "Faint"), 0, 3, 2, 1,
+                               Qt.AlignRight | Qt.AlignVCenter)
+            self.box.addLayout(grid)
+
+
+class RecordingsCard(Card):
+    """Record a work or render session; keeps peaks and averages, and the AI explains what held the PC back."""
+
+    def __init__(self):
+        super().__init__(padding=18, spacing=10)
+        self.status = label("", "Muted")
+        self.rebuild()
+        hub().sample.connect(self._tick)
+
+    def rebuild(self):
+        clear_layout(self.lay)
+        self.lay.addLayout(card_header("Session recordings", "Record a work or render session — peaks, averages and "
+                                                             "free AI advice on what's holding your PC back"))
+        self.status = label("", "Muted")
+        rec = hub().recording is not None
+        self.lay.addLayout(hbox(button("Stop & save" if rec else "Start recording", "Primary", "stop" if rec else "play",
+                                       on_click=self._toggle), self.status, None, spacing=10))
+        recs = recordings(6)
+        if not recs:
+            self.lay.addWidget(label("No recordings yet. Start one, then work or render as usual.", "Faint"))
+        for r in recs:
+            pk = r["peaks"]
+            dur = int(r["seconds"])
+            line = (f"{ago(r['started'])} · {dur // 60}m {dur % 60:02d}s · peak CPU {pct(pk.get('cpu'))} · RAM "
+                    f"{fmt_gb(pk.get('ram'))} · GPU {pct(pk.get('gpu'))} · VRAM {fmt_gb(pk.get('vram'))}")
+            self.lay.addLayout(hbox(vbox(label(r["name"], "H3"), label(line, "Faint"), spacing=2), None,
+                                    button("AI advice", "Ghost", "sparkle",
+                                           on_click=lambda _=False, rr=r: self._advice(rr)), spacing=10))
+
+    def _tick(self, _s):
+        try:
+            if hub().recording and self.isVisible():
+                n = len(hub().recording["samples"])
+                self.status.setText(f"Recording “{hub().recording['name']}” · {n // 60}m {n % 60:02d}s")
+        except RuntimeError:
+            pass
+
+    def _toggle(self):
+        if hub().recording is not None:
+            rid = hub().stop_recording()
+            self.rebuild()
+            if rid:
+                state.toast.emit("Session saved.", "good")
+            return
+        name, ok = QInputDialog.getText(self, "Record a session", "Name this session:",
+                                        text=time.strftime("Session %d %b %H:%M"))
+        if not ok:
+            return
+        hub().start_recording(name.strip() or "Session")
+        self.rebuild()
+
+    def _advice(self, rec: dict):
+        from ...core import ai
+        dlg = QMessageBox(self)
+        dlg.setTextFormat(Qt.MarkdownText)
+        dlg.setWindowTitle("AI advice")
+        dlg.setText("Thinking…")
+        dlg.setStandardButtons(QMessageBox.Close)
+        dlg.show()
+        from ..ai_ui import run_ai
+        run_ai(self, lambda: ai.perf_advice(rec), dlg.setText, dlg.setText)
+
+
+class WorkstationCard(Card):
+    def __init__(self):
+        super().__init__(padding=18, spacing=10)
+        self.lay.addLayout(card_header("This workstation", "Used for hardware-aware analysis"))
+        self.hw_box = vbox(spacing=10)
+        self.lay.addLayout(self.hw_box)
+        self.lay.addStretch(1)
+        self._load()
+
+    def _load(self):
         from ...core.analysis import hardware
         from ...core.hardware import primary_gpu
         from .dashboard import _elide, _storage_rows
@@ -179,65 +199,3 @@ class LivePage(QWidget):
                                            vbox(label(_elide(title, 48), "H3"), label(sub, "Faint"), spacing=1),
                                            None, spacing=10))
         run_bg(lambda progress, cancel: hardware()[0], show)
-
-    # ------------------------------------------------------------------ Pro: recordings
-    def _rec_card(self):
-        clear_layout(self.rec.lay)
-        pro = get_license().has("monitor_pro")
-        head = card_header("Session recordings", "Record a work or render session: peaks, averages and AI advice "
-                                                 "on what's holding your PC back")
-        head.addWidget(pro_tag())
-        self.rec.lay.addLayout(head)
-        self.rec_status = label("", "Muted")
-        recording = hub().recording is not None
-        start = button("Stop & save" if recording else ("Start recording" if pro else "🔒 Start recording"),
-                       "Primary" if pro else None, "stop" if recording else "play", on_click=self._toggle_rec)
-        self.rec.lay.addLayout(hbox(start, self.rec_status, None, spacing=10))
-        if not pro:
-            self.rec.lay.addWidget(label("Pro keeps every session with its peaks, so you can see what a render or a "
-                                         "heavy scene really needs — and the AI explains it.", "Faint", wrap=True))
-            return
-        recs = recordings(8)
-        if not recs:
-            self.rec.lay.addWidget(label("No recordings yet.", "Faint"))
-        for r in recs:
-            pk = r["peaks"]
-            line = (f"Peak CPU {pct(pk.get('cpu'))} · RAM {fmt_gb(pk.get('ram'))} · GPU {pct(pk.get('gpu'))} · "
-                    f"VRAM {fmt_gb(pk.get('vram'))}")
-            dur = int(r["seconds"])
-            row = hbox(vbox(label(r["name"], "H3"), label(f"{ago(r['started'])} · {dur // 60}m {dur % 60:02d}s · {line}",
-                                                          "Faint"), spacing=2), None,
-                       button("AI advice", "Ghost", "sparkle", on_click=lambda _=False, rr=r: self._advice(rr)),
-                       spacing=10)
-            self.rec.lay.addLayout(row)
-
-    def _toggle_rec(self):
-        if hub().recording is not None:
-            rid = hub().stop_recording()
-            self._rec_card()
-            if rid:
-                state.toast.emit("Session saved.", "good")
-            return
-        if not require_pro("monitor_pro", self):
-            return
-        name, ok = QInputDialog.getText(self, "Record a session", "Name this session:",
-                                        text=time.strftime("Session %d %b %H:%M"))
-        if not ok:
-            return
-        hub().start_recording(name.strip() or "Session")
-        self._rec_card()
-
-    def _advice(self, rec: dict):
-        if not require_pro("monitor_pro", self):
-            return
-        from ...core import ai
-
-        def job(progress=None, cancel=None):
-            return ai.perf_advice(rec)
-        dlg = QMessageBox(self)
-        dlg.setTextFormat(Qt.MarkdownText)
-        dlg.setWindowTitle("AI advice")
-        dlg.setText("Thinking…")
-        dlg.setStandardButtons(QMessageBox.Close)
-        dlg.show()
-        run_bg(job, lambda txt: dlg.setText(txt), lambda msg: dlg.setText(msg))

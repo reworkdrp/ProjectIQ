@@ -58,10 +58,8 @@ class PerfHub(QObject):
             self.recording["samples"].append(s)
         self.sample.emit(s)
 
-    # ------------------------------------------------------------------ Pro recordings
+    # ------------------------------------------------------------------ recordings (free)
     def start_recording(self, name: str):
-        from ..core.licensing import require
-        require("monitor_pro")
         self.recording = {"name": name, "started": time.time(), "samples": []}
         self.start()
 

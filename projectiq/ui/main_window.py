@@ -20,8 +20,9 @@ from .nav import NAV, NAV_PARENT, PRO_NAV  # noqa: E402  (6 free tabs, 4 Pro tab
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, app_icon: QIcon | None = None):
+    def __init__(self, app_icon: QIcon | None = None, takeover: "MainWindow | None" = None):
         super().__init__()
+        self._icon = app_icon
         self.setWindowTitle("ProjectIQ")
         if app_icon:
             self.setWindowIcon(app_icon)
@@ -50,7 +51,6 @@ class MainWindow(QMainWindow):
         from .pages.nodes import NodesPage
         from .pages.colour import ColourPage
         from .pages.command_centre import CommandCentrePage
-        from .pages.live import LivePage
         from .pages.pack import PackPage
         from .pages.palettes import PalettesPage
         from .pages.renders import RenderQueuePage
@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
             # free tabs
             "dashboard": CommandCentrePage(), "insights": InsightsPage(),
             "analyse": AnalysePage(),
-            "monitor": LivePage(), "activity": ActivityPage(),
+            "activity": ActivityPage(),
             "fix": FixPage(), "renders": RenderQueuePage(), "pack": PackPage(),
             "enhance": SceneEnhancePage(), "recommend": EnhancePage(), "palettes": PalettesPage(),
             "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
@@ -73,11 +73,13 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(p)
 
         state.navigate.connect(self.go)
-        state.open_report.connect(lambda _: self.go("analyse"))
-        state.open_fix.connect(lambda _: self.go("fix"))
-        state.open_enhance.connect(lambda _: self.go("recommend"))
-        state.analyse_path.connect(lambda _: self.go("analyse"))
-        state.toast.connect(lambda t, k: get_db().get_setting("notifications.toasts", True) and Toast(self.centralWidget(), t, k))
+        # bound methods only on the global signals: when the window is rebuilt (theme switch) the old one's
+        # connections disappear with it
+        state.open_report.connect(self._go_analyse)
+        state.open_fix.connect(self._go_fix)
+        state.open_enhance.connect(self._go_recommend)
+        state.analyse_path.connect(self._go_analyse)
+        state.toast.connect(self._toast)
         state.license_changed.connect(self._update_plan)
         state.notify.connect(self._notify)
         state.settings_changed.connect(self._apply_effects)
@@ -100,10 +102,18 @@ class MainWindow(QMainWindow):
             self.tray.show()
             QApplication.instance().setQuitOnLastWindowClosed(False)
 
-        # live project timers and statistic pop-ups
+        # live project timers and statistic pop-ups (a rebuilt window keeps the running timers)
         from .notify import ActivityMonitor, NotificationStack
         self.popups = NotificationStack(root)
-        self.activity = ActivityMonitor(self)
+        if takeover is not None:
+            self.activity = takeover.activity
+            try:
+                self.activity.notice.disconnect(takeover._on_notice)
+            except (RuntimeError, TypeError):
+                pass
+            self.activity.setParent(self)
+        else:
+            self.activity = ActivityMonitor(self)
         self.activity.notice.connect(self._on_notice)
         state.activity_changed.connect(self._update_bell)
         # radial toolbar over Blender / Resolve / After Effects (not during automated tests)
@@ -116,8 +126,9 @@ class MainWindow(QMainWindow):
         self._store_timer.timeout.connect(self._refresh_purchase)
         self._store_timer.start()
         QTimer.singleShot(5000, self._refresh_purchase)
-        state.settings_changed.connect(self.activity.apply_settings)
-        QApplication.instance().aboutToQuit.connect(self.activity.stop)
+        if takeover is None:
+            state.settings_changed.connect(self.activity.apply_settings)
+            QApplication.instance().aboutToQuit.connect(self.activity.stop)
         self._update_bell()
 
         for i, (key, *_r) in enumerate(NAV):
@@ -311,9 +322,22 @@ class MainWindow(QMainWindow):
                                  "free": "Free plan"}[plan])
         self.plan_sub.setText({"owner": "Everything unlocked", "pro": "All features unlocked",
                                "trial": f"{lic.trial_days_left()} days left",
-                               "free": "Get Pro · from $2.99/mo"}[plan])
+                               "free": "Get Pro · from $12/mo"}[plan])
 
     # ------------------------------------------------------------------ navigation
+    def _go_analyse(self, *_):
+        self.go("analyse")
+
+    def _go_fix(self, *_):
+        self.go("fix")
+
+    def _go_recommend(self, *_):
+        self.go("recommend")
+
+    def _toast(self, text, kind):
+        if get_db().get_setting("notifications.toasts", True):
+            Toast(self.centralWidget(), text, kind)
+
     def go(self, key: str, animate: bool = True):
         page = self.pages.get(key)
         if page is None:
@@ -322,7 +346,7 @@ class MainWindow(QMainWindow):
         btn.setChecked(True)
         self._move_indicator(btn, animate)
         from .perf import hub
-        if key in ("dashboard", "monitor"):
+        if key == "dashboard":
             hub().start()
         else:
             hub().stop()                  # the live feed only runs while something shows it
@@ -403,7 +427,7 @@ class MainWindow(QMainWindow):
             self.go("colour")
             self.pages["colour"]._from_resolve()
         elif key == "monitor":
-            self.go("monitor")
+            self.go("dashboard")
         elif key == "doctor":
             self.go("doctor")
         elif key == "ask":
@@ -415,22 +439,17 @@ class MainWindow(QMainWindow):
         return next((k for k, p in self.pages.items() if p is cur), "dashboard")
 
     def switch_theme(self, choice: str) -> bool:
-        """Save light / dark / system and reopen ProjectIQ in it, on the same page (takes a second or two)."""
+        """Light / dark / system, applied instantly: the window is rebuilt in place in the new look, on the same
+        page, at the same size — no restart. Timers keep running; a task in progress finishes in the background."""
         from . import theme as _theme
-        from .widgets import busy
         choice = _theme.choice_name(choice)
         db = get_db()
-        if _theme.resolve(choice) == _theme.MODE:
-            db.set_setting("appearance.mode", choice)
-            return False  # already looks like that: nothing to reopen
-        if busy() and QMessageBox.question(
-                self, "Switch appearance",
-                "ProjectIQ reopens to switch the look, which stops the task that's running now.\n\nSwitch now?") \
-                != QMessageBox.Yes:
-            return False
         db.set_setting("appearance.mode", choice)
-        from .app import restart_app
-        return restart_app(self, self.current_key())
+        if _theme.resolve(choice) == _theme.MODE:
+            return False
+        from .app import rebuild_window
+        rebuild_window(self, _theme.resolve(choice))
+        return True
 
     def _move_indicator(self, btn, animate=True):
         ind = getattr(self, "nav_indicator", None)
@@ -558,7 +577,7 @@ class MainWindow(QMainWindow):
             from .perf import hub
             if self.isMinimized():
                 hub().stop()
-            elif self.current_key() in ("dashboard", "monitor"):
+            elif self.current_key() == "dashboard":
                 hub().start()
         super().changeEvent(e)
 
@@ -569,7 +588,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, e):
         super().showEvent(e)
-        if hasattr(self, "stack") and self.current_key() in ("dashboard", "monitor"):
+        if hasattr(self, "stack") and self.current_key() == "dashboard":
             from .perf import hub
             hub().start()
 

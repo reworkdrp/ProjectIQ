@@ -1,4 +1,4 @@
-"""Tabs and sub-pages: 6 free tabs and 4 Pro tabs. Every feature lives inside one of them; related pages are
+"""Tabs and sub-pages: 5 free tabs and 4 Pro tabs. Every feature lives inside one of them; related pages are
 reached with the switch under the page title, and the parent tab stays highlighted in the sidebar."""
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from __future__ import annotations
 NAV = [
     ("dashboard", "Command Centre", "dashboard"),
     ("analyse", "Analyse", "analyse"),
-    ("monitor", "Live", "pulse"),
     ("fix", "Fix & Render", "fix"),
     ("enhance", "Enhance", "enhance"),
     ("library", "Library", "library"),
@@ -20,8 +19,7 @@ PRO_NAV = [
 ]
 # sub-pages under each tab: (key, label)
 GROUPS = {
-    "dashboard": [("dashboard", "Overview"), ("insights", "Insights")],
-    "monitor": [("monitor", "Live monitor"), ("activity", "Activity")],
+    "dashboard": [("dashboard", "Overview"), ("insights", "Insights"), ("activity", "Activity")],
     "fix": [("fix", "Fix"), ("renders", "Render queue"), ("pack", "Pack & share")],
     "enhance": [("enhance", "Scene Enhance"), ("recommend", "Recommendations"), ("palettes", "Palettes")],
     "library": [("library", "Assets"), ("nodes", "Presets & Nodes"), ("versions", "Versions")],

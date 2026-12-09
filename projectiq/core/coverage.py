@@ -108,9 +108,26 @@ def ae_coverage(d: dict) -> dict:
     return {"method": method, "inspected": inspected, "estimated": estimated, "unavailable": unavailable}
 
 
+def unreal_coverage(d: dict) -> dict:
+    return {"method": "Project folder read directly (the .uproject, Config/*.ini, Content, Plugins, cache folders "
+                      "and the newest editor log) without starting Unreal Engine.",
+            "inspected": ["Engine version, C++ modules and enabled plugins",
+                          "Rendering settings: Lumen, hardware ray tracing, Virtual Shadow Maps, Nanite, "
+                          "anti-aliasing, texture streaming pool",
+                          "Content: asset and map counts, sizes per folder, very large assets, raw source files",
+                          "Level Sequences and Movie Render Queue presets (from asset headers)",
+                          "Regenerable caches: DerivedDataCache, Intermediate, Saved",
+                          "Problems the editor wrote to its latest log (memory, streaming pool, missing assets)"],
+            "estimated": ["Which asset class a .uasset is, read from its header names",
+                          "The bottleneck assessment"],
+            "unavailable": ["Per-level actor and triangle counts: these need the editor running",
+                            "Settings changed only in the editor session and not yet saved to Config"]}
+
+
 def coverage(app: str, d: dict) -> dict:
     try:
-        fn = {"blender": blender_coverage, "resolve": resolve_coverage, "aftereffects": ae_coverage}[app]
+        fn = {"blender": blender_coverage, "resolve": resolve_coverage, "aftereffects": ae_coverage,
+              "unreal": unreal_coverage}[app]
         return fn(d or {})
     except Exception:
         return {"method": "", "inspected": [], "estimated": [], "unavailable": []}

@@ -72,6 +72,139 @@ def mesh_signature(me):
         return None
 
 
+def _tris_of(me):
+    import array
+    n = len(me.polygons)
+    if not n:
+        return 0
+    lt = array.array("i", [0]) * n
+    me.polygons.foreach_get("loop_total", lt)
+    return sum(lt) - 2 * n
+
+
+def render_visible(view_layer):
+    """Objects a final render actually includes: their collection isn't excluded from the view layer, no
+    collection above them is disabled for rendering, and the object itself isn't disabled for rendering."""
+    out = set()
+
+    def walk(lc, hidden):
+        if lc.exclude:
+            return
+        hidden = hidden or lc.collection.hide_render
+        if not hidden:
+            for o in lc.collection.objects:
+                if not o.hide_render:
+                    out.add(o.name)
+        for ch in lc.children:
+            walk(ch, hidden)
+    walk(view_layer.layer_collection, False)
+    return out
+
+
+def render_factor(obj):
+    """How many times more triangles the RENDER makes than the viewport: subdivision / multires render levels
+    above the viewport levels multiply faces by 4 per level."""
+    f = 1
+    for m in obj.modifiers:
+        if m.type in ("SUBSURF", "MULTIRES") and m.show_render:
+            vp = m.levels if m.show_viewport else 0
+            f *= 4 ** max(0, m.render_levels - vp)
+    return f
+
+
+def instanced_geometry(depsgraph, counted, cap=2_000_000):
+    """Triangles of geometry that only reaches the render through instancing (collection instances, particles,
+    Geometry Nodes) — each distinct source ONCE, however many copies there are."""
+    seen, tris, inst = set(counted), 0, 0
+    for i, oi in enumerate(depsgraph.object_instances):
+        if i >= cap:
+            break
+        if not oi.is_instance:
+            continue
+        inst += 1
+        ob = oi.object
+        if ob is None or ob.type != "MESH":
+            continue
+        key = ob.original.name
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            tris += _tris_of(ob.data) * render_factor(ob.original)
+        except Exception:
+            pass
+    return tris, inst
+
+
+def _live_nodes(tree):
+    """Shader nodes the render actually compiles: those feeding the active output through unmuted links
+    (Cycles/EEVEE drop everything else, so an unconnected image node loads nothing). Geometry Nodes trees: all."""
+    if tree.bl_idname != "ShaderNodeTree":
+        return list(tree.nodes)
+    outs = [n for n in tree.nodes if n.bl_idname in ("ShaderNodeOutputMaterial", "ShaderNodeOutputWorld",
+                                                      "ShaderNodeOutputLight", "NodeGroupOutput")
+            and getattr(n, "is_active_output", True)]
+    if not outs:
+        return []
+    feeds = {}
+    for l in tree.links:
+        if not getattr(l, "is_muted", False) and l.is_valid:
+            feeds.setdefault(l.to_node.as_pointer(), []).append(l.from_node)
+    live, stack = {}, list(outs)
+    while stack:                                 # walk upstream (muted nodes pass their input through: keep going)
+        n = stack.pop()
+        if n.as_pointer() in live:
+            continue
+        live[n.as_pointer()] = n
+        stack.extend(feeds.get(n.as_pointer(), []))
+    return list(live.values())
+
+
+def render_images(scene, visible):
+    """Names of images a render can actually read: image nodes inside the node trees of materials on rendered
+    objects and of the world (node groups followed), plus images used by modifier textures."""
+    names, trees, done = set(), [], set()
+    if scene.world and scene.world.node_tree:
+        trees.append(scene.world.node_tree)
+    for o in scene.objects:
+        if o.name not in visible:
+            continue
+        for slot in getattr(o, "material_slots", []):
+            if slot.material and slot.material.use_nodes and slot.material.node_tree:
+                trees.append(slot.material.node_tree)
+        for m in getattr(o, "modifiers", []):
+            tex = getattr(m, "texture", None)
+            if tex is not None and getattr(tex, "image", None) is not None:
+                names.add(tex.image.name)
+            ng = getattr(m, "node_group", None)
+            if ng is not None:
+                trees.append(ng)
+        if getattr(o, "instance_type", "") == "COLLECTION" and o.instance_collection:
+            for io in o.instance_collection.all_objects:
+                for slot in getattr(io, "material_slots", []):
+                    if slot.material and slot.material.node_tree:
+                        trees.append(slot.material.node_tree)
+    while trees:
+        t = trees.pop()
+        if t.as_pointer() in done:
+            continue
+        done.add(t.as_pointer())
+        for n in _live_nodes(t):
+            img = getattr(n, "image", None)
+            if img is not None and isinstance(img, bpy.types.Image):
+                names.add(img.name)
+            sub = getattr(n, "node_tree", None)
+            if sub is not None:
+                trees.append(sub)
+            for inp in n.inputs:                  # Geometry Nodes: images and materials passed as socket values
+                v = getattr(inp, "default_value", None)
+                if isinstance(v, bpy.types.Image):
+                    names.add(v.name)
+                elif isinstance(v, bpy.types.Material) and v.node_tree:
+                    trees.append(v.node_tree)
+    return names
+
+
 def count_instances(depsgraph, cap=5_000_000):
     """Instances generated at render time (collection instances, particles, Geometry Nodes)."""
     n = 0
@@ -89,15 +222,20 @@ def analyse():
     r = scene.render
     data = {"file": bpy.data.filepath, "blender_version": bpy.app.version_string,
             "scene": scene.name, "scenes": len(bpy.data.scenes)}
+    try:
+        visible = render_visible(bpy.context.view_layer)
+    except Exception:
+        visible = {o.name for o in scene.objects if not o.hide_render}
 
     # ---------------- objects & geometry ----------------
     objects = []
     type_counts = {}
     mesh_users = {}
     total_tris = total_tris_eval = total_verts_eval = 0
+    unique_tris, unique_names = {}, set()
     for obj in scene.objects:
         type_counts[obj.type] = type_counts.get(obj.type, 0) + 1
-        entry = {"name": obj.name, "type": obj.type, "visible_render": not obj.hide_render,
+        entry = {"name": obj.name, "type": obj.type, "visible_render": obj.name in visible,
                  "modifiers": [], "instancer": obj.instance_type}
         for m in obj.modifiers:
             mod = {"name": m.name, "type": m.type, "show_viewport": m.show_viewport,
@@ -125,7 +263,12 @@ def analyse():
             entry["base"] = base
             entry["evaluated"] = ev
             mesh_users.setdefault(obj.data.name, []).append(obj.name)
-            if not obj.hide_render:
+            if obj.name in visible:
+                has_mods = any(m.show_render for m in obj.modifiers)
+                ukey = obj.name if has_mods else "mesh:" + obj.data.name
+                if ukey not in unique_tris:
+                    unique_tris[ukey] = ev["tris"] * render_factor(obj)
+                    unique_names.add(obj.name)
                 total_tris += base["tris"]
                 total_tris_eval += ev["tris"]
                 total_verts_eval += ev["verts"]
@@ -143,14 +286,14 @@ def analyse():
 
     # Duplicate geometry: separate mesh data-blocks that are EXACT copies (positions, topology, UVs,
     # materials). Only these can be safely linked without changing the look.
-    sig = {}
-    for me in bpy.data.meshes:
-        if me.users == 0 or not me.polygons or me.shape_keys is not None or me.library is not None:
-            continue
-        key = mesh_signature(me)
-        if key:
-            sig.setdefault(key, []).append(me.name)
-    duplicate_meshes = [names for names in sig.values() if len(names) > 1]
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import piq_dedupe
+        dup_all = piq_dedupe.summary(piq_dedupe.find_all())
+    except Exception:
+        dup_all = {"images": [], "node_groups": [], "materials": [], "meshes": []}
+    duplicate_meshes = dup_all.get("meshes", [])
+    data["duplicates"] = dup_all
 
     data["objects"] = objects
     data["object_types"] = type_counts
@@ -162,6 +305,13 @@ def analyse():
         "instanced_meshes": sum(1 for u in mesh_users.values() if len(u) > 1),
         "instances": _safe(lambda: count_instances(depsgraph), 0),
     }
+    data["totals"]["tris_unique"] = sum(unique_tris.values())
+    try:
+        it, ni = instanced_geometry(depsgraph, unique_names)
+        data["totals"]["tris_unique"] += it
+        data["totals"]["render_instances"] = ni
+    except Exception:
+        pass
     data["duplicate_meshes"] = duplicate_meshes[:50]
 
     # ---------------- materials ----------------
@@ -200,6 +350,10 @@ def analyse():
     data["materials"] = materials
 
     # ---------------- images / textures ----------------
+    try:
+        render_imgs = render_images(scene, visible)
+    except Exception:
+        render_imgs = {i.name for i in bpy.data.images if i.users}
     images = []
     for img in bpy.data.images:
         if img.type not in ("IMAGE",) and img.source != "FILE":
@@ -207,10 +361,12 @@ def analyse():
         w, h = (img.size[0], img.size[1]) if img.size else (0, 0)
         channels = _safe(lambda: img.channels, 4) or 4
         is_float = bool(_safe(lambda: img.is_float, False))
+        depth = _safe(lambda: img.depth, 0) or 0              # bits per pixel as stored in the file
         mem = w * h * channels * (4 if is_float else 1)
         fp = bpy.path.abspath(img.filepath) if img.filepath else ""
         images.append({
-            "name": img.name, "width": w, "height": h, "channels": channels, "float": is_float,
+            "name": img.name, "width": w, "height": h, "channels": channels, "float": is_float, "depth": depth,
+            "render_used": img.name in render_imgs,
             "memory_bytes": mem, "filepath": fp, "packed": img.packed_file is not None,
             "exists": bool(img.packed_file) or (os.path.exists(fp) if fp else False),
             "users": img.users, "source": img.source,
@@ -259,6 +415,7 @@ def analyse():
             "light_tree": _safe(lambda: c.use_light_tree),
             "persistent_data": _safe(lambda: r.use_persistent_data, False),
             "tile_size": _safe(lambda: c.tile_size),
+            "use_auto_tile": _safe(lambda: c.use_auto_tile, True),
         })
     elif r.engine.startswith("BLENDER_EEVEE"):
         e = scene.eevee
@@ -279,15 +436,28 @@ def analyse():
     data["render"] = rs
 
     # ---------------- cameras ----------------
+    # Every camera the render can use: objects in the scene, the scene's active camera even when it lives outside
+    # the scene's collections, and cameras switched in by timeline markers.
+    marker_cams = {m.camera.name for m in scene.timeline_markers if getattr(m, "camera", None)}
+    found = [o for o in scene.objects if o.type == "CAMERA"]
+    if scene.camera is not None and scene.camera.type == "CAMERA" and scene.camera not in found:
+        found.insert(0, scene.camera)
+    for m in scene.timeline_markers:
+        c = getattr(m, "camera", None)
+        if c is not None and c.type == "CAMERA" and c not in found:
+            found.append(c)
     cams = []
-    for obj in scene.objects:
-        if obj.type == "CAMERA":
-            cd = obj.data
-            cams.append({"name": obj.name, "lens": cd.lens, "dof": cd.dof.use_dof,
-                         "fstop": cd.dof.aperture_fstop, "sensor": cd.sensor_width,
-                         "active": scene.camera == obj,
-                         "location": list(obj.location), "rotation": list(obj.rotation_euler)})
+    for obj in found:
+        cd = obj.data
+        cams.append({"name": obj.name, "lens": _safe(lambda: cd.lens, 50), "dof": _safe(lambda: cd.dof.use_dof, False),
+                     "fstop": _safe(lambda: cd.dof.aperture_fstop, 2.8), "sensor": _safe(lambda: cd.sensor_width, 36),
+                     "type": _safe(lambda: cd.type, "PERSP"),
+                     "active": scene.camera is not None and scene.camera.name == obj.name,
+                     "marker": obj.name in marker_cams,
+                     "location": list(obj.matrix_world.translation), "rotation": list(obj.rotation_euler)})
     data["cameras"] = cams
+    data["active_camera"] = scene.camera.name if scene.camera is not None else None
+    data["scene_cameras"] = {sc.name: (sc.camera.name if sc.camera else None) for sc in bpy.data.scenes}
 
     # ---------------- external dependencies ----------------
     deps = []

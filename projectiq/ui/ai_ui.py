@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QPlainTextEdit, QTextBrowser, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLineEdit, QPlainTextEdit, QTextBrowser,
+                               QVBoxLayout, QWidget)
 
 from ..core import ai
 from ..core.db import get_db
 from .state import state
 from .theme import C
-from .widgets import IconLabel, button, hbox, label
+from .widgets import IconLabel, button, hbox, label, run_bg
 
 
 def ask_consent(parent: QWidget, what: str, preview: str) -> bool:
@@ -25,8 +25,10 @@ def ask_consent(parent: QWidget, what: str, preview: str) -> bool:
     v.setContentsMargins(22, 20, 22, 18)
     v.setSpacing(10)
     v.addWidget(label("Send this to the AI?", "H2"))
-    v.addWidget(label(f"{what} The data below will be sent to {prov.label} (model {prov.model}) using your own API "
-                      "key. Nothing else from your PC is sent.", "Muted", wrap=True))
+    via = ("ProjectIQ AI (Claude, through ProjectIQ's service)" if prov.key_name == "relay"
+           else f"{prov.label} (model {prov.model}) using your connected key")
+    v.addWidget(label(f"{what} The data below will be sent to {via}. Nothing else from your PC is sent.",
+                      "Muted", wrap=True))
     box = QPlainTextEdit(preview)
     box.setReadOnly(True)
     v.addWidget(box, 1)
@@ -50,11 +52,11 @@ def provider_status() -> QWidget:
     prov = ai.provider()
     w = QWidget()
     if prov.available():
-        l = hbox(IconLabel("good", C["good"], 14), label(f"AI: {prov.label} · {prov.model} · your own key", "Faint"),
-                 None, spacing=6)
+        txt = "AI: ProjectIQ AI" if prov.key_name == "relay" else f"AI: {prov.label} · {prov.model}"
+        l = hbox(IconLabel("good", C["good"], 14), label(txt, "Faint"), None, spacing=6)
     else:
         l = hbox(IconLabel("info", C["warning"], 14), label(prov.unavailable_reason(), "Faint", wrap=True), None,
-                 button("Set up AI", "Ghost", "settings", on_click=open_ai_settings), spacing=6)
+                 button("Connect AI", "Ghost", "sparkle", on_click=lambda: connect_ai(w)), spacing=6)
     w.setLayout(l)
     return w
 
@@ -77,3 +79,78 @@ def answer_view(markdown: str = "", min_height: int = 300) -> QTextBrowser:
         tb.setMarkdown(markdown)
     tb.setTextInteractionFlags(Qt.TextBrowserInteraction)
     return tb
+
+
+def connect_ai(parent: QWidget | None) -> bool:
+    """One-time box: paste a Claude (or OpenAI) key, it's tested, encrypted and never asked for again."""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Connect AI")
+    dlg.setMinimumWidth(520)
+    v = QVBoxLayout(dlg)
+    v.setContentsMargins(22, 20, 22, 18)
+    v.setSpacing(10)
+    v.addWidget(label("Connect AI — once", "H2"))
+    v.addWidget(label("Paste your Claude key from <a href='https://console.anthropic.com/settings/keys'>"
+                      "console.anthropic.com</a> (it starts with <b>sk-ant-</b>). An OpenAI key (sk-…) works too. "
+                      "It's tested, stored encrypted on this PC, and you won't be asked again.", "Muted", wrap=True))
+    v.itemAt(v.count() - 1).widget().setOpenExternalLinks(True)
+    field = QLineEdit()
+    field.setPlaceholderText("sk-ant-…")
+    field.setEchoMode(QLineEdit.Password)
+    v.addWidget(field)
+    msg = label("", "Faint", wrap=True)
+    v.addWidget(msg)
+    bb = QDialogButtonBox()
+    ok_btn = bb.addButton("Connect", QDialogButtonBox.AcceptRole)
+    ok_btn.setObjectName("Primary")
+    bb.addButton("Cancel", QDialogButtonBox.RejectRole)
+    bb.rejected.connect(dlg.reject)
+    v.addWidget(bb)
+
+    def go():
+        key = field.text().strip()
+        if not key.startswith("sk-"):
+            msg.setText("That doesn't look like an AI key — it should start with sk-ant- (Claude) or sk-.")
+            return
+        ok_btn.setEnabled(False)
+        msg.setText("Checking the key…")
+
+        def done(name):
+            state.toast.emit(f"AI connected ({name})", "good")
+            dlg.accept()
+
+        def fail(err):
+            ok_btn.setEnabled(True)
+            msg.setText(f"That key didn't work: {err}")
+        run_bg(lambda progress=None, cancel=None: ai.connect(key), done, fail)
+
+    bb.accepted.connect(go)
+    return dlg.exec() == QDialog.Accepted
+
+
+def ensure_ai(parent: QWidget | None) -> bool:
+    """True when AI is ready; otherwise shows the one-time Connect AI box."""
+    return ai.provider().available() or connect_ai(parent)
+
+
+def _not_connected(err: str) -> bool:
+    return "Connect AI" in err or "isn't available in this copy" in err
+
+
+def run_ai(parent: QWidget, fn, on_ok, on_err) -> None:
+    """Runs an AI call in the background. If AI isn't connected yet, offers the one-time Connect AI box and retries
+    instead of showing an error."""
+    prov = ai.provider()
+    if not prov.available():
+        if connect_ai(parent):
+            run_ai(parent, fn, on_ok, on_err)
+        else:
+            on_err(prov.unavailable_reason())
+        return
+
+    def fail(err: str):
+        if _not_connected(err) and connect_ai(parent):
+            run_ai(parent, fn, on_ok, on_err)
+        else:
+            on_err(err)
+    run_bg(lambda progress=None, cancel=None: fn(), on_ok, fail)

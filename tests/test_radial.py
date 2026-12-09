@@ -43,7 +43,7 @@ def test_radial_actions_route_to_pages(app, tmp_path, monkeypatch):
     w.radial_action("blender", "enhance")
     assert w.current_key() == "enhance" and w.pages["enhance"].path.text() == str(blend)
     w.radial_action("blender", "monitor")
-    assert w.current_key() == "monitor"
+    assert w.current_key() == "dashboard"     # Live is part of the Command Centre
     w.radial_action("aftereffects", "expressions")
     assert w.current_key() == "analyse" and got[-1] == "aftereffects"
     w.radial_action("resolve", "media")

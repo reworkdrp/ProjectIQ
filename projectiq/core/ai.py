@@ -14,6 +14,7 @@ import base64
 import json
 import mimetypes
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -72,6 +73,11 @@ ASSISTANT = (
     "ProjectIQ itself: Analyse (full inspection), Fix / Smart Optimizer (changes applied to a safe copy, look-checked), "
     "Scene Doctor (render check), Library and Activity. Use concise Markdown: short paragraphs, numbered steps for "
     "procedures, and the user's hardware when performance is involved.")
+GROUNDING = (" Ground rules: only state facts that are in the data you were given, and never claim something is "
+             "missing just because a field is absent or empty. For Blender, 'camera_status' is the authority on "
+             "cameras — if it says a camera exists, it exists. Only talk about the application named in 'app'.")
+SCENE_DOCTOR += GROUNDING
+DEEP_ANALYSIS += GROUNDING
 
 
 class AIError(RuntimeError):
@@ -175,7 +181,7 @@ class Provider:
         return bool(self.key)
 
     def unavailable_reason(self) -> str:
-        return "" if self.available() else f"Add your {self.label} API key in Settings › AI."
+        return "" if self.available() else not_connected_text()
 
     def chat(self, system: str, messages: list[dict], images: list[str] | None = None,
              max_tokens: int = 2000) -> str:
@@ -247,6 +253,69 @@ class OpenAIProvider(Provider):
         return text
 
 
+_feature = threading.local()
+FREE_AI = ("perf_advice", "palette_mood")          # free for everyone, no limit in the app
+
+
+def _need(feature: str) -> None:
+    """Pro gate + remembers which feature this thread is asking for (the relay needs it)."""
+    if feature not in FREE_AI:
+        require(feature)
+    _feature.name = feature
+
+
+class RelayProvider(Provider):
+    """ProjectIQ's own AI: requests go through the ProjectIQ service, which holds the owner's key. Customers never
+    see or type a key. Free features are checked by the service; Pro features carry this PC's signed licence."""
+    key_name = "relay"
+
+    def __init__(self):
+        self.label = "ProjectIQ AI"
+        self.model = "managed"
+        self.key = ""
+
+    def available(self) -> bool:
+        from . import store
+        return store.configured()
+
+    def unavailable_reason(self) -> str:
+        return "" if self.available() else not_connected_text()
+
+    def _auth(self) -> dict:
+        from . import store
+        from .licensing import get_license
+        lic = get_license()
+        db = get_db()
+        return {"install": store.install_id(),
+                "token": db.get_setting("license_key") or db.get_setting("store_token") or None,
+                "trial": lic.plan == "trial"}
+
+    def chat(self, system, messages, images=None, max_tokens=2000):
+        from . import store
+        imgs = []
+        for img in images or []:
+            mime, data = _image_b64(img)
+            imgs.append({"media_type": mime, "data": data})
+        body = {"feature": getattr(_feature, "name", "") or "assistant", "system": system,
+                "messages": [{"role": m["role"], "content": m["content"]} for m in messages],
+                "images": imgs, "max_tokens": max_tokens, **self._auth()}
+        try:
+            res = store._call("/ai", body=body, timeout=180)
+        except store.StoreError as e:
+            raise AIError(str(e)) from e
+        text = res.get("text") or ""
+        if not text:
+            raise AIError(res.get("error") or "The AI service returned an empty answer.")
+        return text
+
+
+def not_connected_text() -> str:
+    from .licensing import get_license
+    if get_license().plan == "owner":
+        return "AI isn't connected on this PC yet. Click Connect AI and paste your Claude key once."
+    return "ProjectIQ AI isn't available in this copy yet. Check for an update, or connect your own AI key."
+
+
 class CloudProvider(Provider):
     """Placeholder for a future hosted ProjectIQ AI service. Deliberately unavailable."""
     key_name = "cloud"
@@ -271,7 +340,30 @@ def provider_name() -> str:
 
 
 def provider(name: str | None = None) -> Provider:
-    return _CLASSES[name or provider_name()]()
+    """The user's own key if they connected one, otherwise ProjectIQ AI (no key needed)."""
+    p = _CLASSES[name or provider_name()]()
+    if name or p.available():
+        return p
+    relay = RelayProvider()
+    return relay if relay.available() else p
+
+
+def connect(key: str) -> str:
+    """One-time Connect AI: stores a Claude (sk-ant-…) or OpenAI (sk-…) key, encrypted, and tests it."""
+    from .credentials import set_secret
+    key = key.strip()
+    name = "anthropic" if key.startswith("sk-ant-") else "openai"
+    db = get_db()
+    old_name, old_key = db.get_setting("ai.provider"), db.get_setting(PROVIDERS[name]["key_setting"])
+    set_secret(db, PROVIDERS[name]["key_setting"], key)
+    db.set_setting("ai.provider", name)
+    try:
+        test_connection(name)
+    except AIError:
+        db.set_setting(PROVIDERS[name]["key_setting"], old_key)
+        db.set_setting("ai.provider", old_name)
+        raise
+    return PROVIDERS[name]["label"]
 
 
 def test_connection(name: str | None = None) -> str:
@@ -293,7 +385,19 @@ def summarise_for_ai(report: dict) -> dict:
            "hardware": {k: (report.get("hardware") or {}).get(k) for k in ("cpu", "ram_gb", "gpus")}}
     if report["app"] == "blender":
         out["render"] = s.get("render")
-        out["cameras"] = [{k: c.get(k) for k in ("name", "lens", "dof", "fstop", "active")} for c in s.get("cameras") or []]
+        cams = s.get("cameras") or []
+        out["cameras"] = [{k: c.get(k) for k in ("name", "lens", "dof", "fstop", "active", "marker")} for c in cams]
+        act = next((c for c in cams if c.get("active")), None)
+        if act:
+            out["camera_status"] = f"Active scene camera: {act['name']} ({act.get('lens', 0):.0f} mm). It exists."
+        elif cams:
+            out["camera_status"] = (f"{len(cams)} camera(s) exist ({', '.join(c['name'] for c in cams[:5])}); none is "
+                                    "set as the scene camera" + (" (cameras are switched by timeline markers)."
+                                                                 if any(c.get("marker") for c in cams) else "."))
+        elif any(o.get("type") == "CAMERA" for o in s.get("objects", [])):
+            out["camera_status"] = "The scene has a camera."
+        else:
+            out["camera_status"] = "The scene has no camera object."
         out["world"] = s.get("world")
         out["totals"] = s.get("totals")
         out["lights"] = [{"name": o["name"], **(o.get("light") or {})} for o in s.get("objects", []) if o["type"] == "LIGHT"]
@@ -357,14 +461,14 @@ def fit(payload: dict, limit: int = MAX_JSON) -> str:
 
 
 def deep_analysis(report: dict, extras: dict) -> tuple[str, dict]:
-    require("ai_analysis")
+    _need("ai_analysis")
     payload = {"report": summarise_for_ai(report), **extras}
     msg = "Project analysis data (JSON):\n" + fit(payload)
     return provider().chat(DEEP_ANALYSIS, [{"role": "user", "content": msg}], max_tokens=2600), payload
 
 
 def scene_critique(report: dict, visual: dict, image: str | None) -> str:
-    require("scene_doctor_ai")
+    _need("scene_doctor_ai")
     payload = {"report": summarise_for_ai(report), "visual_inspection": visual}
     msg = "Scene data (JSON):\n" + fit(payload)
     return provider().chat(SCENE_DOCTOR, [{"role": "user", "content": msg}], images=[image] if image else None,
@@ -372,7 +476,7 @@ def scene_critique(report: dict, visual: dict, image: str | None) -> str:
 
 
 def scene_compare(before: dict, after: dict, before_img: str, after_img: str) -> str:
-    require("scene_doctor_ai")
+    _need("scene_doctor_ai")
     payload = {"before": before, "after": after}
     msg = "Measured statistics (JSON):\n" + json.dumps(payload)
     return provider().chat(SCENE_COMPARE, [{"role": "user", "content": msg}], images=[before_img, after_img],
@@ -382,7 +486,7 @@ def scene_compare(before: dict, after: dict, before_img: str, after_img: str) ->
 def assistant_reply(history: list[dict], context: dict | None, images: list[str] | None = None) -> str:
     """history: alternating user/assistant messages ending with a user message. `images` (files the user attached
     to this message) are sent with the last message so the model can see them."""
-    require("assistant")
+    _need("assistant")
     msgs = [dict(m) for m in history[-16:] if m.get("content")]
     while msgs and msgs[0]["role"] != "user":       # conversations must start with the user
         msgs.pop(0)
@@ -500,16 +604,28 @@ def generate_image(prompt: str, size: str = "1024x1024", reference: str | None =
                    quality: str = "auto") -> dict:
     """Create an image (or edit `reference`) with OpenAI's image model. Returns {"path", "prompt", "model"}.
     Image creation needs an OpenAI key even when Claude answers the chat (Claude doesn't create images)."""
-    require("assistant")
+    _need("assistant")
     prompt = clean_image_prompt(prompt)
     if not prompt:
         raise AIError("Describe the image you want, e.g. “/image a seamless 4K moss texture”.")
     key = image_key()
-    if not key:
-        raise AIError("Creating images uses OpenAI's image model. Add an OpenAI API key in Settings › AI — you can "
-                      "keep Claude for the chat.")
     model = get_db().get_setting("ai.image_model") or IMAGE_MODEL
     body = {"model": model, "prompt": prompt, "size": size, "quality": quality, "n": 1}
+    relay = RelayProvider()
+    if not key and relay.available():
+        from . import store
+        req = {"prompt": prompt, "size": size, "quality": quality, "model": model, **relay._auth()}
+        if reference:
+            mime, data = _image_b64(reference)
+            req["reference"] = {"media_type": mime, "data": data}
+        try:
+            res = store._call("/ai/image", body=req, timeout=240)
+        except store.StoreError as e:
+            raise AIError(str(e)) from e
+        return _save_image({"b64_json": res.get("b64"), "url": res.get("url"),
+                            "revised_prompt": res.get("prompt")}, prompt, model)
+    if not key:
+        raise AIError("Creating images needs an OpenAI key. Connect one in Settings › AI (Claude stays for the chat).")
     try:
         if reference:
             j = _image_request("https://api.openai.com/v1/images/edits", key, body, files=[("image[]", reference)])
@@ -526,6 +642,10 @@ def generate_image(prompt: str, size: str = "1024x1024", reference: str | None =
         item = j["data"][0]
     except (KeyError, IndexError, TypeError):
         raise AIError("The image service returned no image.")
+    return _save_image(item, prompt, model)
+
+
+def _save_image(item: dict, prompt: str, model: str) -> dict:
     from .paths import data_dir
     import re as _re
     folder = data_dir() / "generated"
@@ -569,7 +689,7 @@ colours for Blender (key / fill / rim hex and rough Kelvin). Markdown, short, no
 
 
 def perf_advice(recording: dict) -> str:
-    require("monitor_pro")
+    _need("perf_advice")
     payload = {"session": {k: recording.get(k) for k in ("name", "seconds", "peaks", "avg", "ram_total",
                                                          "vram_total", "gpu_name")},
                "workspace": workspace_context()}
@@ -578,20 +698,20 @@ def perf_advice(recording: dict) -> str:
 
 
 def colour_advice(frames: list[dict], images: list[str], direction: str = "") -> str:
-    require("colour_assistant")
+    _need("colour_assistant")
     payload = {"direction": direction, "frames": frames}
     return provider().chat(COLOUR_ADVICE, [{"role": "user", "content": "Frames (JSON):\n" + fit(payload)}],
                            images=[i for i in images if i and Path(i).exists()][:6] or None, max_tokens=2200)
 
 
 def expression_fixes(items: list[dict]) -> str:
-    require("expression_ai")
+    _need("expression_ai")
     return provider().chat(EXPRESSION_FIX, [{"role": "user", "content": "Expressions (JSON):\n" + fit({"items": items[:25]})}],
                            max_tokens=2400)
 
 
 def palette_mood(colours: list[dict], mood: dict, image: str | None = None) -> str:
-    require("palette_ai")
+    _need("palette_mood")
     payload = {"palette": [{k: c[k] for k in ("hex", "share", "name")} for c in colours], "measured": mood}
     return provider().chat(PALETTE_MOOD, [{"role": "user", "content": "Palette (JSON):\n" + fit(payload)}],
                            images=[image] if image and Path(image).exists() else None, max_tokens=900)

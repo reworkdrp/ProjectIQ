@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from . import rules_blender, rules_video
+from . import rules_blender, rules_unreal, rules_video
 from .apps import app_for_file, detect_apps
 from .db import get_db
 from .coverage import coverage
@@ -47,7 +47,7 @@ def analyse_file(path: str, progress: Progress | None = None,
     if path.lower().endswith(".projectiq.json"):
         app = "aftereffects"
     if not app:
-        raise RunError("Unsupported file type. ProjectIQ analyses .blend, .drp, .aep and .aepx projects.")
+        raise RunError("Unsupported file type. ProjectIQ analyses .blend, .drp, .aep/.aepx and .uproject projects.")
     db = get_db()
     p(5, "Profiling hardware")
     hw, hw_id = hardware()
@@ -73,6 +73,16 @@ def analyse_file(path: str, progress: Progress | None = None,
         p(70, "Evaluating media, effects and caching")
         findings, bottleneck, summary = rules_video.analyse_resolve(data, hw)
         enh = rules_video.enhance_resolve(data)
+    elif app == "unreal":
+        from ..integrations.unreal import analyze_uproject
+        p(15, "Reading the Unreal project, its settings and content")
+        try:
+            data = analyze_uproject.analyse(path)
+        except ValueError as e:
+            raise RunError(str(e)) from e
+        p(75, "Evaluating rendering settings, caches and content")
+        findings, bottleneck, summary = rules_unreal.analyse(data, hw)
+        enh = rules_unreal.enhance(data)
     else:
         from ..integrations.aftereffects import analyze_aep
         p(20, "Reading After Effects project structure")
