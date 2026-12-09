@@ -116,7 +116,7 @@ probe = ("import bpy, os; i = bpy.data.images['checker.png']; "
 pr = subprocess.run([blender, "-b", "--factory-startup", pk["blend"], "--python-expr", probe], capture_output=True,
                     text=True, timeout=300)
 line = next((ln for ln in pr.stdout.splitlines() if ln.startswith("PIQ_IMG")), "")
-assert line.startswith("PIQ_IMG //textures/checker.png True"), pr.stdout[-1500:]
+assert line.replace("\\", "/").startswith("PIQ_IMG //textures/checker.png True"), pr.stdout[-1500:]
 out["pack"] = {"files": sum(c.get("files", 1) for c in pk["copied"]), "missing": pk["missing"]}
 assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
 
