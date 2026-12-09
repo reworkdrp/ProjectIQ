@@ -43,7 +43,7 @@ elif mode == "optimise":
     assert not [c for c in r["changes"] if c.get("error")], r["changes"]
     linked = {c["target"] for c in r["changes"] if c["action"] == "instance_duplicate"}
     assert linked and all(t.startswith("Icosphere") for t in linked), f"wrong meshes linked: {linked}"
-    assert r.get("visual"), "no visual comparison produced"
+    assert r.get("visual"), "no visual comparison produced: " + str(r.get("preview_error", ""))[-1500:]
     print("visual similarity", r["visual"])
     assert r["visual"]["similarity"] >= 0.97, f"optimised copy looks different: {r['visual']}"
     assert r["visual"]["changed_pixels"] <= 0.05, f"too many pixels changed: {r['visual']}"

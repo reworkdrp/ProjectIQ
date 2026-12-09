@@ -36,16 +36,18 @@ def _out_folder(src: str) -> Path:
 
 PREVIEW_MAX_PX = 1600      # long edge of the before/after renders
 PREVIEW_SAMPLES = 128      # Cycles cap (adaptive + denoised): looks like the final render, finishes quickly
-PREVIEW_VERSION = 3        # bump when render_preview.py changes, so cached renders are redone
+PREVIEW_VERSION = 4        # bump when render_preview.py changes, so cached renders are redone
 
 
 def render_preview(blend: str, out_png: str, cancel: threading.Event | None = None,
                    max_px: int = PREVIEW_MAX_PX, samples: int = PREVIEW_SAMPLES) -> str | None:
     exe = detect_apps()["blender"]["path"]
-    log = run_blender(exe, blend, integration_script("blender", "render_preview.py"),
-                      [out_png, str(max_px), str(samples)], timeout=1200, cancel=cancel)
-    if os.path.exists(out_png):
-        return out_png
+    log = ""
+    for device in ("auto", "cpu"):       # graphics card first; if it can't render (driver, virtual GPU), the processor
+        log = run_blender(exe, blend, integration_script("blender", "render_preview.py"),
+                          [out_png, str(max_px), str(samples), device], timeout=1200, cancel=cancel)
+        if os.path.exists(out_png):
+            return out_png
     lines = [ln for ln in log.splitlines() if ln.strip()]
     LAST_PREVIEW_ERROR["text"] = "\n".join(lines[-25:])       # why Blender didn't produce the picture
     return None
@@ -341,6 +343,8 @@ def _optimise_blender_run(exe, src, folder, out, tex_dir, fixes, p, cancel) -> d
         result["before_png"], result["after_png"] = before_png, after_png
     if visual:
         result["visual"] = visual
+    elif LAST_PREVIEW_ERROR["text"]:
+        result["preview_error"] = LAST_PREVIEW_ERROR["text"][-1500:]
     result["look_check"] = {
         "status": "unverified" if not before_png else ("passed" if look_ok(visual) else "changed"),
         "removed": [f.get("label", f["kind"]) for f in removed],

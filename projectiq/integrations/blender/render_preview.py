@@ -19,6 +19,7 @@ argv = sys.argv[sys.argv.index("--") + 1:]
 out = argv[0]
 max_px = int(argv[1]) if len(argv) > 1 else 1600
 max_samples = int(argv[2]) if len(argv) > 2 else 128
+force_cpu = len(argv) > 3 and argv[3] == "cpu"
 
 scene = bpy.context.scene
 r = scene.render
@@ -72,7 +73,9 @@ def enable_gpu() -> str:
 device = "CPU"
 if r.engine == "CYCLES":
     c = scene.cycles
-    device = enable_gpu()
+    device = "CPU" if force_cpu else enable_gpu()
+    if force_cpu:
+        c.device = "CPU"
     if device == "CPU":  # no GPU: half the samples; the denoiser still gives a clean, render-like image
         max_samples = max(16, max_samples // 2)
     c.samples = max(1, min(c.samples, max_samples))
