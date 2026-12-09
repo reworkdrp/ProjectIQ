@@ -233,7 +233,9 @@ def merge_all(log) -> dict:
                 name = dup.name
                 dup.user_remap(keep)
                 n += 1
-                log.append({"action": "instance_duplicate", "target": f"{kind[:-1].replace('_', ' ')} {name}",
-                            "before": "separate identical copy", "after": f"shares {keep.name}"})
+                what = {"images": "image", "node_groups": "node group", "materials": "material",
+                        "meshes": "mesh"}[kind]
+                log.append({"action": "instance_duplicate", "target": name,
+                            "before": f"separate identical {what}", "after": f"shares {keep.name}"})
         counts[kind] = n
     return counts
