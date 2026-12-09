@@ -43,9 +43,9 @@ def test_background_worker_delivers_result(app):
     assert _wait(app, lambda: got == [42])
 
 
-def test_dashboard_workstation_card_fills(app):
-    from projectiq.ui.pages.dashboard import DashboardPage
-    d = DashboardPage()
+def test_live_workstation_card_fills(app):
+    from projectiq.ui.pages.live import LivePage
+    d = LivePage()
     # first hardware probe on Windows runs PowerShell for drive types, which can take several seconds on CI
     assert _wait(app, lambda: d.hw_box.count() >= 3, timeout=45), "workstation card stayed empty"
 

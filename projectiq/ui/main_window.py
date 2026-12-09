@@ -1,6 +1,8 @@
 """Main window: permanent sidebar + animated workspace stack."""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtGui import QAction
@@ -14,24 +16,7 @@ from .state import state
 from .theme import C
 from .widgets import Toast, label, IconBadge
 
-NAV = [
-    ("dashboard", "Dashboard", "dashboard"),
-    ("analyse", "Analyse", "analyse"),
-    ("fix", "Fix", "fix"),
-    ("enhance", "Enhance", "enhance"),
-    ("library", "Library", "library"),
-    ("nodes", "Node Library", "nodes"),
-    ("insights", "Insights", "insights"),
-    ("activity", "Activity", "clock"),
-]
-# (key, label, icon, licence feature, fully locked on Free?)
-PRO_NAV = [
-    ("ai_analysis", "AI Analysis", "analyse", "ai_analysis", False),  # Scene Doctor's measured check is free
-    ("optimizer", "Smart Optimizer", "bolt", "smart_optimizer", True),
-    ("assistant", "Assistant", "sparkle", "assistant", True),
-]
-# pages reached from inside another tab (sub-switch); the parent stays highlighted in the sidebar
-NAV_PARENT = {"doctor": "ai_analysis"}
+from .nav import NAV, NAV_PARENT, PRO_NAV  # noqa: E402  (6 free tabs, 4 Pro tabs, sub-pages)
 
 
 class MainWindow(QMainWindow):
@@ -53,7 +38,6 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         lay.addWidget(self.stack, 1)
 
-        from .pages.dashboard import DashboardPage
         from .pages.analyse import AnalysePage
         from .pages.fix import FixPage
         from .pages.enhance import EnhancePage
@@ -64,12 +48,25 @@ class MainWindow(QMainWindow):
         from .pages.assistant import AssistantPage
         from .pages.activity import ActivityPage
         from .pages.nodes import NodesPage
+        from .pages.colour import ColourPage
+        from .pages.command_centre import CommandCentrePage
+        from .pages.live import LivePage
+        from .pages.pack import PackPage
+        from .pages.palettes import PalettesPage
+        from .pages.renders import RenderQueuePage
+        from .pages.scene import SceneEnhancePage
+        from .pages.versions import VersionsPage
         self.pages = {
-            "dashboard": DashboardPage(), "analyse": AnalysePage(), "fix": FixPage(),
-            "enhance": EnhancePage(), "library": LibraryPage(), "nodes": NodesPage(), "insights": InsightsPage(),
-            "activity": ActivityPage(),
+            # free tabs
+            "dashboard": CommandCentrePage(), "insights": InsightsPage(),
+            "analyse": AnalysePage(),
+            "monitor": LivePage(), "activity": ActivityPage(),
+            "fix": FixPage(), "renders": RenderQueuePage(), "pack": PackPage(),
+            "enhance": SceneEnhancePage(), "recommend": EnhancePage(), "palettes": PalettesPage(),
+            "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
+            # Pro tabs
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
-            "assistant": AssistantPage(),
+            "assistant": AssistantPage(), "colour": ColourPage(),
             "settings": SettingsPage(),
         }
         for p in self.pages.values():
@@ -78,7 +75,7 @@ class MainWindow(QMainWindow):
         state.navigate.connect(self.go)
         state.open_report.connect(lambda _: self.go("analyse"))
         state.open_fix.connect(lambda _: self.go("fix"))
-        state.open_enhance.connect(lambda _: self.go("enhance"))
+        state.open_enhance.connect(lambda _: self.go("recommend"))
         state.analyse_path.connect(lambda _: self.go("analyse"))
         state.toast.connect(lambda t, k: get_db().get_setting("notifications.toasts", True) and Toast(self.centralWidget(), t, k))
         state.license_changed.connect(self._update_plan)
@@ -109,6 +106,10 @@ class MainWindow(QMainWindow):
         self.activity = ActivityMonitor(self)
         self.activity.notice.connect(self._on_notice)
         state.activity_changed.connect(self._update_bell)
+        # radial toolbar over Blender / Resolve / After Effects (not during automated tests)
+        self.radial = None
+        if not os.environ.get("PROJECTIQ_TEST"):
+            self._setup_radial()
         # purchases: pick up a payment finished while ProjectIQ was closed, renewals and cancellations
         self._store_timer = QTimer(self)
         self._store_timer.setInterval(3 * 3600 * 1000)
@@ -202,7 +203,7 @@ class MainWindow(QMainWindow):
         self.pro_tags: dict[str, QLabel] = {}
 
         def add(key, text, ic, tip, lay=nv):
-            b = QPushButton("  " + text)
+            b = QPushButton("  " + text.replace("&", "&&"))   # a single & would underline the next letter
             b.setObjectName("NavButton")
             b.setCheckable(True)
             b.setIcon(icons.icon(ic, C["text3"], C["text"]))
@@ -320,7 +321,14 @@ class MainWindow(QMainWindow):
         btn = self.nav_buttons[NAV_PARENT.get(key, key)]
         btn.setChecked(True)
         self._move_indicator(btn, animate)
+        from .perf import hub
+        if key in ("dashboard", "monitor"):
+            hub().start()
+        else:
+            hub().stop()                  # the live feed only runs while something shows it
         if self.stack.currentWidget() is page:
+            if hasattr(page, "on_show"):
+                QTimer.singleShot(0, page.on_show)     # first open, or a click on the tab you're on: refresh
             return
         from .motion import motion_enabled, page_transition
         snap = None
@@ -332,6 +340,75 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, page.on_show)
         if animate:
             page_transition(self.stack, snap, page)
+
+    # ------------------------------------------------------------------ radial toolbar
+    def _setup_radial(self):
+        from .radial import RadialController
+        self.radial = RadialController(self)
+        self.radial.action.connect(self.radial_action)
+        self.radial.start()
+
+    def _open_project_path(self, app: str) -> str | None:
+        from ..core import activity
+        import os
+        its = [i for i in activity.scan_open_projects(tracking=False)["items"] if i["app"] == app]
+        for i in its:
+            if i.get("path") and os.path.exists(i["path"]):
+                return i["path"]
+        return None
+
+    def radial_action(self, app: str, key: str):
+        """A pick from the radial toolbar while working in Blender / Resolve / After Effects."""
+        from ..core import versions
+        from .paywall import require_pro
+        from .widgets import run_bg
+        needs_file = key in ("enhance", "nodes", "render", "backup", "pack") or (key == "analyse" and app == "blender")
+        path = self._open_project_path(app) if needs_file else None
+        if needs_file and not path:
+            state.notify.emit("ProjectIQ", "Save the project first — ProjectIQ works on the saved file.")
+            return
+        if key == "backup":
+            run_bg(lambda progress=None, cancel=None: versions.snapshot(path, reason="radial", force=True),
+                   lambda f: (state.versions_changed.emit(),
+                              state.notify.emit("Backed up", f"{os.path.basename(path)} is saved as a version.")),
+                   lambda m: state.notify.emit("Backup failed", m))
+            return
+        self.bring_to_front()
+        if key == "analyse":
+            if app == "blender":
+                self.go("analyse")
+                state.analyse_path.emit(path)
+            else:
+                self.go("analyse")
+                state.analyse_live.emit(app)
+        elif key in ("media", "expressions", "rq"):
+            self.go("analyse")
+            state.analyse_live.emit(app)
+        elif key == "enhance":
+            self.go("enhance")
+            self.pages["enhance"].set_path(path)
+        elif key == "nodes":
+            self.go("nodes")
+            self.pages["nodes"].save_from_blend(path)
+        elif key == "fusion":
+            self.go("nodes")
+            self.pages["nodes"].paste_fusion()
+        elif key == "render":
+            self.go("renders")
+            self.pages["renders"].add_path(path)
+        elif key == "pack":
+            self.go("pack")
+            self.pages["pack"].set_path(path)
+        elif key == "colour":
+            self.go("colour")
+            self.pages["colour"]._from_resolve()
+        elif key == "monitor":
+            self.go("monitor")
+        elif key == "doctor":
+            self.go("doctor")
+        elif key == "ask":
+            if require_pro("radial_ai", self):
+                self.go("assistant")
 
     def current_key(self) -> str:
         cur = self.stack.currentWidget()
@@ -467,9 +544,34 @@ class MainWindow(QMainWindow):
 
     def quit_app(self):
         self._quitting = True
+        if getattr(self, "radial", None) is not None:
+            self.radial.stop()
+        from .perf import hub
+        hub().shutdown()
         if self.tray:
             self.tray.hide()
         QApplication.instance().quit()
+
+    def changeEvent(self, e):
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.WindowStateChange:
+            from .perf import hub
+            if self.isMinimized():
+                hub().stop()
+            elif self.current_key() in ("dashboard", "monitor"):
+                hub().start()
+        super().changeEvent(e)
+
+    def hideEvent(self, e):
+        from .perf import hub
+        hub().stop()
+        super().hideEvent(e)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if hasattr(self, "stack") and self.current_key() in ("dashboard", "monitor"):
+            from .perf import hub
+            hub().start()
 
     def closeEvent(self, e):
         db = get_db()

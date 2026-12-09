@@ -10,6 +10,9 @@ os.environ["PROJECTIQ_TEST"] = "1"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # always a throwaway data folder: never touch the real %LOCALAPPDATA%\\ProjectIQ of the PC running the tests
 os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="piq_test_")
+# and a throwaway home folder, so Documents/ProjectIQ Versions, Enhanced, Packs… are never the real ones
+_HOME = tempfile.mkdtemp(prefix="piq_home_")
+os.environ["HOME"] = os.environ["USERPROFILE"] = _HOME
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))

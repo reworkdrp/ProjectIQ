@@ -540,3 +540,58 @@ def generate_image(prompt: str, size: str = "1024x1024", reference: str | None =
     else:
         raise AIError("The image service returned no image.")
     return {"path": str(path), "prompt": item.get("revised_prompt") or prompt, "model": model}
+
+
+# ---------------------------------------------------------------- v1.6 Pro helpers
+PERF_ADVICE = """You are a technical director who tunes workstations for Blender, DaVinci Resolve and After Effects.
+You get a recorded session: peak and average CPU %, system RAM, GPU % and VRAM, the PC's totals and GPU name, and
+the hardware profile. Explain in plain words what limited the session (CPU, RAM, GPU or VRAM — or nothing), with
+the numbers, then give 3–6 specific, practical fixes in order of impact (settings in the apps, not 'buy hardware'
+unless it's truly the only fix). Markdown, short headings, no preamble."""
+
+COLOUR_ADVICE = """You are a senior colourist working in DaVinci Resolve. You get frames from one project (images) and
+measured statistics per frame (brightness, contrast, saturation, warmth/tint, clipping), plus which frames stand
+out from the rest. 1) Say how consistent the shots are and which ones break the match, with the numbers.
+2) For each outlier, give exact Resolve Color page steps to match it (Primaries wheels / Lift-Gamma-Gain, Offset,
+Temp/Tint, Contrast/Pivot, Saturation — with approximate values). 3) Suggest a look that suits the material
+(node structure: e.g. Node 1 balance, Node 2 match, Node 3 look) and any LUT/colour-space advice.
+Markdown, concise, no preamble. If a direction is given, follow it."""
+
+EXPRESSION_FIX = """You are an After Effects expressions expert. For each expression you get its layer, property,
+code, any error After Effects reported and the issues ProjectIQ detected. Explain each problem in one or two
+sentences and give a corrected, faster expression in a code block (JavaScript engine syntax). Keep the
+behaviour the same unless it was broken. Markdown, no preamble."""
+
+PALETTE_MOOD = """You are a colourist and lighting artist. You get a colour palette (hex, share, names) and its
+measured warmth, saturation and contrast, and sometimes the image it came from. Describe the mood in one line, then
+give: complementary accent colours (hex), a grading direction for Resolve (wheels/temperature), and lighting
+colours for Blender (key / fill / rim hex and rough Kelvin). Markdown, short, no preamble."""
+
+
+def perf_advice(recording: dict) -> str:
+    require("monitor_pro")
+    payload = {"session": {k: recording.get(k) for k in ("name", "seconds", "peaks", "avg", "ram_total",
+                                                         "vram_total", "gpu_name")},
+               "workspace": workspace_context()}
+    return provider().chat(PERF_ADVICE, [{"role": "user", "content": "Session (JSON):\n" + fit(payload)}],
+                           max_tokens=1400)
+
+
+def colour_advice(frames: list[dict], images: list[str], direction: str = "") -> str:
+    require("colour_assistant")
+    payload = {"direction": direction, "frames": frames}
+    return provider().chat(COLOUR_ADVICE, [{"role": "user", "content": "Frames (JSON):\n" + fit(payload)}],
+                           images=[i for i in images if i and Path(i).exists()][:6] or None, max_tokens=2200)
+
+
+def expression_fixes(items: list[dict]) -> str:
+    require("expression_ai")
+    return provider().chat(EXPRESSION_FIX, [{"role": "user", "content": "Expressions (JSON):\n" + fit({"items": items[:25]})}],
+                           max_tokens=2400)
+
+
+def palette_mood(colours: list[dict], mood: dict, image: str | None = None) -> str:
+    require("palette_ai")
+    payload = {"palette": [{k: c[k] for k in ("hex", "share", "name")} for c in colours], "measured": mood}
+    return provider().chat(PALETTE_MOOD, [{"role": "user", "content": "Palette (JSON):\n" + fit(payload)}],
+                           images=[image] if image and Path(image).exists() else None, max_tokens=900)

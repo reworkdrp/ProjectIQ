@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -76,6 +77,8 @@ def analyse_file(path: str, progress: Progress | None = None,
         from ..integrations.aftereffects import analyze_aep
         p(20, "Reading After Effects project structure")
         data = analyze_aep.analyse(path)
+        if path.lower().endswith(".json") and data.get("file") and os.path.exists(str(data["file"])):
+            path = str(Path(data["file"]).resolve())   # an export from After Effects: file it under the project
         p(70, "Evaluating compositions, effects and footage")
         findings, bottleneck, summary = rules_video.analyse_ae(data, hw)
         enh = rules_video.enhance_ae(data)
@@ -89,6 +92,16 @@ def analyse_file(path: str, progress: Progress | None = None,
     rid = db.save_report(pid, report, hardware_id=hw_id)
     p(100, "Done")
     return pid, rid, report
+
+
+def analyse_ae_live(progress: Progress | None = None, cancel: threading.Event | None = None) -> tuple[int, int, dict]:
+    """Read the project open in After Effects (ProjectIQ runs its export script inside AE) and analyse it."""
+    from . import ae_live
+    p = progress or (lambda *_: None)
+    p(10, "Asking After Effects for the open project")
+    out = ae_live.export_open_project(cancel=cancel)
+    p(55, "Reading compositions, expressions and the render queue")
+    return analyse_file(out, p, cancel)
 
 
 def analyse_resolve_live(progress: Progress | None = None) -> tuple[int, int, dict]:

@@ -175,13 +175,31 @@ def test_main_window_has_pro_tabs_and_effects(app):
         assert key in w.pages and key in w.nav_buttons
         w.go(key, animate=False)
         assert w.stack.currentWidget() is w.pages[key]
-    assert [k for k, *_ in PRO_NAV] == ["ai_analysis", "optimizer", "assistant"]   # exactly 3 Pro features
-    assert set(w.pro_tags) == {"ai_analysis", "smart_optimizer", "assistant"}
+    assert [k for k, *_ in PRO_NAV] == ["ai_analysis", "optimizer", "assistant", "colour"]   # 4 Pro tabs
+    assert set(w.pro_tags) == {"ai_analysis", "smart_optimizer", "assistant", "colour_assistant"}
     for gone in ("compare", "insights_pro", "library_pro"):
         assert gone not in w.pages and gone not in w.nav_buttons
     # Scene Doctor lives inside AI Analysis: its switch keeps AI Analysis highlighted
     w.go("doctor", animate=False)
     assert w.stack.currentWidget() is w.pages["doctor"] and w.nav_buttons["ai_analysis"].isChecked()
+
+
+def test_six_free_tabs_and_every_feature_inside_them(app):
+    from projectiq.ui.main_window import MainWindow, NAV, NAV_PARENT
+    from projectiq.ui.nav import GROUPS
+    w = MainWindow()
+    assert [k for k, *_ in NAV] == ["dashboard", "analyse", "monitor", "fix", "enhance", "library"]
+    sidebar = {k for k, *_ in NAV}
+    for parent, items in GROUPS.items():
+        for key, _label in items:
+            assert key in w.pages, key
+            w.go(key, animate=False)
+            assert w.stack.currentWidget() is w.pages[key]
+            assert w.nav_buttons[parent].isChecked(), (key, parent)
+    # every page is a sidebar tab or a sub-page of one (settings aside)
+    for key in w.pages:
+        assert key in sidebar or key in NAV_PARENT or key in {k for k, *_ in __import__(
+            "projectiq.ui.nav", fromlist=["PRO_NAV"]).PRO_NAV} or key == "settings", key
     assert all(t.text() == "PRO" for t in w.pro_tags.values())
     assert not hasattr(w, "cursor_fx")          # the glass cursor was removed: normal Windows pointer
     _set_plan("free")

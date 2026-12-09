@@ -674,7 +674,7 @@ class SubNav(QWidget):
         lay.setSpacing(2)
         self.btns: dict[str, QPushButton] = {}
         for key, text in items:
-            b = QPushButton(text)
+            b = QPushButton(text.replace("&", "&&"))
             b.setCursor(Qt.PointingHandCursor)
             b.setFlat(True)
             b.setObjectName("SubNavButton")

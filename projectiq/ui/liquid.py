@@ -535,9 +535,9 @@ def backdrop_image(w: int, h: int, scale: float = 0.45, glass: bool = False) -> 
     p.end()
     if glass:
         m = min(sw, sh)
-        balls = [(sw * 0.80, sh * 0.08, m * 0.17), (sw * 0.92, sh * 0.13, m * 0.14), (sw * 0.69, sh * 0.06, m * 0.10),
-                 (sw * 0.06, sh * 0.93, m * 0.21), (sw * 0.19, sh * 0.99, m * 0.12),
-                 (sw * 0.58, sh * 0.86, m * 0.065), (sw * 0.63, sh * 0.89, m * 0.04)]
+        # a few small, clear bubbles in two corners: liquid glass as an accent, never competing with the content
+        balls = [(sw * 0.90, sh * 0.07, m * 0.055), (sw * 0.975, sh * 0.19, m * 0.028),
+                 (sw * 0.82, sh * 0.03, m * 0.02), (sw * 0.95, sh * 0.93, m * 0.05), (sw * 0.87, sh * 0.985, m * 0.022)]
         g = renderer().render_glass(img, balls, t=0.8, refraction=1.2, light_ui=MODE == "light")
         p = QPainter(img)
         p.drawImage(0, 0, g)
@@ -558,7 +558,7 @@ class AuroraBackdrop(QWidget):
         self._pending.setSingleShot(True)
         self._pending.setInterval(160)
         self._pending.timeout.connect(self._rebuild)
-        self.glass = False        # no floating glass shapes: a calm, flat backdrop
+        self.glass = True         # a few small glass bubbles in the corners, kept subtle
 
     def invalidate(self):
         self._key = None

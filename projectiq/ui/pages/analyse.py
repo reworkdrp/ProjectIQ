@@ -74,6 +74,10 @@ class DropZone(QFrame):
         Resolve projects live in its database, so they go through Resolve's scripting connection."""
         if app_id == "resolve":
             return self.live()
+        if app_id == "aftereffects" and getattr(self, "ae_live_requested", None):
+            from ...core import ae_live
+            if ae_live.ae_running():
+                return self.ae_live_requested()      # read it from After Effects itself: full detail
         from ...core import activity
         label_ = {"blender": "Blender", "aftereffects": "After Effects"}[app_id]
         snap = activity.scan_open_projects(tracking=False)
@@ -215,6 +219,9 @@ class ReportView(QWidget):
         if r["app"] == "blender":
             self.v.addWidget(self._blender_breakdown(r["stats"]))
         secs = inventory(r["app"], r.get("stats") or {})
+        if r["app"] in ("resolve", "aftereffects"):
+            from ..inspector_view import InspectorPanel
+            self.v.addWidget(InspectorPanel(r))
         if secs:
             self.v.addWidget(InventoryCard(secs))
 
@@ -498,6 +505,7 @@ class AnalysePage(QWidget):
         self.drop = DropZone()
         self.drop.dropped.connect(self.start)
         self.drop.live_requested = self.start_live
+        self.drop.ae_live_requested = self.start_ae_live
         dl.addWidget(self.drop)
         self.recent_box = vbox(spacing=8)
         dl.addLayout(self.recent_box)
@@ -524,6 +532,7 @@ class AnalysePage(QWidget):
         self.stack.addWidget(self.report_view)
 
         state.analyse_path.connect(self._external)
+        state.analyse_live.connect(lambda app: self.start_live() if app == "resolve" else self.start_ae_live())
         state.open_report.connect(self.load_report)
         state.reports_changed.connect(self._fill_history)
         self._fill_history()
@@ -618,6 +627,17 @@ class AnalysePage(QWidget):
         self.p_stage.setText("Connecting to DaVinci Resolve…")
         self.stack.setCurrentIndex(1)
         self.worker = self._run(lambda progress, cancel: analyse_resolve_live(progress))
+
+    def start_ae_live(self):
+        if self.worker is not None:
+            self.cancel()
+        from ...core.analysis import analyse_ae_live
+        self.p_title.setText("Analysing the open After Effects project")
+        self.p_file.setText("Read from After Effects")
+        self.p_bar.setValue(0)
+        self.p_stage.setText("Asking After Effects…")
+        self.stack.setCurrentIndex(1)
+        self.worker = self._run(lambda progress, cancel: analyse_ae_live(progress, cancel))
 
     def _run(self, fn, *args):
         """Start a run; results of a run that was cancelled or replaced are ignored, so a slow or stuck

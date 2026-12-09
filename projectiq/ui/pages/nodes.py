@@ -14,11 +14,22 @@ from ...core import nodelib
 from ...core.db import get_db
 from ..state import state
 from ..theme import APP_COLORS, C
+from ..nav import switch
 from ..widgets import (Card, FlowGrid, IconBadge, Pill, ago, button, card_header, clear_layout, hbox,
                        label, page_scaffold, run_bg, scroll, vbox)
 
 KIND_ICON = {"GeometryNodeTree": "nodes", "ShaderNodeTree": "sphere", "CompositorNodeTree": "image",
-             "TextureNodeTree": "layers", "Material": "sphere", "fusion": "resolve"}
+             "TextureNodeTree": "layers", "Material": "sphere", "fusion": "resolve", "ffx": "aftereffects",
+             "lut": "palette"}
+APP_NAME = {"blender": "Blender", "fusion": "DaVinci Resolve", "resolve": "DaVinci Resolve",
+            "aftereffects": "After Effects"}
+TIPS = {"blender": "Drag into Blender (then choose Append), or add the library to Blender's Asset Browser and drag "
+                   "from there",
+        "fusion": "Drag onto the Fusion page's Node Editor in DaVinci Resolve, or Copy and press Ctrl+V there",
+        "ffx": "Press “Add to After Effects”, then drag it from Effects & Presets › User Presets › ProjectIQ onto a "
+               "layer",
+        "lut": "Press “Add to Resolve”, then in Resolve's Color page drag it from the LUTs panel › ProjectIQ onto a "
+               "node (after LUTs › Update Lists)"}
 
 
 def drag_mime(item: dict) -> QMimeData:
@@ -36,11 +47,11 @@ class NodeCard(Card):
         self.item, self.page = item, page
         self._press: QPoint | None = None
         blender = item["app"] == "blender"
-        color = APP_COLORS["blender" if blender else "resolve"]
+        kind = item["kind"]
+        app_key = "aftereffects" if kind == "ffx" else ("blender" if blender else "resolve")
+        color = APP_COLORS.get(app_key, C["accent"])
         self.setCursor(Qt.OpenHandCursor)
-        self.setToolTip("Drag into Blender (then choose Append) or onto the Fusion page's Node Editor"
-                        if blender else "Drag onto the Fusion page's Node Editor in DaVinci Resolve, or Copy and "
-                                        "press Ctrl+V there")
+        self.setToolTip(TIPS.get(kind, TIPS["blender" if blender else "fusion"]))
         more = button("", "Ghost", "chevron-down", tip="More", on_click=self._menu)
         self.more = more
         name = label(item["name"], "H3")
@@ -65,6 +76,11 @@ class NodeCard(Card):
         actions = hbox(spacing=6)
         if blender:
             actions.addWidget(button("Show file", "Ghost", "folder", on_click=self._show))
+        elif kind == "ffx":
+            actions.addWidget(button("Add to After Effects", "Ghost", "aftereffects",
+                                     on_click=lambda: page.install(item)))
+        elif kind == "lut":
+            actions.addWidget(button("Add to Resolve", "Ghost", "resolve", on_click=lambda: page.install(item)))
         else:
             actions.addWidget(button("Copy", "Ghost", "copy", tip="Copy the nodes, then press Ctrl+V in Fusion",
                                      on_click=self._copy))
@@ -171,8 +187,9 @@ class NodesPage(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(260)
         self.search.textChanged.connect(lambda _: self.reload())
-        outer, body, right = page_scaffold("Node Library", "Keep your best Blender node groups and DaVinci Resolve "
-                                                           "Fusion nodes, then drag them straight into any project")
+        outer, body, right = page_scaffold("Presets & Nodes", "Your Blender node groups, Fusion nodes, After Effects "
+                                                              "presets and LUTs — drag them straight into any project",
+                                           switch=switch("nodes"))
         right.layout().addWidget(self.search)
         right.layout().addWidget(button("Open folder", None, "folder", on_click=self.open_folder))
         v = QVBoxLayout(self)
@@ -190,10 +207,10 @@ class NodesPage(QWidget):
         bc.lay.addLayout(self.asset_row)
         add.addWidget(bc, 1)
         fc = Card(padding=18, spacing=10)
-        fc.lay.addLayout(card_header("Save from DaVinci Resolve", "Fusion page: select the nodes and press Ctrl+C, "
-                                                                  "then Paste here"))
+        fc.lay.addLayout(card_header("Resolve & After Effects", "Fusion: select nodes, Ctrl+C, then Paste here. "
+                                                                "Import .setting, .ffx presets or .cube / .3dl LUTs"))
         fc.lay.addLayout(hbox(button("Paste from Fusion", "Primary", "resolve", on_click=self.paste_fusion),
-                              button("Import .setting files…", None, "file", on_click=self.import_settings), None))
+                              button("Import files…", None, "file", on_click=self.import_settings), None))
         fc.lay.addWidget(label("Using one: drag its card onto the Fusion Node Editor, or Copy and press Ctrl+V there.",
                                "Faint", wrap=True))
         add.addWidget(fc, 1)
@@ -207,7 +224,8 @@ class NodesPage(QWidget):
 
         frow = hbox(spacing=8)
         self.chips: dict[str, QPushButton] = {}
-        for key, text in (("all", "All"), ("blender", "Blender"), ("fusion", "DaVinci Resolve")):
+        for key, text in (("all", "All"), ("blender", "Blender"), ("resolve", "DaVinci Resolve"),
+                          ("aftereffects", "After Effects")):
             b = QPushButton(text)
             b.setObjectName("Chip")
             b.setCheckable(True)
@@ -228,11 +246,22 @@ class NodesPage(QWidget):
         body.addWidget(self.empty)
         body.addStretch(1)
         self._asset_row()
+        self.setAcceptDrops(True)
         self.reload()
 
     # ------------------------------------------------------------------ view
     def on_show(self):
         self.reload()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and e.source() is None:      # files from Explorer, not our own cards
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if files:
+            e.acceptProposedAction()
+            self.import_files(files)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -261,11 +290,13 @@ class NodesPage(QWidget):
             self.empty.lay.addWidget(label("Nothing matches", "H2"))
             self.empty.lay.addWidget(label("Try another search, or switch the filter to All.", "Muted"))
             return
-        self.empty.lay.addWidget(label("Your node library is empty", "H2"))
-        for line in ("Blender: open a project in Blender and press “Project open in Blender”, or choose any .blend. "
-                     "Pick the node groups or materials to keep.",
-                     "DaVinci Resolve: on the Fusion page select some nodes, press Ctrl+C, then “Paste from Fusion”.",
-                     "To use one later, drag its card into Blender (choose Append) or onto Fusion's Node Editor."):
+        self.empty.lay.addWidget(label("Nothing saved yet", "H2"))
+        for line in ("Blender: press “Project open in Blender” or choose any .blend, then pick the node groups or "
+                     "materials to keep.",
+                     "DaVinci Resolve: on the Fusion page select nodes, press Ctrl+C, then “Paste from Fusion”. LUTs: "
+                     "Import files.",
+                     "After Effects: Import files › choose .ffx presets (Animation › Save Animation Preset makes them).",
+                     "Or just drop files anywhere on this page. To use one later, drag its card into the app."):
             self.empty.lay.addWidget(label("•  " + line, "Muted", wrap=True))
 
     def _asset_row(self):
@@ -392,21 +423,44 @@ class NodesPage(QWidget):
         state.toast.emit("Fusion nodes saved to your Node Library.", "good")
 
     def import_settings(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Import Fusion .setting files", str(Path.home()),
-                                                "Fusion settings (*.setting *.comp);;All files (*)")
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Import presets", str(Path.home()),
+            "Presets (*.setting *.comp *.ffx *.cube *.3dl);;Fusion (*.setting *.comp);;After Effects presets (*.ffx);;"
+            "LUTs (*.cube *.3dl)")
+        self.import_files(files)
+
+    def import_files(self, files: list[str]):
         ok, bad = 0, []
         for f in files:
+            if f.lower().endswith(".blend"):
+                self.save_from_blend(f)
+                continue
             try:
-                nodelib.import_setting_file(f)
+                nodelib.import_preset_file(f)
                 ok += 1
             except Exception:  # noqa: BLE001
                 bad.append(Path(f).name)
         if files:
             self.reload()
         if ok:
-            state.toast.emit(f"Imported {ok} Fusion setup{'s' if ok != 1 else ''}.", "good")
+            state.toast.emit(f"Imported {ok} preset{'s' if ok != 1 else ''}.", "good")
         if bad:
-            QMessageBox.warning(self, "Import", "These don't look like Fusion node files:\n" + "\n".join(bad))
+            QMessageBox.warning(self, "Import", "These aren't Fusion, After Effects preset or LUT files:\n" +
+                                "\n".join(bad))
+
+    def install(self, item: dict):
+        try:
+            dst = nodelib.install(item["id"])
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Presets & Nodes", str(exc))
+            return
+        if item["kind"] == "ffx":
+            msg = ("Added. In After Effects open Effects & Presets › * Animation Presets › User Presets › ProjectIQ "
+                   "(use the panel menu › Refresh List if it's open) and drag it onto a layer.")
+        else:
+            msg = ("Added. In Resolve's Color page open the LUTs panel, right-click › Update Lists, then drag it from "
+                   "ProjectIQ onto a node.")
+        QMessageBox.information(self, "Presets & Nodes", msg + f"\n\n{dst}")
 
     def copy_fusion(self, item: dict):
         try:

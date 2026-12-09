@@ -154,7 +154,8 @@ def a_color_management(a):
     looks = [i.identifier for i in vs.bl_rna.properties["look"].enum_items]
     want = a.get("look") or ("High Contrast" if st > 0.75 else "Medium High Contrast" if st > 0.45 else
                              "Medium Contrast" if st > 0.2 else "Base Contrast")
-    cand = [l for l in looks if l.endswith(want) or l == f"{vt} - {want}"]
+    exact = [l for l in looks if l in (f"{vt} - {want}", want)]
+    cand = exact or [l for l in looks if l.endswith(" " + want)]
     if a.get("look") == "Punchy":
         cand = [l for l in looks if "Punchy" in l] or cand
     if cand:

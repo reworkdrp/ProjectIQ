@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QGridLayout, QHeaderView, QSizePolicy, QTableWidg
 
 from ...core import activity
 from ...core.db import get_db
+from ..nav import switch
 from ..state import state
 from ..theme import APP_COLORS, APP_LABELS, C, SEV_COLORS
 from ..widgets import (Card, IconBadge, IconLabel, StatTile, ago, button, card_header, clear_layout, hbox, label,
@@ -93,7 +94,7 @@ class ActivityPage(QWidget):
         right = QWidget()
         right.setLayout(hbox(self.pause_btn, self.settings_btn, spacing=8))
         outer, body, _r = page_scaffold("Activity", "Live time on every open project, and the stats ProjectIQ "
-                                                    "pops up while you work", right)
+                                                    "pops up while you work", right, switch=switch("activity"))
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.addWidget(outer)

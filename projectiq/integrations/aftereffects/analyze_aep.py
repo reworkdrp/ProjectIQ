@@ -174,10 +174,17 @@ def analyse_export_json(path: str) -> dict:
     effects = Counter(j.get("effects", {}))
     return _summarise(effects, j.get("compositions", []), j.get("footage", []),
                       int(j.get("expressions", 0)), int(j.get("layers", 0)),
-                      {"source": "jsx", "file": j.get("project", path),
+                      {"source": "jsx", "file": j.get("project") or path,
                        "file_size": 0, "bit_depth": j.get("bitsPerChannel"),
                        "motion_blur_comps": j.get("motionBlurComps", 0),
-                       "precomps": j.get("precomps", 0)})
+                       "precomps": j.get("precomps", 0),
+                       # v2 export: what the inspectors use
+                       "comp_detail": j.get("compositions", [])[:400],
+                       "expression_list": j.get("expression_list", []),
+                       "edges": j.get("edges", []),
+                       "render_queue": j.get("render_queue", []),
+                       "footage_detail": j.get("footage_detail", [])[:1500],
+                       "ae_version": j.get("aeVersion")})
 
 
 def analyse(path: str) -> dict:
@@ -186,4 +193,11 @@ def analyse(path: str) -> dict:
         return analyse_aepx(path)
     if ext == ".json":
         return analyse_export_json(path)
+    # a fresh ProjectIQ export next to the project holds far more detail than the binary file
+    side = Path(path).with_suffix("").as_posix() + ".projectiq.json"
+    if os.path.exists(side) and os.path.getmtime(side) >= os.path.getmtime(path) - 5:
+        d = analyse_export_json(side)
+        d["file"] = path
+        d["file_size"] = os.path.getsize(path)
+        return d
     return analyse_aep(path)

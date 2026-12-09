@@ -26,14 +26,15 @@ from .runner import RunError, blender_json
 
 KIND_LABEL = {"GeometryNodeTree": "Geometry Nodes", "ShaderNodeTree": "Shader group",
               "CompositorNodeTree": "Compositor group", "TextureNodeTree": "Texture group",
-              "Material": "Material", "fusion": "Fusion nodes"}
+              "Material": "Material", "fusion": "Fusion nodes", "ffx": "After Effects preset",
+              "lut": "Colour LUT"}
 LIBRARY_NAME = "ProjectIQ Node Library"
 
 
 # ------------------------------------------------------------------ storage
 def library_dir() -> Path:
     p = data_dir() / "Node Library"
-    for sub in ("Blender", "Fusion"):
+    for sub in ("Blender", "Fusion", "After Effects", "LUTs"):
         (p / sub).mkdir(parents=True, exist_ok=True)
     return p
 
@@ -62,12 +63,14 @@ def _unique(folder: Path, stem: str, ext: str) -> Path:
 
 
 def items(app: str | None = None, query: str = "") -> list[dict]:
+    """app: blender | resolve (Fusion nodes + LUTs) | aftereffects | None for everything."""
     db = get_db()
     sql, args = "SELECT * FROM node_items", []
     where = []
     if app:
-        where.append("app=?")
-        args.append(app)
+        apps = ["fusion", "resolve"] if app in ("resolve", "fusion") else [app]
+        where.append("app IN (%s)" % ",".join("?" * len(apps)))
+        args += apps
     if query:
         where.append("(name LIKE ? OR summary LIKE ? OR tags LIKE ? OR kind LIKE ?)")
         args += [f"%{query}%"] * 4
@@ -121,6 +124,92 @@ def delete(item_id: int) -> None:
                     extra.unlink()
     except OSError:
         pass
+
+
+# ------------------------------------------------------------------ After Effects presets / LUTs
+def ae_presets_dir() -> Path | None:
+    """The newest After Effects 'User Presets' folder (presets there show in Effects & Presets › User Presets)."""
+    docs = Path.home() / "Documents" / "Adobe"
+    if not docs.exists():
+        return None
+    cands = sorted((p for p in docs.glob("After Effects *") if p.is_dir()), key=lambda p: p.name, reverse=True)
+    return (cands[0] / "User Presets") if cands else None
+
+
+def resolve_lut_dir() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Blackmagic Design" / "DaVinci Resolve" / \
+            "Support" / "LUT"
+    return Path("/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT")
+
+
+def lut_summary(path: str) -> tuple[str, str]:
+    """(title, '33-point 3D LUT') from a .cube / .3dl file."""
+    title, kind = Path(path).stem, "LUT"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for _ in range(60):
+                line = fh.readline()
+                if not line:
+                    break
+                u = line.strip()
+                if u.upper().startswith("TITLE"):
+                    title = u.split(None, 1)[1].strip().strip('"') or title
+                elif u.upper().startswith("LUT_3D_SIZE"):
+                    kind = f"{u.split()[1]}-point 3D LUT"
+                elif u.upper().startswith("LUT_1D_SIZE"):
+                    kind = f"{u.split()[1]}-point 1D LUT"
+    except OSError:
+        pass
+    if Path(path).suffix.lower() == ".3dl" and kind == "LUT":
+        kind = "3D LUT (.3dl)"
+    return title, kind
+
+
+def import_preset_file(path: str) -> int:
+    """.ffx (After Effects), .cube/.3dl (LUT), .setting/.comp (Fusion). Returns the item id."""
+    ext = Path(path).suffix.lower()
+    if ext in (".setting", ".comp"):
+        return import_setting_file(path)
+    if ext == ".ffx":
+        head = Path(path).read_bytes()[:16]
+        if not head.startswith(b"RIFX"):
+            raise ValueError(f"{Path(path).name} isn't an After Effects preset.")
+        dst = _unique(library_dir() / "After Effects", safe_name(Path(path).stem), ".ffx")
+        shutil.copy2(path, dst)
+        return _add("aftereffects", "ffx", Path(path).stem, str(dst), path, 0, "Animation / effect preset")
+    if ext in (".cube", ".3dl"):
+        title, kind = lut_summary(path)
+        dst = _unique(library_dir() / "LUTs", safe_name(Path(path).stem), ext)
+        shutil.copy2(path, dst)
+        return _add("resolve", "lut", title, str(dst), path, 0, kind)
+    raise ValueError(f"{Path(path).name}: ProjectIQ keeps .ffx presets, .cube / .3dl LUTs and Fusion .setting files.")
+
+
+def install(item_id: int) -> str:
+    """Put an After Effects preset into AE's User Presets, or a LUT into Resolve's LUT folder. Returns the path."""
+    it = get(item_id)
+    if not it or not os.path.exists(it["file"]):
+        raise FileNotFoundError("The saved file is missing.")
+    if it["kind"] == "ffx":
+        base = ae_presets_dir()
+        if base is None:
+            raise FileNotFoundError("After Effects' presets folder wasn't found (Documents › Adobe › After Effects …). "
+                                    "Open After Effects once, then try again.")
+        dest = base / "ProjectIQ"
+    elif it["kind"] == "lut":
+        dest = resolve_lut_dir() / "ProjectIQ"
+    else:
+        raise ValueError("Only After Effects presets and LUTs are installed this way.")
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        dst = dest / Path(it["file"]).name
+        shutil.copy2(it["file"], dst)
+    except PermissionError as exc:
+        raise PermissionError(f"Windows didn't allow writing to {dest}. Copy the file there yourself, or run "
+                              "ProjectIQ once as administrator.") from exc
+    used(item_id)
+    return str(dst)
 
 
 # ------------------------------------------------------------------ Fusion

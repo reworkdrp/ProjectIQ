@@ -213,8 +213,11 @@ class LibraryPage(QWidget):
         cl = QVBoxLayout(center)
         cl.setContentsMargins(28, 24, 20, 20)
         cl.setSpacing(14)
-        head = hbox(vbox(label("Library", "H1"), label("Indexed where they live", "Muted"),
-                         spacing=4), None, spacing=8)
+        from ..nav import switch
+        head_col = vbox(label("Library", "H1"), label("Your assets, indexed where they live", "Muted"), spacing=4)
+        head_col.addSpacing(6)
+        head_col.addWidget(switch("library"), 0, Qt.AlignLeft)
+        head = hbox(head_col, None, spacing=8)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search names, paths and tags…")
         self.search.addAction(icons.icon("search", C["text3"]), QLineEdit.LeadingPosition)

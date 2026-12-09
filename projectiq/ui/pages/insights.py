@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QHeaderView, QTableWidget, QTableWidge
 
 from ...core.analysis import hardware
 from ...core.db import get_db
+from ..nav import switch
 from ..state import state
 from ..theme import APP_COLORS, APP_LABELS, C, health_color
 from ..widgets import (BarList, Card, Donut, IconLabel, LineChart, Pill, StatTile, ago, button, card_header,
@@ -35,7 +36,8 @@ def _table(headers: list[str]) -> QTableWidget:
 class InsightsPage(QWidget):
     def __init__(self):
         super().__init__()
-        outer, body, right = page_scaffold("Insights", "History, health trends, optimisation results and hardware")
+        outer, body, right = page_scaffold("Insights", "History, health trends, optimisation results and hardware",
+                                           switch=switch("insights"))
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.addWidget(outer)

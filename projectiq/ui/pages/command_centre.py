@@ -1,0 +1,369 @@
+"""Command Centre: the home screen — every creative app, live hardware, project health, recent work, renders,
+warnings, recommended next steps and every tool, at a glance."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QProgressBar, QPushButton, QVBoxLayout, QWidget
+
+from ...core.db import get_db
+from ...core.licensing import get_license
+from ..nav import switch
+from ..perf import hub
+from ..state import state
+from ..theme import APP_COLORS, C
+from ..viz import Gauge, MetricCard, fmt_gb, pct
+from ..widgets import (Card, ClickCard, IconBadge, LineChart, Pill, ago, button, card_header, clear_layout, hbox,
+                       label, page_scaffold, pro_tag, run_bg, vbox)
+
+TOOLS = [  # (key, title, line, icon, pro)
+    ("analyse", "Analyse", "Health check & inspectors for any project", "analyse", False),
+    ("enhance", "Scene Enhance", "Better light & colour on a copy, one click", "enhance", False),
+    ("renders", "Render queue", "Line up renders and walk away", "render", False),
+    ("nodes", "Presets & Nodes", "Your node groups, Fusion nodes, presets, LUTs", "nodes", False),
+    ("versions", "Versions", "Every save backed up, restore in one click", "history", False),
+    ("monitor", "Live monitor", "CPU, RAM, GPU and VRAM right now", "pulse", False),
+    ("ai_analysis", "AI Analysis", "A senior TD reviews your project", "sparkle", True),
+    ("colour", "Colour Assistant", "Match shots and grade with AI", "palette", True),
+]
+
+
+class QuickBar(QFrame):
+    """The pill of quick actions at the top right."""
+
+    def __init__(self, items):
+        super().__init__()
+        self.setObjectName("QuickBar")
+        self.setStyleSheet(f"QFrame#QuickBar{{background:{C['surface2']};border:1px solid {C['border']};"
+                           "border-radius:20px;}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(5, 5, 5, 5)
+        lay.setSpacing(2)
+        for i, (text, fn) in enumerate(items):
+            b = QPushButton(text)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setObjectName("Primary" if i == 0 else "QuickBtn")
+            if i:
+                b.setStyleSheet("QPushButton#QuickBtn{background:transparent;border:none;padding:7px 14px;"
+                                f"color:{C['text2']};font-weight:600;border-radius:15px;}}"
+                                f"QPushButton#QuickBtn:hover{{color:{C['text']};background:{C['surface3']};}}")
+            else:
+                b.setStyleSheet("QPushButton{border-radius:15px;padding:7px 16px;}")
+            b.clicked.connect(fn)
+            lay.addWidget(b)
+
+
+class CommandCentrePage(QWidget):
+    def __init__(self):
+        super().__init__()
+        outer, body, right = page_scaffold(self._greeting(), "Your creative workflow at a glance",
+                                           switch=switch("dashboard"))
+        right.layout().addWidget(QuickBar([
+            ("Analyse project", lambda: state.navigate.emit("analyse")),
+            ("Enhance", lambda: state.navigate.emit("enhance")),
+            ("Render", lambda: state.navigate.emit("renders")),
+            ("Ask AI", lambda: state.navigate.emit("assistant")),
+        ]))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.addWidget(outer)
+        self.body = body
+
+        # row 1: live hardware
+        g = QGridLayout()
+        g.setSpacing(14)
+        self.cpu = MetricCard("CPU", "cpu", "#F5A524", 100)
+        self.ram = MetricCard("Memory", "memory", "#8B6CFF")
+        self.gpu = MetricCard("GPU", "gpu", "#2EC4B6", 100)
+        self.vram = MetricCard("VRAM", "layers", "#E255C9")
+        for i, c in enumerate((self.cpu, self.ram, self.gpu, self.vram)):
+            g.addWidget(c, 0, i)
+        body.addLayout(g)
+
+        # row 2: work chart + project health gauge
+        r2 = QHBoxLayout()
+        r2.setSpacing(14)
+        self.work = Card(padding=18, spacing=8)
+        self.work_total = label("—", "Big")
+        self.work_total.setStyleSheet("font-size:30px;font-weight:700;letter-spacing:-0.5px;")
+        self.work_delta = Pill("", C["good"], False)
+        self.work_delta.hide()
+        self.work.lay.addLayout(card_header("Time on your projects", "Last 14 days, all apps",
+                                            button("Activity", "Ghost", "chevron-right",
+                                                   on_click=lambda: state.navigate.emit("activity"))))
+        self.work.lay.addLayout(hbox(self.work_total, self.work_delta, None, spacing=10))
+        self.chart = LineChart(200, None, "h")
+        self.work.lay.addWidget(self.chart)
+        r2.addWidget(self.work, 3)
+        self.health = Card(padding=18, spacing=8)
+        self.health_title = label("Project health", "H2")
+        self.health_sub = label("", "Faint")
+        self.health.lay.addLayout(hbox(vbox(self.health_title, self.health_sub, spacing=2), None,
+                                       button("Open", "Ghost", "chevron-right", on_click=self._open_latest)))
+        self.gauge = Gauge(240, "Health score")
+        self.health.lay.addWidget(self.gauge)
+        self.legend = QGridLayout()
+        self.legend.setHorizontalSpacing(18)
+        self.legend.setVerticalSpacing(6)
+        self.health.lay.addLayout(self.legend)
+        r2.addWidget(self.health, 2)
+        body.addLayout(r2)
+
+        # row 3: apps + renders
+        r3 = QHBoxLayout()
+        r3.setSpacing(14)
+        self.apps = Card(padding=18, spacing=10)
+        self.apps.lay.addLayout(card_header("Creative apps", "Installed, running and what's open"))
+        self.apps_box = vbox(spacing=8)
+        self.apps.lay.addLayout(self.apps_box)
+        self.apps.lay.addStretch(1)
+        r3.addWidget(self.apps, 1)
+        self.renders = Card(padding=18, spacing=10)
+        self.renders.lay.addLayout(card_header("Renders", "Your render queue",
+                                               button("Queue", "Ghost", "chevron-right",
+                                                      on_click=lambda: state.navigate.emit("renders"))))
+        self.renders_box = vbox(spacing=8)
+        self.renders.lay.addLayout(self.renders_box)
+        self.renders.lay.addStretch(1)
+        r3.addWidget(self.renders, 1)
+        body.addLayout(r3)
+
+        # row 4: warnings + next steps
+        r4 = QHBoxLayout()
+        r4.setSpacing(14)
+        self.warn = Card(padding=18, spacing=8)
+        r4.addWidget(self.warn, 1)
+        self.next = Card(padding=18, spacing=8)
+        r4.addWidget(self.next, 1)
+        body.addLayout(r4)
+
+        # row 5: tools
+        body.addLayout(card_header("Your tools", "Everything ProjectIQ can do"))
+        tg = QGridLayout()
+        tg.setSpacing(14)
+        for i, (key, title, line, ic, pro) in enumerate(TOOLS):
+            t = ClickCard(padding=16, spacing=6)
+            t.lay.addLayout(hbox(IconBadge(ic, C["accent"], 34, 17), label(title, "H3"), None,
+                                 pro_tag() if pro else None, spacing=10))
+            t.lay.addWidget(label(line, "Faint", wrap=True))
+            t.clicked.connect(lambda k=key: state.navigate.emit(k))
+            tg.addWidget(t, i // 4, i % 4)
+        body.addLayout(tg)
+        body.addStretch(1)
+
+        hub().sample.connect(self._on_sample)
+        state.reports_changed.connect(self._refresh)
+        state.renders_changed.connect(self._renders)
+        state.activity_changed.connect(self._work)
+        self._latest_rid = None
+        self._apps_cache = None
+
+    @staticmethod
+    def _greeting() -> str:
+        h = time.localtime().tm_hour
+        part = "Good morning" if h < 12 else "Good afternoon" if h < 18 else "Good evening"
+        name = (get_db().get_setting("user.name") or "").strip()
+        return f"{part}, {name}" if name else part
+
+    def on_show(self):
+        hub().start()
+        self._refresh()
+
+    def _refresh(self):
+        self._work()
+        self._health()
+        self._renders()
+        self._apps()
+        self._next_steps()
+        if hub().last is not None:
+            self._on_sample(hub().last)
+
+    # ------------------------------------------------------------------ live
+    def _on_sample(self, s):
+        if not self.isVisible():
+            return
+        h = list(hub().monitor.history)
+        open_apps = len(s.apps)
+        self.cpu.set(pct(s.cpu), f"{open_apps} creative app{'s' if open_apps != 1 else ''} open", [x.cpu for x in h])
+        self.ram.set(fmt_gb(s.ram_used), f"of {fmt_gb(s.ram_total)}" if s.ram_total else "", [x.ram_used for x in h])
+        if s.ram_total:
+            self.ram.spark.max_value = s.ram_total
+        if s.gpu is None and s.vram_used is None:
+            self.gpu.set("—", "Not available on this PC")
+            self.vram.set("—", "")
+        else:
+            self.gpu.set(pct(s.gpu), (s.gpu_name or "")[:40], [x.gpu for x in h])
+            self.vram.set(fmt_gb(s.vram_used), f"of {fmt_gb(s.vram_total)}" if s.vram_total else "",
+                          [x.vram_used for x in h])
+            if s.vram_total:
+                self.vram.spark.max_value = s.vram_total
+        ws = hub().monitor.warnings(s)
+        if [w[1] for w in ws] != getattr(self, "_live_ws", None):
+            self._live_ws = [w[1] for w in ws]
+            self._warnings()
+
+    # ------------------------------------------------------------------ work
+    def _work(self):
+        db = get_db()
+        days = 14
+        now = time.time()
+        start_today = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        buckets = [0.0] * days
+        for r in db.query("SELECT started_at, active_seconds FROM work_sessions WHERE started_at>=?",
+                          (start_today - (days - 1) * 86400,)):
+            i = int((r["started_at"] - (start_today - (days - 1) * 86400)) // 86400)
+            if 0 <= i < days:
+                buckets[i] += (r["active_seconds"] or 0) / 3600
+        labels = [time.strftime("%d %b", time.localtime(start_today - (days - 1 - i) * 86400)) for i in range(days)]
+        self.chart.setData([("Hours", C["accent"], [round(b, 2) for b in buckets])],
+                           [lb if i % 3 == 0 or i == days - 1 else "" for i, lb in enumerate(labels)])
+        week, prev = sum(buckets[7:]), sum(buckets[:7])
+        self.work_total.setText(f"{week:.1f} h this week")
+        if prev > 0:
+            ch = (week - prev) / prev * 100
+            self.work_delta.setText(f"{ch:+.0f}% vs last week")
+            self.work_delta.setStyleSheet(f"color:{C['good'] if ch >= 0 else C['warning']};")
+            self.work_delta.show()
+        else:
+            self.work_delta.hide()
+
+    # ------------------------------------------------------------------ health
+    def _health(self):
+        rows = get_db().reports(limit=1)
+        clear_layout(self.legend)
+        if not rows:
+            self._latest_rid = None
+            self.health_title.setText("Project health")
+            self.health_sub.setText("Analyse a project to see its score")
+            self.gauge.set_score(None, "No project yet")
+            return
+        r = rows[0]
+        self._latest_rid = int(r["id"])
+        self.health_title.setText(r["project_name"])
+        self.health_sub.setText(f"{ {'blender': 'Blender', 'resolve': 'DaVinci Resolve', 'aftereffects': 'After Effects'}.get(r['app'], r['app'])} · analysed {ago(r['created_at'])}")
+        self.gauge.set_score(float(r["health"] or 0), "Health score")
+        for i, (name, key, col) in enumerate((("Critical", "issues_critical", C["critical"]),
+                                              ("Warnings", "issues_warning", C["warning"]),
+                                              ("Tips", "issues_info", C["info"]))):
+            dot = label("●")
+            dot.setStyleSheet(f"color:{col};")
+            self.legend.addLayout(hbox(dot, label(name, "Muted"), None, label(str(r[key] or 0), "H3"), spacing=6),
+                                  0, i)
+
+    def _open_latest(self):
+        if self._latest_rid:
+            state.open_report.emit(self._latest_rid)
+        else:
+            state.navigate.emit("analyse")
+
+    # ------------------------------------------------------------------ apps
+    def _apps(self):
+        def job(progress=None, cancel=None):
+            from ...core import activity
+            from ...core.apps import detect_apps
+            return detect_apps(), activity.scan_open_projects(tracking=False)
+
+        def done(res):
+            apps, snap = res
+            clear_layout(self.apps_box)
+            running = {}
+            for it in snap.get("items", []):
+                running.setdefault(it["app"], []).append(it)
+            for app_id, lab in (("blender", "Blender"), ("resolve", "DaVinci Resolve"), ("aftereffects", "After Effects")):
+                info = apps.get(app_id, {})
+                its = running.get(app_id, [])
+                if its:
+                    status = "Open: " + ", ".join(i["name"] for i in its[:2])
+                    pill = Pill("Running", C["good"])
+                elif info.get("installed"):
+                    status = f"Installed{' · ' + str(info.get('version')) if info.get('version') else ''}"
+                    pill = Pill("Idle", C["text3"], False)
+                else:
+                    status = "Not found on this PC"
+                    pill = Pill("Not installed", C["text3"], False)
+                self.apps_box.addLayout(hbox(IconBadge(app_id, APP_COLORS.get(app_id, C["accent"]), 32, 16),
+                                             vbox(label(lab, "H3"), label(status, "Faint"), spacing=1), None, pill,
+                                             spacing=10))
+        run_bg(job, done, lambda _m: None)
+
+    # ------------------------------------------------------------------ renders
+    def _renders(self):
+        from ...core import renderqueue
+        clear_layout(self.renders_box)
+        try:
+            jobs = renderqueue.jobs()
+        except Exception:
+            jobs = []
+        active = [j for j in jobs if j["status"] == "rendering"]
+        queued = [j for j in jobs if j["status"] == "queued"]
+        done = [j for j in jobs if j["status"] in ("done", "failed")][-2:]
+        if not jobs:
+            self.renders_box.addWidget(label("Nothing queued. Add .blend files to render them one after another — "
+                                             "even overnight.", "Faint", wrap=True))
+            return
+        for j in active + queued[:3] + done:
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            tot = max(1, j["frames_total"] or 1)
+            bar.setValue(100 if j["status"] == "done" else int(100 * (j["frames_done"] or 0) / tot))
+            bar.setTextVisible(False)
+            bar.setFixedHeight(6)
+            st = {"rendering": f"Rendering · frame {j['frames_done']}/{j['frames_total'] or '?'}",
+                  "queued": "Waiting", "done": "Finished", "failed": "Failed"}.get(j["status"], j["status"])
+            self.renders_box.addLayout(vbox(hbox(label(Path(j["file"]).name, "H3"), None, label(st, "Faint")), bar,
+                                            spacing=4))
+
+    # ------------------------------------------------------------------ warnings & next steps
+    def _warnings(self):
+        clear_layout(self.warn.lay)
+        self.warn.lay.addLayout(card_header("Warnings", "Live hardware and your latest analysis"))
+        items = []
+        for lvl, text in (hub().monitor.warnings(hub().last) if hub().last else []):
+            items.append((lvl, text))
+        rows = get_db().reports(limit=1)
+        if rows:
+            data = get_db().report_data(int(rows[0]["id"])) or {}
+            for f in [f for f in data.get("findings", []) if f.get("severity") == "critical"][:3]:
+                items.append(("critical", f"{rows[0]['project_name']}: {f.get('title')}"))
+            for f in [f for f in data.get("findings", []) if f.get("severity") == "warning"][:2]:
+                items.append(("warning", f"{rows[0]['project_name']}: {f.get('title')}"))
+        if not items:
+            self.warn.lay.addLayout(hbox(IconBadge("good", C["good"], 28, 15), label("Nothing needs your attention.",
+                                                                                      "Muted"), None, spacing=10))
+        for lvl, text in items[:6]:
+            self.warn.lay.addLayout(hbox(IconBadge("alert" if lvl != "info" else "info", C.get(lvl, C["info"]), 26, 14),
+                                         label(text, wrap=True), spacing=10))
+
+    def _next_steps(self):
+        self._warnings()
+        clear_layout(self.next.lay)
+        self.next.lay.addLayout(card_header("Recommended next steps", "What would help most right now"))
+        steps = []
+        rows = get_db().reports(limit=1)
+        if not rows:
+            steps.append(("Analyse your first project", "Drop a .blend, .drp or .aep to get a health score",
+                          lambda: state.navigate.emit("analyse")))
+        else:
+            r = rows[0]
+            rid = int(r["id"])
+            if (r["issues_critical"] or 0) + (r["issues_warning"] or 0):
+                steps.append(("Fix the issues found", f"{r['issues_critical'] or 0} critical · "
+                                                      f"{r['issues_warning'] or 0} warnings in {r['project_name']}",
+                              lambda: state.open_fix.emit(rid)))
+            if r["app"] == "blender":
+                steps.append(("Enhance the look", "Try Cinematic, Bright & clean or Moody on a copy",
+                              lambda: state.navigate.emit("enhance")))
+            if time.time() - float(r["created_at"]) > 3 * 86400:
+                steps.append(("Re-analyse", f"{r['project_name']} was last checked {ago(r['created_at'])}",
+                              lambda: state.navigate.emit("analyse")))
+        if not get_db().get_setting("nodes.blender_library"):
+            steps.append(("Save your best node setups", "Keep node groups, Fusion nodes, presets and LUTs in one place",
+                          lambda: state.navigate.emit("nodes")))
+        if not get_license().has("assistant"):
+            steps.append(("Try Pro free for 7 days", "AI Analysis, Smart Optimizer, Assistant and Colour Assistant",
+                          lambda: state.navigate.emit("settings")))
+        for title, sub, fn in steps[:4]:
+            self.next.lay.addLayout(hbox(vbox(label(title, "H3"), label(sub, "Faint"), spacing=1), None,
+                                         button("Go", "Ghost", "chevron-right", on_click=fn), spacing=10))

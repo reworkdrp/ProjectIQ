@@ -15,6 +15,7 @@ class AppState(QObject):
     open_fix = Signal(int)                 # report id → Fix
     open_enhance = Signal(int)             # report id → Enhance
     analyse_path = Signal(str)             # start analysing a file
+    analyse_live = Signal(str)             # "resolve" / "aftereffects": read the open project from the app
     toast = Signal(str, str)               # text, kind
     notify = Signal(str, str)              # title, body (system notification)
     activity_changed = Signal()            # work sessions / notification history changed

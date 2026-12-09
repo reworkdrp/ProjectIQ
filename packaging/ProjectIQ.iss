@@ -1,6 +1,6 @@
 ; Inno Setup script — produces ProjectIQ_Setup.exe
 #define AppName "ProjectIQ"
-#define AppVersion "1.5.4"
+#define AppVersion "1.6.0"
 #define AppPublisher "ProjectIQ"
 #define AppExe "ProjectIQ.exe"
 

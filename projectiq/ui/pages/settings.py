@@ -126,6 +126,27 @@ class SettingsPage(QWidget):
         mode_card.lay.addWidget(label("Switching reopens ProjectIQ on this page in a second or two. The moon / sun "
                                       "button at the top of the sidebar does the same.", "Faint", wrap=True))
         self.body.addWidget(mode_card)
+        rad = Card(padding=20)
+        rad.lay.addLayout(card_header("Radial toolbar", "A ring of ProjectIQ tools right where you're working in "
+                                                        "Blender, After Effects or DaVinci Resolve"))
+        from PySide6.QtWidgets import QCheckBox as _QCB
+        b1 = _QCB("Show the ProjectIQ button at the screen edge while one of those apps is in front")
+        b1.setChecked(bool(db.get_setting("radial.button", True)))
+        b2 = _QCB("Open the ring with Ctrl + Alt + Space")
+        b2.setChecked(bool(db.get_setting("radial.hotkey", True)))
+
+        def _apply(key, on):
+            get_db().set_setting(key, bool(on))
+            rc = getattr(self.window(), "radial", None)
+            if rc is not None:
+                rc.apply_settings()
+        b1.toggled.connect(lambda on: _apply("radial.button", on))
+        b2.toggled.connect(lambda on: _apply("radial.hotkey", on))
+        rad.lay.addWidget(b1)
+        rad.lay.addWidget(b2)
+        rad.lay.addLayout(hbox(button("Try it", None, "radial", on_click=self._try_radial),
+                               label("Drag the button up or down to move it.", "Faint"), None, spacing=10))
+        self.body.addWidget(rad)
         c.lay.addLayout(card_header("Colour palette", "Drives the gradients, the 3D liquid and the glass tints"))
         row = hbox(spacing=10)
         cur = theme.accent_name(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
@@ -165,6 +186,15 @@ class SettingsPage(QWidget):
         start.currentTextChanged.connect(lambda v: db.set_setting("appearance.start_page", v))
         c2.lay.addLayout(hbox(label("Open on start"), None, start))
         self.body.addWidget(c2)
+
+    def _try_radial(self):
+        rc = getattr(self.window(), "radial", None)
+        from ..radial import RadialController
+        if rc is None:
+            rc = RadialController(self)
+            rc.action.connect(lambda a, k: getattr(self.window(), "radial_action", lambda *_: None)(a, k))
+            self._radial_demo = rc
+        rc.open_menu(app="blender")
 
     def _set_mode(self, key: str):
         win = self.window()

@@ -44,6 +44,9 @@ def _folder_for(path: str) -> Path:
     tag = hashlib.sha1(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()[:6]
     d = root() / f"{p.stem} ({tag})"
     d.mkdir(parents=True, exist_ok=True)
+    src = d / "source.txt"
+    if not src.exists():
+        src.write_text(os.path.abspath(path), encoding="utf-8")
     return d
 
 
@@ -142,32 +145,24 @@ def restore_copy(version_file: str, original: str) -> str:
 
 def restore_replace(version_file: str, original: str) -> str:
     """Replace the original with the version; the current file is kept as a version first."""
+    tmp = original + ".piq-restore"
+    shutil.copy2(version_file, tmp)          # copy first: backing up the current file may prune this version
     if os.path.isfile(original):
         snapshot(original, reason="before restore", force=True)
-    tmp = original + ".piq-restore"
-    shutil.copy2(version_file, tmp)
     os.replace(tmp, original)
     return original
 
 
 def tracked_projects() -> list[dict]:
-    """Projects that have versions: [{path, name, count, latest}]."""
+    """Projects that have versions: [{path, name, count, latest}], newest first."""
     out = []
-    seen = set()
-    rows = get_db().query("SELECT DISTINCT path FROM work_sessions WHERE path IS NOT NULL "
-                          "UNION SELECT path FROM projects")
-    for r in rows:
-        path = r["path"]
-        if not path or path in seen or Path(path).suffix.lower() not in EXTS:
+    for d in root().iterdir():
+        src = d / "source.txt"
+        if not d.is_dir() or not src.exists():
             continue
-        seen.add(path)
-        d = root()
-        import hashlib
-        tag = hashlib.sha1(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()[:6]
-        folder = d / f"{Path(path).stem} ({tag})"
-        if not folder.exists():
-            continue
-        vs = [f for f in folder.iterdir() if f.suffix.lower() == Path(path).suffix.lower()]
+        path = src.read_text(encoding="utf-8").strip()
+        ext = Path(path).suffix.lower()
+        vs = [f for f in d.iterdir() if f.suffix.lower() == ext]
         if vs:
             out.append({"path": path, "name": Path(path).name, "count": len(vs),
                         "latest": max(f.stat().st_mtime for f in vs)})

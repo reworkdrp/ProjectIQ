@@ -17,6 +17,7 @@ from ...core.findings import finding_level, fmt_num
 from ...core.licensing import get_license
 from ...core.optimizer import optimise
 from ..paywall import require_pro
+from ..nav import switch
 from ..state import state
 from ..theme import APP_COLORS, C, health_color
 from ..motion import LiquidProgress, burst
@@ -139,7 +140,8 @@ class FixPage(QWidget):
                 "renders and a visual-difference check", pro=True)
         else:
             outer, self.body, right = page_scaffold(
-                "Fix", "Apply up to two safe optimisations at a time to a separate copy. Your original is never modified")
+                "Fix", "Apply up to two safe optimisations at a time to a separate copy. Your original is never modified",
+                switch=switch("fix"))
         self.picker = QComboBox()
         self.picker.setMinimumWidth(340)
         self.picker.activated.connect(self._picked)

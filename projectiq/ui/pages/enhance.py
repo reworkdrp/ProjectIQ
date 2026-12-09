@@ -18,6 +18,7 @@ from ...core.paths import data_dir
 from ...core.preview import compare_image_stats, image_stats
 from ...core.rules_blender import preview_findings
 from ..paywall import require_pro
+from ..nav import switch
 from ..state import state
 from ..theme import C, SEV_COLORS
 from ..ai_ui import answer_view, ask_consent, provider_status
@@ -46,10 +47,11 @@ class EnhancePage(QWidget):
         if self.doctor:
             outer, self.body, right = page_scaffold(
                 "Scene Doctor", "Free: Scene Check measures your render · Pro: AI Scene Doctor critiques it",
-                pro=False, switch=SubNav([("ai_analysis", "Project analysis"), ("doctor", "Scene Doctor")], "doctor"))
+                pro=False, switch=switch("doctor"))
         else:
             outer, self.body, right = page_scaffold(
-                "Enhance", "Creative recommendations that elevate your work without changing its artistic direction")
+                "Recommendations", "Creative suggestions that elevate your work without changing its artistic "
+                                   "direction", switch=switch("recommend"))
         self.picker = QComboBox()
         self.picker.setMinimumWidth(340)
         self.picker.activated.connect(lambda i: self.picker.itemData(i) and self.load(self.picker.itemData(i)))

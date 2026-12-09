@@ -112,6 +112,13 @@ def analyse_drp(path: str) -> dict:
     return data
 
 
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:
+        return None
+
+
 def analyse_live() -> dict | None:
     """Query a running Resolve via its scripting API (Resolve Studio / external scripting enabled)."""
     try:
@@ -129,28 +136,69 @@ def analyse_live() -> dict | None:
             return None
         out = {"source": "live", "file": proj.GetName(), "timelines": proj.GetTimelineCount(),
                "video_clips": 0, "audio_clips": 0, "video_tracks": 0, "fusion_comps": 0,
-               "media_files": [], "codecs": {}, "resolutions": {}, "missing_media": []}
+               "media_files": [], "codecs": {}, "resolutions": {}, "missing_media": [],
+               "timeline_detail": [], "clips": [], "fusion": [], "proxies_linked": 0}
         codecs, res = Counter(), Counter()
+        seen_media = {}
         for i in range(1, proj.GetTimelineCount() + 1):
             tl = proj.GetTimelineByIndex(i)
             vt = tl.GetTrackCount("video")
+            at = tl.GetTrackCount("audio")
             out["video_tracks"] += vt
+            td = {"name": tl.GetName(), "video_tracks": vt, "audio_tracks": at, "video_clips": 0,
+                  "audio_clips": 0, "fusion_comps": 0, "graded_clips": 0, "max_nodes": 0,
+                  "fps": _safe(lambda: tl.GetSetting("timelineFrameRate")),
+                  "resolution": _safe(lambda: f"{tl.GetSetting('timelineResolutionWidth')}x"
+                                              f"{tl.GetSetting('timelineResolutionHeight')}"),
+                  "duration_frames": _safe(lambda: tl.GetEndFrame() - tl.GetStartFrame())}
             for t in range(1, vt + 1):
                 for item in tl.GetItemListInTrack("video", t) or []:
                     out["video_clips"] += 1
-                    out["fusion_comps"] += item.GetFusionCompCount() or 0
+                    td["video_clips"] += 1
+                    nf = item.GetFusionCompCount() or 0
+                    out["fusion_comps"] += nf
+                    td["fusion_comps"] += nf
+                    nodes = _safe(lambda: item.GetNumNodes()) or 0
+                    if nodes > 1:
+                        td["graded_clips"] += 1
+                    td["max_nodes"] = max(td["max_nodes"], nodes)
+                    clip = {"timeline": tl.GetName(), "track": t, "name": _safe(lambda: item.GetName()),
+                            "frames": _safe(lambda: item.GetDuration()), "nodes": nodes, "fusion": nf}
+                    for k in range(1, nf + 1):
+                        comp = _safe(lambda: item.GetFusionCompByIndex(k))
+                        tools = Counter()
+                        try:
+                            for tool in (comp.GetToolList(False) or {}).values():
+                                tools[tool.GetAttrs().get("TOOLS_RegID", "?")] += 1
+                        except Exception:
+                            pass
+                        out["fusion"].append({"timeline": tl.GetName(), "clip": clip["name"], "index": k,
+                                              "tools": dict(tools), "tool_count": sum(tools.values())})
                     mpi = item.GetMediaPoolItem()
                     if mpi:
                         props = mpi.GetClipProperty() or {}
                         codecs[props.get("Video Codec", "?")] += 1
                         res[props.get("Resolution", "?")] += 1
                         fp = props.get("File Path")
+                        clip.update(codec=props.get("Video Codec"), resolution=props.get("Resolution"),
+                                    fps=props.get("FPS"), path=fp, proxy=props.get("Proxy"),
+                                    proxy_path=props.get("Proxy Media Path"))
+                        if props.get("Proxy Media Path"):
+                            out["proxies_linked"] += 1
                         if fp:
                             out["media_files"].append(fp)
-                            if not os.path.exists(fp):
+                            if fp not in seen_media:
+                                seen_media[fp] = os.path.exists(fp)
+                            if not seen_media[fp]:
                                 out["missing_media"].append(fp)
-            for t in range(1, tl.GetTrackCount("audio") + 1):
-                out["audio_clips"] += len(tl.GetItemListInTrack("audio", t) or [])
+                    if len(out["clips"]) < 3000:
+                        out["clips"].append(clip)
+            for t in range(1, at + 1):
+                n = len(tl.GetItemListInTrack("audio", t) or [])
+                out["audio_clips"] += n
+                td["audio_clips"] += n
+            out["timeline_detail"].append(td)
+        out["missing_media"] = list(dict.fromkeys(out["missing_media"]))
         out["codecs"], out["resolutions"] = dict(codecs), dict(res)
         out["video_files"] = len(set(out["media_files"]))
         return out

@@ -166,6 +166,12 @@ jobs:
           if ($before -ne $after) { throw "ORIGINAL FILE WAS MODIFIED" }
           python tests\check_e2e.py optimise $out
 
+      - name: v1.6 features with real Blender (nodes, asset library, enhance, pack, render queue, versions)
+        shell: pwsh
+        run: |
+          python tests\e2e_v16.py $env:BLENDER_EXE "$env:RUNNER_TEMP\v16"
+          if ($LASTEXITCODE -ne 0) { throw "v1.6 end-to-end checks failed" }
+
       - name: Second launch hands over to the running app (single instance, start-with-Windows mode)
         shell: pwsh
         run: |
