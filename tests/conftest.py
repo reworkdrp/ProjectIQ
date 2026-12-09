@@ -77,3 +77,16 @@ def local_ai(monkeypatch):
     monkeypatch.setattr(localai, "installed", lambda: True)
     monkeypatch.setattr(localai, "chat", fake_chat)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _pretend_apple_silicon(monkeypatch, request):
+    """Tests run on Intel Macs too; the AI tests need the Apple Silicon path unless a test says otherwise."""
+    if "real_arch" in request.keywords:
+        return
+    from projectiq.core import paths
+    monkeypatch.setattr(paths, "apple_silicon", lambda: True)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_arch: use the computer's real processor type (no Apple Silicon stand-in)")

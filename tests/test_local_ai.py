@@ -243,3 +243,24 @@ def test_run_ai_never_asks_for_a_key(app, fresh_db, monkeypatch):
     errs = []
     ai_ui.run_ai(None, lambda: "x", lambda t: None, errs.append)          # setup declined in tests
     assert errs and "api key" not in errs[0].lower() and "paste" not in errs[0].lower() and "GB" in errs[0]
+
+
+@pytest.mark.real_arch
+def test_intel_mac_is_told_ai_needs_apple_silicon(monkeypatch):
+    from projectiq.core import paths
+    monkeypatch.setattr(localai.sys, "platform", "darwin")
+    monkeypatch.setattr(paths, "apple_silicon", lambda: False)
+    ok, why = localai.supported()
+    assert not ok and "Apple Silicon" in why
+
+
+@pytest.mark.real_arch
+def test_rosetta_counts_as_apple_silicon(monkeypatch):
+    from projectiq.core import paths
+    import platform, subprocess
+    monkeypatch.setattr(paths.sys, "platform", "darwin")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "1\n", ""))
+    assert paths.apple_silicon() is True
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "0\n", ""))
+    assert paths.apple_silicon() is False
