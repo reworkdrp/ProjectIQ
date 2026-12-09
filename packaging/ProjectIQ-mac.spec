@@ -48,7 +48,7 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ProjectIQ", console=False, upx=False,
-          target_arch="arm64", argv_emulation=False)
+          target_arch=os.environ.get("PIQ_TARGET_ARCH") or None, argv_emulation=False)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="ProjectIQ")
 
 

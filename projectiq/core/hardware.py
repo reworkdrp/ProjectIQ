@@ -150,7 +150,8 @@ def _mac_gpus() -> list[dict]:
                   if "nvidia" in vendor_raw else "Other")
         out.append({"name": name, "vram_gb": round(vram, 1), "vendor": vendor, "driver": "", "cuda": False,
                     "metal": True, "unified": apple, "cores": g.get("sppci_cores")})
-    if not out and platform.machine() == "arm64":
+    from .paths import apple_silicon
+    if not out and apple_silicon():
         # every Apple Silicon Mac has its GPU on the chip; some Macs (virtual ones too) don't list it as a display
         chip = (_run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]).strip() or "Apple Silicon")
         chip = chip.replace(" (Virtual)", "")

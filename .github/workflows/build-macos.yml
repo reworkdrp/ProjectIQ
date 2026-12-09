@@ -10,9 +10,22 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26            # Apple Silicon (macOS 26 Tahoe)
-    timeout-minutes: 120
+    # Apple Silicon build plus an Intel build (Intel Macs, and Apple Silicon through Rosetta);
+    # each is tested on its own Mac and published to its own branch
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            arch: arm64
+            blender_arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+            blender_arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     env:
+      PIQ_TARGET_ARCH: ${{ matrix.arch }}
       PYTHONUTF8: "1"
       BLENDER_VERSION: "5.3.1"
       BLENDER_SERIES: "5.3"
@@ -45,6 +58,7 @@ jobs:
         run: |
           pyinstaller packaging/ProjectIQ-mac.spec --noconfirm --clean
           test -d dist/ProjectIQ.app
+          file dist/ProjectIQ.app/Contents/MacOS/ProjectIQ | grep -q "${{ matrix.arch }}"
           codesign --force --deep --sign - dist/ProjectIQ.app      # ad-hoc signature (Apple Silicon needs one)
           codesign --verify --deep --strict dist/ProjectIQ.app
           plutil -p dist/ProjectIQ.app/Contents/Info.plist | grep -E "CFBundleShortVersionString|CFBundleIdentifier|blend|uproject"
@@ -76,7 +90,8 @@ jobs:
           import json, os
           hw = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "hardware.json")))["hardware"]
           assert hw["cpu"] and hw["ram_gb"] > 0 and hw["storage"], hw
-          assert any(g.get("vendor") == "Apple" and g.get("vram_gb", 0) > 0 for g in hw["gpus"]), hw["gpus"]
+          if os.uname().machine == "arm64":
+              assert any(g.get("vendor") == "Apple" and g.get("vram_gb", 0) > 0 for g in hw["gpus"]), hw["gpus"]
           print("hardware ok:", hw["cpu"], hw["gpus"])
           PY
 
@@ -94,7 +109,7 @@ jobs:
 
       - name: Download Blender for Mac (for the integration test)
         run: |
-          curl -fsSL -o blender.dmg "https://download.blender.org/release/Blender$BLENDER_SERIES/blender-$BLENDER_VERSION-macos-arm64.dmg"
+          curl -fsSL -o blender.dmg "https://download.blender.org/release/Blender$BLENDER_SERIES/blender-$BLENDER_VERSION-macos-${{ matrix.blender_arch }}.dmg"
           hdiutil attach blender.dmg -nobrowse -mountpoint /Volumes/Blender
           cp -R /Volumes/Blender/Blender.app "$RUNNER_TEMP/"
           hdiutil detach /Volumes/Blender
@@ -132,19 +147,18 @@ jobs:
           echo "ProjectIQ.dmg built and tested by run $GITHUB_RUN_ID from commit $GITHUB_SHA" > publish/BUILD_INFO.txt
           echo "SHA256: $(shasum -a 256 publish/ProjectIQ.dmg | cut -d' ' -f1)" >> publish/BUILD_INFO.txt
           cd publish
-          git init -q -b release-mac
+          git init -q -b release-mac-${{ matrix.arch }}
           git config user.name "ProjectIQ CI"
           git config user.email "ci@projectiq.local"
           git add -A
           git commit -q -m "Tested Mac app from $GITHUB_SHA"
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" release-mac
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" release-mac-${{ matrix.arch }}
 
-      - name: Upload Mac app
+      - name: Upload screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ProjectIQ-mac
+          name: screenshot-mac-${{ matrix.arch }}
           path: |
-            dist/ProjectIQ.dmg
             screenshot-macos.png
           if-no-files-found: warn

@@ -6,6 +6,22 @@ import sys
 from pathlib import Path
 
 
+def apple_silicon() -> bool:
+    """True on an Apple Silicon Mac, also when ProjectIQ itself runs through Rosetta (Intel build)."""
+    import platform
+    if sys.platform != "darwin":
+        return False
+    if platform.machine() == "arm64":
+        return True
+    try:
+        import subprocess
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True,
+                             text=True, timeout=5).stdout.strip()
+        return out == "1"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def resource_root() -> Path:
     """Folder that holds bundled resources (integration scripts, assets)."""
     if getattr(sys, "frozen", False):

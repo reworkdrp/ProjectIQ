@@ -257,14 +257,6 @@ jobs:
           git commit -q -m "Tested installer from $env:GITHUB_SHA"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" release
 
-      - name: Upload installer
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ProjectIQ_Setup
-          path: dist/ProjectIQ_Setup.exe
-          if-no-files-found: ignore
-
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4

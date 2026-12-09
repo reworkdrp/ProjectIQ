@@ -92,7 +92,8 @@ def installed() -> bool:
 def supported() -> tuple[bool, str]:
     """Can this computer run it? Apple Silicon or 64-bit Windows, and enough disk space."""
     import platform
-    if sys.platform == "darwin" and platform.machine() != "arm64":
+    from .paths import apple_silicon
+    if sys.platform == "darwin" and not apple_silicon():
         return False, "ProjectIQ AI needs a Mac with Apple Silicon (M1 or newer)."
     if sys.platform == "win32" and platform.machine().lower() not in ("amd64", "x86_64"):
         return False, "ProjectIQ AI needs 64-bit Windows on an Intel or AMD processor."
