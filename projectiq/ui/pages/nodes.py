@@ -80,7 +80,8 @@ class NodeCard(Card):
             except OSError:
                 code = ""
             lines = [ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("//")][:3]
-            pre = label("\n".join(ln[:60] for ln in lines), "Mono")
+            pre = label("\n".join(ln if len(ln) <= 42 else ln[:41] + "…" for ln in lines), "Mono")
+            pre.setToolTip(code)
             pre.setStyleSheet(f"background:{C['bg2']};border-radius:8px;padding:8px;")
             self.lay.addWidget(pre)
         if item.get("missing"):
@@ -234,6 +235,8 @@ class NodesPage(QWidget):
         fc.lay.addWidget(label("Using one: drag its card onto the Fusion Node Editor, or Copy and press Ctrl+V there.",
                                "Faint", wrap=True))
         add.addWidget(fc, 1)
+        body.addLayout(add)
+        add = hbox(spacing=16)
         ac = Card(padding=18, spacing=10)
         ac.lay.addLayout(card_header("After Effects", "Expressions ready to paste, and your own animation presets"))
         ac.lay.addLayout(hbox(button("Import my AE presets", "Primary", "aftereffects", on_click=self.import_ae_presets),

@@ -25,8 +25,8 @@ from ..paywall import require_pro
 from ..state import state
 from ..theme import APP_COLORS, APP_LABELS, C
 from ..viz import Gauge
-from ..widgets import (Card, IconBadge, Pill, button, card_header, clear_layout, hbox, label, page_scaffold, pro_tag,
-                       run_bg, vbox)
+from ..widgets import (Card, FlowGrid, IconBadge, Pill, button, card_header, clear_layout, hbox, label,
+                       page_scaffold, pro_tag, run_bg, vbox)
 
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")
 PROJECT_EXTS = {".blend": "blender", ".aep": "aftereffects", ".aepx": "aftereffects", ".uproject": "unreal",
@@ -39,19 +39,20 @@ class LookCard(Card):
         self.look, self.page = look, page
         self.img = QLabel()
         self.img.setAlignment(Qt.AlignCenter)
-        self.img.setMinimumHeight(150)
+        self.img.setMinimumHeight(120)
+        self.img.setMinimumWidth(160)
         if frame:
             out = os.path.join(page.tmp, f"look_{abs(hash((look['name'], frame))) % 10**8}.png")
             try:
                 if not os.path.exists(out):
                     L.preview(frame, look, out, 640)
-                self.img.setPixmap(QPixmap(out).scaled(300, 169, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.img.setPixmap(QPixmap(out).scaled(240, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             except Exception:  # noqa: BLE001
                 self.img.setText("Preview unavailable")
         else:
             self.img.setText("Add a frame to preview")
         self.lay.addWidget(self.img)
-        self.pick = QCheckBox(look["name"])
+        self.pick = QCheckBox(look["name"].replace("&", "&&"))
         self.pick.setStyleSheet("font-weight:600;")
         self.lay.addLayout(hbox(self.pick, None, Pill("AI" if look.get("source") == "ai" else "Preset",
                                                       C["accent"] if look.get("source") == "ai" else C["text3"],
@@ -93,20 +94,21 @@ class ColourPage(QWidget):
         self.proj_title = label("Choose a project to start", "H2")
         self.proj_sub = label("Pick a .blend, .aep, .uproject — or use the project open in its app. ProjectIQ gets "
                               "frames from it automatically.", "Faint", wrap=True)
-        open_row = hbox(label("Open now in:", "Faint"), spacing=6)
+        self.gauge.setFixedWidth(200)
+        self.clear_btn = button("Clear", "Ghost", "trash", on_click=self._clear)
+        top.lay.addLayout(hbox(self.gauge, vbox(self.proj_title, self.proj_sub, None, spacing=6), 1, spacing=18))
+        open_row = hbox(label("Use the project open in", "Faint"), spacing=6)
         for app in ("blender", "resolve", "aftereffects", "unreal"):
             open_row.addWidget(button(APP_LABELS[app].replace("DaVinci ", ""), "Ghost", app,
                                       on_click=lambda _=False, a=app: self._use_open(a)))
         open_row.addStretch(1)
-        self.clear_btn = button("Clear", "Ghost", "trash", on_click=self._clear)
-        top.lay.addLayout(hbox(self.gauge, vbox(self.proj_title, self.proj_sub, open_row, hbox(self.clear_btn, None),
-                                                spacing=6), spacing=18))
+        open_row.addWidget(self.clear_btn)
+        top.lay.addLayout(open_row)
         body.addWidget(top)
 
         # ---- 2. shot match
         self.grid_card = Card(padding=18, spacing=10)
-        self.grid = QGridLayout()
-        self.grid.setSpacing(12)
+        self.grid = FlowGrid(min_w=280, spacing=12)
         self.grid_card.lay.addLayout(card_header("Shot match", "Measured per frame — flagged shots don't match the rest"))
         self.grid_card.lay.addLayout(self.grid)
         self.grid_card.hide()
@@ -125,9 +127,10 @@ class ColourPage(QWidget):
         self.count.setCurrentIndex(1)
         self.ai_btn = button("Design looks with AI", "Primary", "sparkle", on_click=self._ai_looks)
         lk.lay.addLayout(hbox(self.direction, self.count, self.ai_btn, spacing=8))
-        self.looks_grid = QGridLayout()
-        self.looks_grid.setSpacing(12)
-        lk.lay.addLayout(self.looks_grid)
+        self.looks_grid = FlowGrid(min_w=260, spacing=12)
+        self.looks_host = QWidget()
+        self.looks_host.setLayout(self.looks_grid)
+        lk.lay.addWidget(self.looks_host)
         self.level = QComboBox()                 # Unreal: which level to grade
         self.level.setEditable(True)
         self.level.hide()
@@ -151,6 +154,17 @@ class ColourPage(QWidget):
         self._show_looks()
 
     # ------------------------------------------------------------------ labels
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._relayout()
+
+    def _relayout(self):
+        w = max(300, self.looks_host.width() or self.width() - 340)
+        self.looks_grid.cols = 0
+        self.looks_grid.relayout(w)
+        self.grid.cols = 0
+        self.grid.relayout(w)
+
     def _labels(self):
         pro = get_license().has("colour_assistant")
         self.ai_btn.setText("Design looks with AI" if pro else "🔒 Design looks with AI")
@@ -285,7 +299,7 @@ class ColourPage(QWidget):
 
     def _clear(self):
         self.files, self.res, self.project, self.app = [], None, None, None
-        clear_layout(self.grid)
+        self.grid.setItems([])
         self.grid_card.hide()
         self.out_card.hide()
         self.gauge.set_score(None)
@@ -303,8 +317,8 @@ class ColourPage(QWidget):
             except Exception:  # noqa: BLE001
                 continue
         self.res = CM.consistency(frames)
-        clear_layout(self.grid)
         self.grid_card.show()
+        cards = []
         sc = self.res.get("score")
         self.gauge.set_score(sc, "Shot match")
         for i, f in enumerate(self.res["frames"]):
@@ -320,15 +334,16 @@ class ColourPage(QWidget):
                                   f"{f['saturation']:.2f} · warm {f['warmth']:+.2f}", "Faint", wrap=True))
             for n in f.get("notes", [])[:3]:
                 c.lay.addWidget(label("•  " + n["label"] + ": " + n["text"], "Muted", wrap=True))
-            self.grid.addWidget(c, i // 3, i % 3)
+            cards.append(c)
+        self.grid.setItems(cards)
+        self._relayout()
 
     # ------------------------------------------------------------------ looks
     def _show_looks(self):
-        clear_layout(self.looks_grid)
         frame = self.files[0] if self.files else None
         self.cards = [LookCard(lk, frame, self) for lk in self.looks]
-        for i, card in enumerate(self.cards):
-            self.looks_grid.addWidget(card, i // 4, i % 4)
+        self.looks_grid.setItems(self.cards)
+        self._relayout()
 
     def save_luts(self, look: dict):
         from ...core.looks_apply import export_luts

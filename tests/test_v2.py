@@ -64,7 +64,7 @@ def make_ue_project(root: Path, engine="5.4") -> Path:
     return up
 
 
-HW = {"cpu": {"name": "CPU", "cores": 8, "threads": 16}, "ram_gb": 16,
+HW = {"cpu": "AMD Ryzen 7 5800X", "cpu_cores": 8, "cpu_threads": 16, "ram_gb": 16, "ram_available_gb": 9,
       "gpus": [{"name": "RTX 3060", "vram_gb": 6, "vendor": "NVIDIA", "cuda": True}], "storage": []}
 
 
