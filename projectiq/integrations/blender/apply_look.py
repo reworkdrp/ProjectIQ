@@ -73,6 +73,46 @@ def compositor(scene):
     return tree, [n.inputs["Image"] for n in outs + viewers]
 
 
+def set_cdl(cb, slope, offset, power):
+    """ASC-CDL on a Color Balance node. Blender 4.x: node properties. Blender 5.x: Type menu + "Color Slope"…
+    inputs, where colour inputs can't go below 0 — a negative offset is split into Base Offset (any sign) plus a
+    non-negative Color Offset, which Blender adds together (checked against renders)."""
+    sockets = {i.identifier: i for i in cb.inputs}
+    if hasattr(cb, "correction_method"):
+        cb.correction_method = "OFFSET_POWER_SLOPE"
+        cb.slope, cb.power, cb.offset = list(slope), list(power), list(offset)
+        try:
+            cb.offset_basis = 0.0
+        except (AttributeError, TypeError):
+            pass
+        return
+    sockets["Type"].default_value = "Offset/Power/Slope (ASC-CDL)"
+    base = min(0.0, min(offset))
+    sockets["Color Slope"].default_value = list(slope) + [1.0]
+    sockets["Color Power"].default_value = list(power) + [1.0]
+    sockets["Base Offset"].default_value = base
+    sockets["Color Offset"].default_value = [v - base for v in offset] + [1.0]
+    for ident in ("Base Slope", "Base Power"):
+        sockets[ident].default_value = 1.0
+
+
+def mix(node, blend, x, y):
+    """A colour Mix node that works in the compositor of every Blender: (node, A input, B input, output)."""
+    if hasattr(bpy.types, "CompositorNodeMixRGB"):            # Blender 4.x
+        n = node("CompositorNodeMixRGB", x, y)
+        n.blend_type, n.use_clamp = blend, blend == "ADD"
+        n.inputs[0].default_value = 1.0
+        return n, n.inputs[1], n.inputs[2], n.outputs[0]
+    n = node("ShaderNodeMix", x, y)                            # Blender 5.x
+    n.data_type, n.blend_type = "RGBA", blend
+    n.clamp_result = blend == "ADD"
+    n.clamp_factor = True
+    ins = {i.identifier: i for i in n.inputs}
+    outs = {o.identifier: o for o in n.outputs}
+    ins["Factor_Float"].default_value = 1.0
+    return n, ins["A_Color"], ins["B_Color"], outs["Result_Color"]
+
+
 def add_grade(scene, look):
     vs = scene.view_settings
     tree, inputs = compositor(scene)
@@ -110,55 +150,24 @@ def add_grade(scene, look):
         cur = to_disp.outputs["Image"]
         x += 200
     cb = node("CompositorNodeColorBalance", x, y)
-    cb.correction_method = "OFFSET_POWER_SLOPE"
-    for key in ("slope", "power", "offset"):          # node properties (4.x) or input sockets (newer)
-        val = list(look[key])
-        try:
-            setattr(cb, key, val)
-        except (AttributeError, TypeError):
-            sock = next((s for s in cb.inputs if s.name.lower() == key), None)
-            if sock is not None:
-                sock.default_value = val + [1.0] * (len(sock.default_value) - 3)
-    for key in ("offset_basis",):
-        try:
-            setattr(cb, key, 0.0)
-        except (AttributeError, TypeError):
-            sock = next((s for s in cb.inputs if s.name.lower().replace(" ", "_") == key), None)
-            if sock is not None:
-                sock.default_value = 0.0
+    set_cdl(cb, look["slope"], look["offset"], look["power"])
     tree.links.new(cur, cb.inputs["Image"])
     cur = cb.outputs["Image"]
     x += 220
-    if abs(look["sat"] - 1.0) > 1e-4 and not hasattr(bpy.types, "CompositorNodeMixRGB"):
-        hs = node("CompositorNodeHueSat", x, y)       # no Mix node in this Blender: HSV saturation (close)
-        sock = next((s for s in hs.inputs if s.name == "Saturation"), None)
-        if sock is not None:
-            sock.default_value = look["sat"]
-        else:
-            hs.color_saturation = look["sat"]
-        tree.links.new(cur, hs.inputs["Image"])
-        cur = hs.outputs["Image"]
-        x += 220
-        quality = "close"
-    elif abs(look["sat"] - 1.0) > 1e-4:
+    if abs(look["sat"] - 1.0) > 1e-4:
+        # saturation around luminance: grey + (colour − grey) × sat — exact in every Blender
         bw = node("CompositorNodeRGBToBW", x, y - 160)
         tree.links.new(cur, bw.inputs["Image"])
-        sub = node("CompositorNodeMixRGB", x + 180, y)
-        sub.blend_type, sub.use_clamp = "SUBTRACT", False
-        sub.inputs[0].default_value = 1.0
-        tree.links.new(cur, sub.inputs[1])
-        tree.links.new(bw.outputs[0], sub.inputs[2])
-        mul = node("CompositorNodeMixRGB", x + 360, y)
-        mul.blend_type, mul.use_clamp = "MULTIPLY", False
-        mul.inputs[0].default_value = 1.0
-        mul.inputs[2].default_value = (look["sat"], look["sat"], look["sat"], 1.0)
-        tree.links.new(sub.outputs[0], mul.inputs[1])
-        add = node("CompositorNodeMixRGB", x + 540, y)
-        add.blend_type, add.use_clamp = "ADD", True
-        add.inputs[0].default_value = 1.0
-        tree.links.new(mul.outputs[0], add.inputs[1])
-        tree.links.new(bw.outputs[0], add.inputs[2])
-        cur = add.outputs[0]
+        sub = mix(node, "SUBTRACT", x + 180, y)
+        tree.links.new(cur, sub[1])
+        tree.links.new(bw.outputs[0], sub[2])
+        mul = mix(node, "MULTIPLY", x + 360, y)
+        tree.links.new(sub[3], mul[1])
+        mul[2].default_value = (look["sat"], look["sat"], look["sat"], 1.0)
+        add = mix(node, "ADD", x + 540, y)
+        tree.links.new(mul[3], add[1])
+        tree.links.new(bw.outputs[0], add[2])
+        cur = add[3]
         x += 740
     if exact:
         back = node("CompositorNodeConvertColorSpace", x, y)

@@ -133,7 +133,14 @@ class NodeCard(Card):
                    vbox(name, label(f"{APP_NAME.get(app_key, 'DaVinci Resolve')} · {ago(item['created_at'])}",
                                     "Faint"), spacing=1), None, more, spacing=10)
         self.lay.addLayout(top)
+        ue = nodelib.uasset_info(item["file"]) if kind == "uasset" and not item.get("missing") else None
         pills = hbox(Pill(item["label"], color), spacing=6)
+        if ue is not None:
+            if ue["version"]:
+                pills.addWidget(Pill(f"UE {ue['version']}", C["text2"], False))
+            pills.addWidget(Pill("Self-contained", C["good"], False) if not ue["deps"] else
+                            Pill(f"Needs {len(ue['deps'])} other asset{'s' if len(ue['deps']) != 1 else ''}",
+                                 C["warning"], False))
         if item.get("nodes"):
             pills.addWidget(Pill(f"{item['nodes']} node{'s' if item['nodes'] != 1 else ''}", C["text2"], False))
         for t in [t.strip() for t in (item.get("tags") or "").split(",") if t.strip() and t.strip() != "built-in"][:3]:
@@ -157,6 +164,18 @@ class NodeCard(Card):
         if item.get("missing"):
             self.lay.addWidget(label("The saved file is missing — it may have been moved or deleted.", "Faint"))
         actions = hbox(spacing=6)
+        if ue is not None and ue["deps"]:
+            # copying the file alone would leave its textures/meshes missing: Unreal's Migrate brings them along
+            self.lay.addWidget(label("Uses " + ", ".join(d.rsplit("/", 1)[-1] for d in ue["deps"][:3]) +
+                                     ("…" if len(ue["deps"]) > 3 else "") + " — move it with Migrate in Unreal "
+                                     "(right-click › Asset Actions › Migrate).", "Faint", wrap=True))
+            if proj:
+                actions.addWidget(button("Open source project", "Primary", "unreal",
+                                         tip="Opens the project it came from, so you can Migrate it with everything "
+                                             "it uses", on_click=lambda: page.open_source(proj)))
+            actions.addStretch(1)
+            self.lay.addLayout(actions)
+            return
         open_label = {"blender": "Open in Blender", "fusion": "Open in Fusion", "lut": "Open in Resolve",
                       "ffx": "Apply in After Effects", "expression": "Apply in After Effects",
                       "uasset": "Open in Unreal"}
@@ -169,8 +188,8 @@ class NodeCard(Card):
                                       "ffx": "Applies the preset to the layer(s) selected in After Effects",
                                       "expression": "Sets the expression on the property selected in After "
                                                     "Effects",
-                                      "uasset": "Copies the asset into the project open in the Unreal Editor "
-                                                "(Content › ProjectIQ)"}.get(key),
+                                      "uasset": "Copies the asset into the project open in the Unreal Editor, "
+                                                "into the same Content folder it came from"}.get(key),
                                  on_click=lambda: page.send(item)))
         if blender:
             actions.addWidget(button("Copy", None, "copy", tip=BLENDER_TIP, on_click=lambda: page.copy_blender(item)))
@@ -358,7 +377,7 @@ class NodesPage(QWidget):
                                          ("Or by hand", "Blender — Copy, then Ctrl+Shift+V\n"
                                                          "Fusion — Copy, then Ctrl+V\n"
                                                          "After Effects — Copy, Alt-click the stopwatch, Ctrl+V\n"
-                                                         "Unreal — Show file, copy it into Content")), start=1):
+                                                         "Unreal — Show file, copy into Content (or Migrate)")), start=1):
             num = label(str(n), "H3")
             num.setAlignment(Qt.AlignCenter)
             num.setFixedSize(24, 24)

@@ -1,5 +1,6 @@
-"""Talking to a running DaVinci Resolve through its scripting API (Resolve Studio with External scripting = Local,
-or Resolve 19+ free for local scripts). Everything here fails soft: no Resolve → None."""
+"""Talking to a running DaVinci Resolve (19, 20, 21) through its scripting API. Connecting from another app needs
+DaVinci Resolve Studio with Preferences › System › General › External scripting using: Local.
+Everything here fails soft: no Resolve → None, and why_not_connected() says why."""
 from __future__ import annotations
 
 import os
@@ -9,16 +10,76 @@ import time
 _cache = {"resolve": None, "at": 0.0, "failed_at": 0.0}
 
 
-def _module_path() -> None:
+def _lib_candidates() -> list[str]:
+    """Where Resolve keeps its scripting library (fusionscript), newest-first guesses plus the detected install."""
+    out = []
+    if os.environ.get("RESOLVE_SCRIPT_LIB"):
+        out.append(os.environ["RESOLVE_SCRIPT_LIB"])
     if sys.platform == "win32":
-        mod = os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
-                           "Blackmagic Design", "DaVinci Resolve", "Support", "Developer", "Scripting", "Modules")
-        if mod not in sys.path:
-            sys.path.append(mod)
-        lib = os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Blackmagic Design",
-                           "DaVinci Resolve", "fusionscript.dll")
-        if os.path.exists(lib):
-            os.environ.setdefault("RESOLVE_SCRIPT_LIB", lib)
+        try:
+            from ...core.apps import detect_apps
+            exe = detect_apps()["resolve"]["path"]
+            if exe:
+                out.append(os.path.join(os.path.dirname(exe), "fusionscript.dll"))
+        except Exception:
+            pass
+        for var in ("PROGRAMFILES", "PROGRAMW6432"):
+            out.append(os.path.join(os.environ.get(var, r"C:\Program Files"), "Blackmagic Design",
+                                    "DaVinci Resolve", "fusionscript.dll"))
+    elif sys.platform == "darwin":
+        out.append("/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so")
+    else:
+        out += ["/opt/resolve/libs/Fusion/fusionscript.so", "/home/resolve/libs/Fusion/fusionscript.so"]
+    seen, uniq = set(), []
+    for p in out:
+        if p and p.lower() not in seen:
+            seen.add(p.lower())
+            uniq.append(p)
+    return uniq
+
+
+def _load_fusionscript():
+    """Resolve 19, 20 and 21 all ship the same scripting library. Their DaVinciResolveScript.py helper imports the
+    old `imp` module, which no longer exists in Python 3.12 — so the library is loaded directly instead."""
+    import importlib.machinery
+    import importlib.util
+    for lib in _lib_candidates():
+        if not os.path.exists(lib):
+            continue
+        if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+            try:
+                os.add_dll_directory(os.path.dirname(lib))     # its own DLLs sit next to it
+            except OSError:
+                pass
+        try:
+            loader = importlib.machinery.ExtensionFileLoader("fusionscript", lib)
+            spec = importlib.util.spec_from_file_location("fusionscript", lib, loader=loader)
+            mod = importlib.util.module_from_spec(spec)
+            loader.exec_module(mod)
+            return mod
+        except Exception:
+            continue
+    return None
+
+
+def resolve_running() -> bool:
+    try:
+        import psutil
+        return any((p.info.get("name") or "").lower() in ("resolve.exe", "resolve")
+                   for p in psutil.process_iter(["name"]))
+    except Exception:
+        return False
+
+
+def why_not_connected() -> str:
+    """A clear reason when ProjectIQ can't talk to Resolve."""
+    if not resolve_running():
+        return "DaVinci Resolve isn't open."
+    if _load_fusionscript() is None:
+        return ("DaVinci Resolve's scripting library wasn't found — reinstall Resolve or set its location in "
+                "Settings › Apps.")
+    return ("DaVinci Resolve is open but doesn't accept connections. This needs DaVinci Resolve Studio, with "
+            "Preferences › System › General › External scripting using set to Local.")
 
 
 def connect(retry_after: float = 60.0):
@@ -34,10 +95,11 @@ def connect(retry_after: float = 60.0):
             _cache["resolve"] = None
     if now - _cache["failed_at"] < retry_after:
         return None
+    r = None
     try:
-        _module_path()
-        import DaVinciResolveScript as dvr  # type: ignore
-        r = dvr.scriptapp("Resolve")
+        mod = _load_fusionscript()
+        if mod is not None:
+            r = mod.scriptapp("Resolve")
     except Exception:
         r = None
     if r is None:
@@ -45,6 +107,14 @@ def connect(retry_after: float = 60.0):
         return None
     _cache["resolve"], _cache["at"] = r, now
     return r
+
+
+def version() -> str | None:
+    r = connect()
+    try:
+        return r.GetVersionString() if r else None
+    except Exception:
+        return None
 
 
 PAGE_TASKS = {"media": "Media", "cut": "Cut", "edit": "Edit", "fusion": "Fusion", "color": "Color",
@@ -101,8 +171,7 @@ def render_timeline(project: str, timeline: str | None, preset: str | None, out_
     """Render a timeline of the project open in Resolve with a render preset, reporting progress until it ends."""
     r = connect(retry_after=0)
     if r is None:
-        return {"ok": False, "message": "DaVinci Resolve isn't running, or its scripting is off (Preferences › "
-                                        "System › General › External scripting using: Local)."}
+        return {"ok": False, "message": why_not_connected()}
     try:
         pm = r.GetProjectManager()
         proj = pm.GetCurrentProject()

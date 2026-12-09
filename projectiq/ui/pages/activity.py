@@ -190,7 +190,9 @@ class ActivityPage(QWidget):
                                                                 "days"))
         self.task_bars = TaskBars()
         self.task_empty = label("Open a project and work as usual — ProjectIQ's helper inside each app records what "
-                                "you're doing (modelling, shading, Color page, Sequencer…). Resolve needs no helper.",
+                                "you're doing (modelling, shading, Sequencer…). Resolve pages (Edit, Fusion, Color, "
+                                "Fairlight, Deliver) need DaVinci Resolve Studio with External scripting set to Local; "
+                                "with the free Resolve, time is still counted, without the page split.",
                                 "Faint", wrap=True)
         tasks.lay.addWidget(self.task_bars)
         tasks.lay.addWidget(self.task_empty)

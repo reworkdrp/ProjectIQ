@@ -180,9 +180,9 @@ class UEDialog(QDialog):
             w.setEditable(True)
         self.level.addItems(st.get("maps") or [])
         self.seq.addItems(st.get("sequences") or [])
-        self.preset.addItem("Sequencer capture (PNG frames, 1920×1080)", None)
-        for p in st.get("mrq_presets") or []:
+        for p in st.get("mrq_presets") or []:              # the recommended way in UE 5.6–5.8: listed first
             self.preset.addItem(f"Movie Render Queue: {p.split('/')[-1]}", p)
+        self.preset.addItem("Legacy capture (PNG frames, 1920×1080)", None)
         self.out = QLineEdit()
         self.out.setPlaceholderText("Saved/VideoCaptures in the project (leave empty)")
         form.addRow("Map", self.level)
@@ -190,8 +190,10 @@ class UEDialog(QDialog):
         form.addRow("Render with", self.preset)
         form.addRow("Output folder", hbox(self.out, button("Choose…", "Ghost", "folder", on_click=self._pick), spacing=6))
         v.addLayout(form)
-        v.addWidget(label("Close the project in the Unreal Editor first. A Movie Render Queue preset (saved in the "
-                          "project) gives the best quality and its own output settings.", "Faint", wrap=True))
+        v.addWidget(label("Close the project in the Unreal Editor first. A Movie Render Queue preset gives the best "
+                          "quality and its own output settings — save one in Unreal (Window › Cinematics › Movie Render "
+                          "Queue › Save as preset, with the Movie Render Queue plugin on). The legacy capture is "
+                          "kept for projects without a preset; Epic no longer develops it.", "Faint", wrap=True))
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Add to queue")
         bb.accepted.connect(self.accept)
@@ -421,10 +423,11 @@ class RenderQueuePage(QWidget):
 
     def add_resolve(self):
         from ...integrations.resolve import live
-        if live.connect(retry_after=0) is None or not live.project_name():
-            QMessageBox.information(self, "Render queue", "Open your project in DaVinci Resolve first. ProjectIQ "
-                                    "talks to Resolve through its scripting (Preferences › System › General › "
-                                    "External scripting using: Local).")
+        if live.connect(retry_after=0) is None:
+            QMessageBox.information(self, "Render queue", live.why_not_connected())
+            return
+        if not live.project_name():
+            QMessageBox.information(self, "Render queue", "Open your project in DaVinci Resolve first.")
             return
         self._queue(ResolveDialog(self))
 

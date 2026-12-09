@@ -207,6 +207,53 @@ assert beat.startswith("PIQ_BEAT True"), hl[-3000:]
 assert "('PIQ Ring', 'GeometryNodeTree')" in libl, hl[-3000:]
 assert paste.startswith("PIQ_PASTE PIQ Ring True 1"), hl[-3000:]
 out["helper"] = {"task": task, "beat": beat, "paste": paste}
+
+# Copy in ProjectIQ → paste in Blender, through the real registered operator (node group, twice, a material, nothing)
+rust = lib / "PIQ Rust.blend"
+run(f"import bpy; m=bpy.data.materials.new('PIQ Rust'); m.use_nodes=True; "
+    f"m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=(0.5,0.2,0.1,1); "
+    f"bpy.data.libraries.write(r'{rust}', {{m}}, fake_user=True)")
+rid = nodelib._add("blender", "Material", "PIQ Rust", str(rust), "e2e", 0, "")
+PASTE_TEST = f"""
+import os, sys, json, importlib.util
+os.environ['LOCALAPPDATA'] = r'{os.environ["LOCALAPPDATA"]}'
+spec = importlib.util.spec_from_file_location('projectiq_helper', r'{helper}')
+h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+h.register()
+import bpy
+kc = bpy.context.window_manager.keyconfigs.addon
+print('PIQ_KEY', None if kc is None else [(k.idname, k.type, bool(k.ctrl), bool(k.shift)) for km, k in h._keymaps])
+win = bpy.context.window_manager.windows[0]
+area = max(win.screen.areas, key=lambda a: a.width * a.height)
+area.type = 'NODE_EDITOR'; area.ui_type = 'GeometryNodeTree'
+region = next(r for r in area.regions if r.type == 'WINDOW')
+ob = bpy.data.objects['Icosphere']; bpy.context.view_layer.objects.active = ob
+tree = bpy.data.node_groups.new('Target', 'GeometryNodeTree')
+area.spaces.active.node_tree = tree
+def paste():
+    with bpy.context.temp_override(window=win, area=area, region=region, space_data=area.spaces.active):
+        return sorted(bpy.ops.projectiq.paste('EXEC_DEFAULT'))
+clip = r'{nodelib.library_dir() / "clipboard.json"}'
+print('PIQ_P1', paste(), [n.node_tree.name for n in tree.nodes if n.type == 'GROUP'])
+print('PIQ_P2', paste(), len([g for g in bpy.data.node_groups if g.name.startswith('PIQ Ring')]))
+json.dump(json.load(open(r'{nodelib.library_dir() / "next_clip.json"}')), open(clip, 'w'))
+print('PIQ_P3', paste(), ob.active_material.name if ob.active_material else None,
+      [round(x, 2) for x in ob.active_material.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value])
+os.remove(clip)
+print('PIQ_P4', paste())
+"""
+nodelib.copy_for_blender(iid)                                        # what the Copy button does
+mclip = nodelib.copy_for_blender(rid)
+(nodelib.library_dir() / "next_clip.json").write_text(json.dumps(mclip), encoding="utf-8")
+nodelib.copy_for_blender(iid)
+pl = run(PASTE_TEST, str(scene))
+got = {ln.split(" ", 1)[0]: ln.split(" ", 1)[1] for ln in pl.splitlines() if ln.startswith("PIQ_") and " " in ln}
+assert got.get("PIQ_KEY") in (None, "None") or "('projectiq.paste', 'V', True, True)" in got["PIQ_KEY"], pl[-3000:]
+assert got.get("PIQ_P1") == "['FINISHED'] ['PIQ Ring']", pl[-3000:]
+assert got.get("PIQ_P2") == "['FINISHED'] 1", pl[-3000:]
+assert got.get("PIQ_P3") == "['FINISHED'] PIQ Rust [0.5, 0.2, 0.1, 1.0]", pl[-3000:]
+assert got.get("PIQ_P4") == "['CANCELLED']", pl[-3000:]
+out["paste"] = got
 assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
 
 # ---------------------------------------------------------------- library previews rendered in Blender

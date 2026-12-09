@@ -561,6 +561,67 @@ def uasset_thumbnail(path: str) -> bytes | None:
     return None
 
 
+_UE_INFO: dict = {}
+
+
+def uasset_info(path: str) -> dict:
+    """What an asset needs, read from its header (no engine needed):
+    deps    — other project assets it uses (/Game/...). Engine and plugin content is always there, so it isn't listed.
+    version — the Unreal version that saved it ("5.3"), when the file says."""
+    try:
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return {"deps": [], "version": None, "package": None}
+    if key in _UE_INFO:
+        return _UE_INFO[key]
+    with open(path, "rb") as fh:
+        head = fh.read(8 * 1024 * 1024)                      # the name table sits near the start
+    import re
+    m = re.search(rb"\+\+UE([45])\+Release-(\d+)\.(\d+)", head)
+    version = f"{int(m.group(2))}.{int(m.group(3))}" if m else None
+    stem = Path(path).stem
+    deps, package = [], None
+    for raw in re.findall(rb"/Game/[A-Za-z0-9_\-/ ]+", head):
+        pkg = raw.decode("ascii", "ignore").rstrip("/ ")
+        if pkg.rsplit("/", 1)[-1] == stem:                     # itself: the folder it was saved in
+            package = package or pkg
+            continue
+        if pkg.count("/") < 2 or pkg in deps:                  # a bare folder
+            continue
+        deps.append(pkg)
+    _UE_INFO[key] = info = {"deps": deps, "version": version, "package": package}
+    return info
+
+
+def ue_project_version(uproject: str) -> str | None:
+    """The engine a .uproject is set to ("5.3"); None for source builds (a GUID) or when unreadable."""
+    try:
+        eng = str(json.loads(Path(uproject).read_text(encoding="utf-8")).get("EngineAssociation", ""))
+    except (OSError, ValueError):
+        return None
+    parts = eng.split(".")
+    return eng if len(parts) == 2 and all(x.isdigit() for x in parts) else None
+
+
+def _ver(v: str) -> tuple:
+    return tuple(int(x) for x in v.split("."))
+
+
+def ue_fit(item: dict, uproject: str) -> str | None:
+    """Why this asset can't simply be copied into that project — None when it can."""
+    info = uasset_info(item["file"])
+    if info["deps"]:
+        names = ", ".join(d.rsplit("/", 1)[-1] for d in info["deps"][:4]) + ("…" if len(info["deps"]) > 4 else "")
+        return (f"{item['name']} uses {len(info['deps'])} other asset{'s' if len(info['deps']) != 1 else ''} from its "
+                f"project ({names}). Copying the file alone would leave those missing — open the source project and "
+                f"use Unreal's Migrate (right-click the asset › Asset Actions › Migrate), which brings them along.")
+    target = ue_project_version(uproject)
+    if info["version"] and target and _ver(info["version"]) > _ver(target):
+        return (f"{item['name']} was saved with Unreal {info['version']}; {Path(uproject).stem} uses {target}. "
+                f"Unreal can't open assets from a newer version.")
+    return None
+
+
 def _ue_project_of(path: str) -> str | None:
     """The .uproject an asset lives in (the nearest folder above it that has one)."""
     for parent in Path(path).resolve().parents:
@@ -595,13 +656,19 @@ def import_uassets(paths: list[str]) -> list[int]:
 
 
 def install_uasset(item_id: int, uproject: str) -> str:
-    """Copy an Unreal asset into a project (Content/ProjectIQ). The open editor picks it up by itself."""
+    """Copy an Unreal asset into a project, into the same Content folder it was saved in (Unreal assets remember
+    their folder). The open editor picks it up by itself. Never overwrites an asset that's already there."""
     it = get(item_id)
     if not it or not os.path.exists(it["file"]):
         raise FileNotFoundError("The saved asset is missing.")
-    dest = Path(uproject).parent / "Content" / "ProjectIQ"
-    dest.mkdir(parents=True, exist_ok=True)
+    pkg = uasset_info(it["file"]).get("package")
+    rel = Path(*pkg.split("/")[2:-1]) if pkg else Path("ProjectIQ")
+    dest = Path(uproject).parent / "Content" / rel
     dst = dest / Path(it["file"]).name
+    if dst.exists():
+        raise FileExistsError(f"{Path(uproject).stem} already has {dst.stem} in Content/{rel.as_posix()} — "
+                              f"it wasn't replaced.")
+    dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(it["file"], dst)
     used(item_id)
     return str(dst)

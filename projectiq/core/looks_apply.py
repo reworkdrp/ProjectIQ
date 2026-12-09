@@ -86,8 +86,7 @@ def resolve_timelines(chosen: list[dict]) -> list[dict]:
     from .nodelib import resolve_lut_dir
     r = live.connect(retry_after=0)
     if r is None:
-        raise RunError("Open the project in DaVinci Resolve first (Preferences › System › General › External "
-                       "scripting using: Local).")
+        raise RunError(live.why_not_connected())
     proj = r.GetProjectManager().GetCurrentProject()
     tl = proj.GetCurrentTimeline() if proj else None
     if tl is None:
@@ -171,11 +170,41 @@ def ae_copies(src: str, chosen: list[dict], comp: str | None = None, timeout: fl
 
 
 # ------------------------------------------------------------------ Unreal
+UE_SCRIPT_PLUGINS = ("PythonScriptPlugin", "EditorScriptingUtilities")
+
+
+def ensure_ue_plugins(uproject: str, names=UE_SCRIPT_PLUGINS) -> list[str]:
+    """Switch on the plugins ProjectIQ's Unreal scripts need, in the project's .uproject (Epic: the Python Editor
+    Script Plugin has to be enabled per project). A copy of the original is kept next to it the first time.
+    Returns the plugins that were switched on."""
+    import shutil
+    p = Path(uproject)
+    raw = p.read_text(encoding="utf-8-sig")
+    desc = json.loads(raw)
+    plugins = desc.setdefault("Plugins", [])
+    changed = []
+    for name in names:
+        entry = next((e for e in plugins if e.get("Name") == name), None)
+        if entry is None:
+            plugins.append({"Name": name, "Enabled": True})
+            changed.append(name)
+        elif not entry.get("Enabled", False):
+            entry["Enabled"] = True
+            changed.append(name)
+    if changed:
+        backup = p.with_name(p.name + ".projectiq-backup")
+        if not backup.exists():
+            shutil.copy2(p, backup)
+        p.write_text(json.dumps(desc, indent="\t"), encoding="utf-8")
+    return changed
+
+
 def unreal_levels(uproject: str, level: str, chosen: list[dict], cancel=None, timeout: int = 1800) -> list[dict]:
     from .apps import unreal_cmd
     exe = unreal_cmd(uproject)
     if not exe:
         raise RunError("The Unreal Editor wasn't found. Set its location in Settings › Connected apps.")
+    ensure_ue_plugins(uproject)
     folder = output_folder(uproject)
     items = []
     for lk in chosen:
@@ -201,8 +230,8 @@ def unreal_levels(uproject: str, level: str, chosen: list[dict], cancel=None, ti
             raise RunError("The Unreal Editor took too long.")
         time.sleep(0.5)
     if not result.exists():
-        raise RunError("The Unreal Editor closed without finishing. Close the project in the editor first, and "
-                       "check that the Python Editor Script Plugin is enabled (Edit › Plugins).")
+        raise RunError("The Unreal Editor closed without finishing. Close the project in the Unreal Editor first, "
+                       "then try again.")
     res = json.loads(result.read_text(encoding="utf-8"))
     if res.get("error") and not res.get("saved"):
         raise RunError(res["error"])

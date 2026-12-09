@@ -58,12 +58,9 @@ COLUMNS = ("ALTER TABLE render_jobs ADD COLUMN app TEXT DEFAULT 'blender'",
            "ALTER TABLE render_jobs ADD COLUMN preset TEXT",          # AE templates · UE MRQ preset · Resolve preset
            "ALTER TABLE render_jobs ADD COLUMN level TEXT")           # UE map
 APP_EXTS = {".blend": "blender", ".aep": "aftereffects", ".aepx": "aftereffects", ".uproject": "unreal"}
-_ready: set = set()
-
-
 def _db():
     db = get_db()
-    if id(db) not in _ready:
+    if not getattr(db, "_render_jobs_ready", False):      # marked on the database itself (ids get reused)
         db.conn.executescript(SCHEMA)
         for sql in COLUMNS:
             try:
@@ -71,7 +68,7 @@ def _db():
             except Exception:
                 pass
         db.conn.commit()
-        _ready.add(id(db))
+        db._render_jobs_ready = True
     return db
 
 

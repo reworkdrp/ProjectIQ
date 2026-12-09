@@ -154,21 +154,27 @@ def compositor_preview(scene, ng):
     px[int(h * 0.35):int(h * 0.65), int(w * 0.4):int(w * 0.6)] = (0.95, 0.9, 0.85, 1)
     img.pixels.foreach_set(px.astype(np.float32).ravel())
     scene.render.resolution_x, scene.render.resolution_y = w, h
-    scene.use_nodes = True
-    nt = scene.node_tree
-    for n in list(nt.nodes):
-        nt.nodes.remove(n)
+    if hasattr(scene, "compositing_node_group"):              # Blender 5.x: the compositor is a node group
+        nt = bpy.data.node_groups.new("PIQ Preview Compositor", "CompositorNodeTree")
+        nt.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        scene.compositing_node_group = nt
+        comp_in = nt.nodes.new("NodeGroupOutput").inputs[0]
+    else:                                                     # Blender 4.x
+        scene.use_nodes = True
+        nt = scene.node_tree
+        for n in list(nt.nodes):
+            nt.nodes.remove(n)
+        comp_in = nt.nodes.new("CompositorNodeComposite").inputs["Image"]
     src = nt.nodes.new("CompositorNodeImage")
     src.image = img
     grp = nt.nodes.new("CompositorNodeGroup")
     grp.node_tree = ng
-    comp = nt.nodes.new("CompositorNodeComposite")
     inp = next((s for s in grp.inputs if s.type == "RGBA"), None)
     outp = next((s for s in grp.outputs if s.type == "RGBA"), None)
     if inp is None or outp is None:
         return None
     nt.links.new(src.outputs["Image"], inp)
-    nt.links.new(outp, comp.inputs["Image"])
+    nt.links.new(outp, comp_in)
     scene.render.use_compositing = True
     return []
 

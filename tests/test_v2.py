@@ -18,13 +18,24 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+def _settle():
+    """Let background work from the previous test finish before the database is swapped."""
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+    QThreadPool.globalInstance().waitForDone(30000)
+    if QApplication.instance():
+        QApplication.processEvents()
+
+
 @pytest.fixture
 def fresh_db(tmp_path, monkeypatch):
+    _settle()
     old = dbmod._db
     dbmod._db = dbmod.Database(tmp_path / "t.db")
     dbmod._db.set_setting("trial_started", time.time())
     monkeypatch.setattr("projectiq.core.licensing._trial_marker_get", lambda: None)
     yield dbmod._db
+    _settle()
     dbmod._db = old
 
 
@@ -569,3 +580,98 @@ def test_nodes_page_has_unreal_and_plus_buttons(app, fresh_db):
     for app in ("Blender", "DaVinci Resolve", "After Effects", "Unreal Engine"):
         assert f"Add from {app}" in tips
     assert "Choose .uasset" in texts
+
+
+def _fake_uasset(path, names, version="5.3"):
+    """A .uasset-shaped file: the tag, the saved-by engine branch and a name table of package paths."""
+    body = b"\xc1\x83\x2a\x9e" + b"\x00" * 40 + f"++UE5+Release-{version}\x00".encode()
+    for n in names:
+        s = n.encode() + b"\x00"
+        body += len(s).to_bytes(4, "little") + s
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_bytes(body + b"MaterialFunction\x00" + b"\x00" * 64)
+    return str(path)
+
+
+def test_unreal_dependencies_version_and_same_folder(fresh_db, tmp_path, monkeypatch):
+    from projectiq.core import nodelib, openin, activity
+    from projectiq.core.runner import RunError
+    src = tmp_path / "Src"
+    (src / "Src.uproject").parent.mkdir(parents=True)
+    (src / "Src.uproject").write_text('{"EngineAssociation": "5.3"}')
+    solo = _fake_uasset(src / "Content" / "Mats" / "MF_Noise.uasset",
+                        ["/Game/Mats/MF_Noise", "/Script/Engine", "/Engine/Functions/Engine_MaterialFunctions02"])
+    needy = _fake_uasset(src / "Content" / "Mats" / "M_Brick.uasset",
+                         ["/Game/Mats/M_Brick", "/Game/Textures/T_Brick_D", "/Game/Textures/T_Brick_N",
+                          "/Script/Engine"])
+    newer = _fake_uasset(src / "Content" / "FX" / "NS_Sparks.uasset", ["/Game/FX/NS_Sparks"], version="5.5")
+    i_solo, i_needy, i_newer = (nodelib.get(i) for i in nodelib.import_uassets([solo, needy, newer]))
+    assert nodelib.uasset_info(i_solo["file"]) == {"deps": [], "version": "5.3", "package": "/Game/Mats/MF_Noise"}
+    assert nodelib.uasset_info(i_needy["file"])["deps"] == ["/Game/Textures/T_Brick_D", "/Game/Textures/T_Brick_N"]
+    dst = tmp_path / "Dst"
+    dst.mkdir()
+    (dst / "Dst.uproject").write_text('{"EngineAssociation": "5.4"}')
+    monkeypatch.setattr(activity, "scan_open_projects",
+                        lambda **k: {"items": [{"app": "unreal", "path": str(dst / "Dst.uproject")}]})
+    msg = openin.send_to_app(i_solo)                                  # self-contained: lands in the same folder
+    assert (dst / "Content" / "Mats" / "MF_Noise.uasset").exists() and "Mats › MF_Noise" in msg
+    with pytest.raises(RunError, match="wasn't replaced"):           # never overwrites
+        openin.send_to_app(i_solo)
+    with pytest.raises(RunError, match="Migrate"):                   # would arrive without its textures
+        openin.send_to_app(i_needy)
+    assert not (dst / "Content" / "Mats" / "M_Brick.uasset").exists()
+    with pytest.raises(RunError, match="newer version"):             # 5.5 asset into a 5.4 project
+        openin.send_to_app(i_newer)
+    assert nodelib.ue_project_version(str(dst / "Dst.uproject")) == "5.4"
+    (dst / "Dst.uproject").write_text('{"EngineAssociation": "{1A2B-GUID}"}')   # source build: no version check
+    assert nodelib.ue_project_version(str(dst / "Dst.uproject")) is None
+
+
+def test_unreal_card_offers_migrate_for_assets_with_dependencies(app, fresh_db, tmp_path):
+    from PySide6.QtWidgets import QPushButton, QLabel
+    from projectiq.core import nodelib
+    from projectiq.ui.pages.nodes import NodeCard, NodesPage
+    (tmp_path / "P.uproject").write_text("{}")
+    a = _fake_uasset(tmp_path / "Content" / "M_Brick.uasset", ["/Game/M_Brick", "/Game/Tex/T_Brick_D"])
+    b = _fake_uasset(tmp_path / "Content" / "MF_Noise.uasset", ["/Game/MF_Noise"])
+    page = NodesPage()
+    ids = nodelib.import_uassets([a, b])
+    rows = {r["id"]: r for r in nodelib.items("unreal")}             # the rows the page itself shows
+    needy, solo = (NodeCard(rows[i], page) for i in ids)
+    t = lambda c: [w.text() for w in c.findChildren(QPushButton)] + [w.text() for w in c.findChildren(QLabel)]
+    assert "Open source project" in t(needy) and "Open in Unreal" not in t(needy)
+    assert any("Migrate" in x for x in t(needy)) and any("Needs 1 other asset" in x for x in t(needy))
+    assert "Open in Unreal" in t(solo) and "Show file" in t(solo) and any("Self-contained" in x for x in t(solo))
+
+
+def test_unreal_plugins_switched_on_with_backup(tmp_path):
+    from projectiq.core.looks_apply import ensure_ue_plugins
+    up = tmp_path / "G.uproject"
+    up.write_text(json.dumps({"FileVersion": 3, "EngineAssociation": "5.7",
+                              "Plugins": [{"Name": "PythonScriptPlugin", "Enabled": False}, {"Name": "Water",
+                                                                                              "Enabled": True}]}))
+    original = up.read_text()
+    assert ensure_ue_plugins(str(up)) == ["PythonScriptPlugin", "EditorScriptingUtilities"]
+    d = json.loads(up.read_text())
+    on = {p["Name"]: p["Enabled"] for p in d["Plugins"]}
+    assert on == {"PythonScriptPlugin": True, "Water": True, "EditorScriptingUtilities": True}
+    assert d["EngineAssociation"] == "5.7"
+    assert (tmp_path / "G.uproject.projectiq-backup").read_text() == original
+    assert ensure_ue_plugins(str(up)) == []                           # already on: file left alone
+
+
+def test_resolve_connection_explains_itself(monkeypatch):
+    from projectiq.integrations.resolve import live
+    monkeypatch.setattr(live, "resolve_running", lambda: False)
+    assert "isn't open" in live.why_not_connected()
+    monkeypatch.setattr(live, "resolve_running", lambda: True)
+    monkeypatch.setattr(live, "_load_fusionscript", lambda: object())
+    assert "Studio" in live.why_not_connected() and "Local" in live.why_not_connected()
+    monkeypatch.setattr(live, "_load_fusionscript", lambda: None)
+    assert "scripting library" in live.why_not_connected()
+    monkeypatch.setattr(live, "_lib_candidates", lambda: ["/nope/fusionscript.so"])
+    live._cache.update(resolve=None, failed_at=0.0)
+    monkeypatch.undo()
+    monkeypatch.setattr(live, "_lib_candidates", lambda: ["/nope/fusionscript.so"])
+    live._cache.update(resolve=None, failed_at=0.0)
+    assert live.connect(retry_after=0) is None                        # no library: fails soft, no `imp` needed

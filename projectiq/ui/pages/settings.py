@@ -277,7 +277,8 @@ class SettingsPage(QWidget):
         from ...core import helpers
         what = {"blender": "Helper in Blender: time per activity, Node Library panel, Ctrl+Shift+V paste",
                 "aftereffects": "Helper in After Effects: time per activity and the open project",
-                "unreal": "Helper in the Unreal Editor: time per activity (needs the Python Editor Script Plugin)",
+                "unreal": "Helper in the Unreal Editor: time per activity (uses the Python Editor Script Plugin — switched on for "
+                          "projects you open from ProjectIQ)",
                 "resolve": "Pages (Edit, Color, Fusion…) come from Resolve's scripting — nothing to install"}[key]
         row = hbox(spacing=8)
         if key == "resolve":

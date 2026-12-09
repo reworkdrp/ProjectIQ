@@ -251,21 +251,29 @@ GRADES = {  # (lift, gamma, gain) offsets per channel at full strength
 }
 
 
+def set_color_balance(cb, lgg):
+    """Lift/gamma/gain on a Color Balance node. Blender 4.x keeps them as node properties; Blender 5.x made them
+    inputs ("Color Lift"…), chosen with a Type menu input."""
+    sockets = {i.identifier: i for i in cb.inputs}
+    if "Color Lift" in sockets and not hasattr(cb, "lift"):
+        if "Type" in sockets:
+            sockets["Type"].default_value = "Lift/Gamma/Gain"
+        for ident, vals in zip(("Color Lift", "Color Gamma", "Color Gain"), lgg):
+            sockets[ident].default_value = list(vals) + [1.0]
+        return
+    cb.correction_method = "LIFT_GAMMA_GAIN"
+    cb.lift = list(lgg[0]) + ([1] if len(cb.lift) == 4 else [])
+    cb.gamma = list(lgg[1]) + ([1] if len(cb.gamma) == 4 else [])
+    cb.gain = list(lgg[2]) + ([1] if len(cb.gain) == 4 else [])
+
+
 def a_color_grade(a):
     st = a.get("strength", 0.6)
     style = a.get("style", "teal_orange")
     lift, gamma, gain = GRADES.get(style, GRADES["teal_orange"])
     tree, src, dst = comp_tree()
     cb = tree.nodes.new("CompositorNodeColorBalance")
-    try:
-        cb.correction_method = "LIFT_GAMMA_GAIN"
-        cb.lift = [1 + v * st for v in lift] + ([1] if len(cb.lift) == 4 else [])
-        cb.gamma = [1 + v * st for v in gamma] + ([1] if len(cb.gamma) == 4 else [])
-        cb.gain = [1 + v * st for v in gain] + ([1] if len(cb.gain) == 4 else [])
-    except Exception:
-        for name, vals in (("Lift", lift), ("Gamma", gamma), ("Gain", gain)):
-            if name in cb.inputs:
-                cb.inputs[name].default_value = [1 + v * st for v in vals] + [1]
+    set_color_balance(cb, [[1 + v * st for v in vals] for vals in (lift, gamma, gain)])
     cb.label = "Grade"
     insert(tree, src, dst, cb, in_name="Image", out_name=0)
     note("Compositor", "—", f"Colour grade: {style.replace('_', ' ')} ({st:.1f})", "color_grade")

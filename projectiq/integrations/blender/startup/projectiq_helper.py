@@ -264,6 +264,15 @@ class PIQ_OT_paste(bpy.types.Operator):
         return context.space_data is not None and context.space_data.type == "NODE_EDITOR"
 
     def invoke(self, context, event):
+        # the shortcut: the pasted node lands where the mouse is and follows it until you click
+        if context.region and context.region.type == "WINDOW":
+            context.space_data.cursor_location_from_region(event.mouse_region_x, event.mouse_region_y)
+        return self._paste(context, follow_mouse=True)
+
+    def execute(self, context):                   # menu / F3 search / scripts
+        return self._paste(context, follow_mouse=False)
+
+    def _paste(self, context, follow_mouse):
         clip = os.path.join(data_dir(), "Node Library", "clipboard.json")
         try:
             with open(clip, encoding="utf-8") as fh:
@@ -271,10 +280,9 @@ class PIQ_OT_paste(bpy.types.Operator):
         except (OSError, ValueError):
             self.report({"WARNING"}, "Nothing copied yet — click Copy on a node setup in ProjectIQ first.")
             return {"CANCELLED"}
-        if context.region and context.region.type == "WINDOW":
-            context.space_data.cursor_location_from_region(event.mouse_region_x, event.mouse_region_y)
         kind = "Material" if c.get("kind") == "Material" else "NodeTree"
-        ok, msg = add_to_editor(context, c.get("file", ""), kind, c.get("name", ""))
+        ok, msg = add_to_editor(context, c.get("file", ""), kind, c.get("name", ""),
+                                follow_mouse=follow_mouse and bool(context.region and context.region.type == "WINDOW"))
         self.report({"INFO" if ok else "WARNING"}, msg)
         return {"FINISHED"} if ok else {"CANCELLED"}
 

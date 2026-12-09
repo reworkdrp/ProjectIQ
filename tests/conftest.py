@@ -39,3 +39,14 @@ def _project_files_exist(request, monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_validation: run the real project-file checks")
+
+
+@pytest.fixture(autouse=True)
+def _settle_background_work():
+    """Background workers (previews, analysis) from one test must not run on into the next test's database."""
+    yield
+    try:
+        from PySide6.QtCore import QThreadPool
+        QThreadPool.globalInstance().waitForDone(30000)
+    except Exception:  # noqa: BLE001
+        pass

@@ -11,11 +11,13 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       PYTHONUTF8: "1"
-      BLENDER_VERSION: "4.2.4"
-      BLENDER_SERIES: "4.2"
+      BLENDER_VERSION: "5.3.1"          # newest Blender
+      BLENDER_SERIES: "5.3"
+      BLENDER_LTS_VERSION: "4.5.17"     # oldest supported (4.5 LTS); 5.0–5.2 are also tested before each release
+      BLENDER_LTS_SERIES: "4.5"
     steps:
       - uses: actions/checkout@v4
 
@@ -177,6 +179,18 @@ jobs:
         run: |
           python tests\e2e_v2.py $env:BLENDER_EXE "$env:RUNNER_TEMP\v2"
           if ($LASTEXITCODE -ne 0) { throw "v2 end-to-end checks failed" }
+
+      - name: Same Blender checks on Blender 4.5 LTS
+        shell: pwsh
+        run: |
+          $url = "https://download.blender.org/release/Blender$env:BLENDER_LTS_SERIES/blender-$env:BLENDER_LTS_VERSION-windows-x64.zip"
+          Invoke-WebRequest $url -OutFile blender_lts.zip
+          Expand-Archive blender_lts.zip -DestinationPath "$env:RUNNER_TEMP\blender_lts"
+          $lts = (Get-ChildItem "$env:RUNNER_TEMP\blender_lts" -Recurse -Filter blender.exe | Select-Object -First 1).FullName
+          python tests\e2e_v16.py $lts "$env:RUNNER_TEMP\v16_lts"
+          if ($LASTEXITCODE -ne 0) { throw "v1.6 checks failed on Blender $env:BLENDER_LTS_VERSION" }
+          python tests\e2e_v2.py $lts "$env:RUNNER_TEMP\v2_lts"
+          if ($LASTEXITCODE -ne 0) { throw "v2 checks failed on Blender $env:BLENDER_LTS_VERSION" }
 
       - name: Second launch hands over to the running app (single instance, start-with-Windows mode)
         shell: pwsh

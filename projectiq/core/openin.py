@@ -62,6 +62,11 @@ def open_project(path: str) -> str:
         exe = unreal_for(path)
         if not exe:
             _exe("unreal")
+        try:                                   # the activity helper runs through the editor's Python plugin
+            from .looks_apply import ensure_ue_plugins
+            ensure_ue_plugins(path, ("PythonScriptPlugin",))
+        except (OSError, ValueError):
+            pass
         _launch([exe, path])
         return f"Opening {Path(path).name} in the Unreal Editor"
     from ..integrations.resolve import live
@@ -199,8 +204,8 @@ def send_to_app(item: dict) -> str:
         QApplication.clipboard().setText(nodelib.fusion_text(item["id"]))
         r = live.connect(retry_after=0)
         if r is None:
-            raise RunError("Nodes copied. Open DaVinci Resolve (with External scripting set to Local) to switch to "
-                           "the Fusion page automatically — or press Ctrl+V in Fusion yourself.")
+            raise RunError("Nodes copied — press Ctrl+V in Fusion's Node Editor. (ProjectIQ couldn't switch Resolve "
+                           "to the Fusion page for you: " + live.why_not_connected() + ")")
         r.OpenPage("fusion")
         return "Resolve is on the Fusion page — click the Node Editor and press Ctrl+V"
     if kind == "lut":
@@ -213,7 +218,8 @@ def send_to_app(item: dict) -> str:
                 proj.RefreshLUTList()
             r.OpenPage("color")
             return f"LUT added — Resolve's Color page › LUTs › ProjectIQ › {Path(dst).stem}"
-        return f"LUT added to Resolve's LUT folder (LUTs › ProjectIQ). Open Resolve to use it."
+        return ("LUT added to Resolve's LUT folder. In Resolve: Project Settings › Color Management › Lookup Tables › "
+                "Update Lists, then find it under LUTs › ProjectIQ on the Color page.")
     if kind == "ffx":
         nodelib.used(item["id"])
         return _ae_run("ffx", file=f)
@@ -227,8 +233,15 @@ def send_to_app(item: dict) -> str:
         if not open_ue:
             raise RunError("Open the project you want it in with the Unreal Editor first — ProjectIQ copies the "
                            "asset into that project's Content › ProjectIQ folder.")
-        dst = nodelib.install_uasset(item["id"], open_ue[0])
-        return f"Added to {Path(open_ue[0]).stem}: Content › ProjectIQ › {Path(dst).stem}"
+        why = nodelib.ue_fit(item, open_ue[0])
+        if why:
+            raise RunError(why)
+        try:
+            dst = nodelib.install_uasset(item["id"], open_ue[0])
+        except FileExistsError as exc:
+            raise RunError(str(exc)) from exc
+        rel = Path(dst).relative_to(Path(open_ue[0]).parent / "Content")
+        return f"Added to {Path(open_ue[0]).stem}: Content › {' › '.join(rel.with_suffix('').parts)}"
     raise RunError("This item can't be opened in an app.")
 
 

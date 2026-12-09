@@ -1,5 +1,5 @@
 """ProjectIQ helper for the Unreal Editor. ProjectIQ adds this folder to UE_PYTHONPATH, and the editor runs every
-init_unreal.py it finds there at startup (needs the Python Editor Script Plugin, on by default in UE 5).
+init_unreal.py it finds there at startup (needs the Python Editor Script Plugin enabled in the project — ProjectIQ switches it on).
 
 Every few seconds it writes a tiny status file for ProjectIQ — the open project and what you're doing (level
 design, materials, Blueprints, Niagara, Sequencer, play testing, rendering…) — to
