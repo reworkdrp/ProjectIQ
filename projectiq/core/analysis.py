@@ -1,8 +1,10 @@
 """Top-level analysis pipeline: file → host-specific data → findings → stored report."""
 from __future__ import annotations
 
-import threading
+import json
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -114,16 +116,62 @@ def analyse_ae_live(progress: Progress | None = None, cancel: threading.Event | 
     return analyse_file(out, p, cancel)
 
 
-def analyse_resolve_live(progress: Progress | None = None) -> tuple[int, int, dict]:
+RESOLVE_WAIT = 180          # seconds to wait for "Send to ProjectIQ" to be run inside Resolve
+
+
+def resolve_sent_file() -> Path:
+    """Where the "Send to ProjectIQ" script inside Resolve writes the open project."""
+    from .paths import data_dir
+    return data_dir() / "live" / "resolve-project.json"
+
+
+def _take_resolve_sent(newer_than: float = 0.0) -> dict | None:
+    f = resolve_sent_file()
+    try:
+        if f.stat().st_mtime <= newer_than:
+            return None
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    try:
+        f.unlink()                              # each send is analysed once
+    except OSError:
+        pass
+    return data if isinstance(data, dict) and data.get("file") else None
+
+
+def analyse_resolve_live(progress: Progress | None = None, cancel: threading.Event | None = None,
+                         wait: float = RESOLVE_WAIT) -> tuple[int, int, dict]:
+    """The project open in Resolve. Resolve Studio with external scripting: read directly. Otherwise (the free
+    DaVinci Resolve, or scripting set to None): the user runs Workspace › Scripts › Send to ProjectIQ inside
+    Resolve, which works in every edition, and ProjectIQ picks the project up from there."""
     from ..integrations.resolve import analyze_drp
     p = progress or (lambda *_: None)
     p(10, "Connecting to DaVinci Resolve")
-    data = analyze_drp.analyse_live()
+    data = _take_resolve_sent(time.time() - 600)          # sent from Resolve in the last 10 minutes
     if not data:
-        raise RunError("Couldn't connect to a running DaVinci Resolve. Open your project in Resolve and make "
-                       "sure Preferences › System › General › External scripting using is set to 'Local'. "
-                       "(External scripting requires DaVinci Resolve Studio.) Alternatively export the project "
-                       "as .drp (File › Export Project) and analyse that file.")
+        data = analyze_drp.analyse_live()
+    if not data:
+        from .helpers import install_resolve
+        try:
+            install_resolve()
+        except OSError:
+            pass
+        start = time.time()
+        while time.time() - start < wait:
+            if cancel is not None and cancel.is_set():
+                raise RunError("Cancelled.")
+            left = int(wait - (time.time() - start))
+            p(-1, f"In DaVinci Resolve choose Workspace › Scripts › Send to ProjectIQ (waiting {left} s)")
+            data = _take_resolve_sent(start - 1)
+            if data:
+                break
+            time.sleep(0.5)
+    if not data:
+        raise RunError("ProjectIQ didn't hear from DaVinci Resolve.\n\nIn Resolve, choose Workspace › Scripts › "
+                       "Send to ProjectIQ — it works in the free DaVinci Resolve and in Studio. (If it isn't in "
+                       "that menu, restart Resolve once.) You can also export the project as .drp (File › Export "
+                       "Project) and analyse that file.")
     hw, hw_id = hardware()
     findings, bottleneck, summary = rules_video.analyse_resolve(data, hw)
     report = build_report("resolve", f"resolve://{data['file']}", data, findings, hw, bottleneck, summary,

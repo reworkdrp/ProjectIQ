@@ -201,7 +201,7 @@ class ActivityPage(QWidget):
         proj = Card(padding=18)
         proj.lay.addLayout(card_header("Time by project", "All tracked sessions"))
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Project", "Application", "Total time", "Active", "Sessions", "Saves",
+        self.table.setHorizontalHeaderLabels(["Project", "Application", "Worked", "Open", "Sessions", "Saves",
                                               "Last worked"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -317,10 +317,11 @@ class ActivityPage(QWidget):
         now = time.time()
         today = activity.today_seconds(db, now)
         wk = activity.week_stats(db, now)
+        opened = activity.open_between(db, activity._day_start(now), now + 1)
         self.t_today.set(activity.fmt_dur(today) if today >= 60 else "0 min",
-                         f"{datetime.now().strftime('%A')} · all projects")
+                         f"worked · open {activity.fmt_dur(opened)}" if opened >= 60 else "worked today")
         self.t_week.set(activity.fmt_dur(wk["seconds"]) if wk["seconds"] >= 60 else "0 min",
-                        f"{activity.fmt_dur(wk['active'])} active" if wk["active"] >= 60 else "")
+                        f"worked · open {activity.fmt_dur(wk['open'])}" if wk["open"] >= 60 else "worked")
         self.t_sessions.set(str(wk["sessions"]), "last 7 days")
         top = wk["top"]
         nm = top["name"] if top else "—"
@@ -338,7 +339,7 @@ class ActivityPage(QWidget):
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             vals = [r["name"], APP_LABELS.get(r["app"], r["app"]), activity.fmt_dur(r["seconds"] or 0),
-                    activity.fmt_dur(r["active"] or 0), str(r["sessions"]), str(r["saves"] or 0), ago(r["last"])]
+                    activity.fmt_dur(r["open"] or 0), str(r["sessions"]), str(r["saves"] or 0), ago(r["last"])]
             for j, val in enumerate(vals):
                 it = QTableWidgetItem(val)
                 if j == 0:

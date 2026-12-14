@@ -314,5 +314,38 @@ for f, kind, name in ((matf, "Material", "PIQ Gold"), (gn, "GeometryNodeTree", "
     pv[kind] = {"size": list(arr.shape[:2]), "std": round(float(arr.std()), 1)}
 out["library_previews"] = pv
 
+# ---------------------------------------------------------------- Render Boost with real Blender
+from projectiq.core import boost  # noqa: E402
+bdir = work / "boost"
+bdir.mkdir(parents=True, exist_ok=True)
+for kind in ("move", "flicker", "blur"):
+    r = subprocess.run([blender, "-b", "--factory-startup", "--python",
+                        str(Path(__file__).parent / "blender_checks" / "boost_scene.py"), "--", str(bdir), kind],
+                       capture_output=True, text=True, timeout=600)
+    assert (bdir / f"{kind}.blend").exists(), r.stdout[-2000:] + r.stderr[-2000:]
+chk = {k: boost.check(str(bdir / f"{k}.blend"), blender=blender) for k in ("move", "flicker", "blur")}
+assert chk["move"]["level"] in ("great", "ok") and chk["move"]["score"] > 0.95, chk["move"]
+assert chk["blur"]["level"] in ("great", "ok") and chk["blur"]["extra_pass"], chk["blur"]   # motion blur → data pass
+assert chk["flicker"]["level"] == "poor", chk["flicker"]                                    # the check catches it
+assert chk["move"]["keyframes"] == 13 and chk["move"]["frames"] == 24 and 0.3 < chk["move"]["saving"] < 0.55
+frames_dir = bdir / "frames"
+res = boost.run(str(bdir / "move.blend"), str(frames_dir), blender=blender)
+files = sorted(os.listdir(frames_dir))
+assert files == [f"{f:04d}.png" for f in range(1, 25)], files
+# a rendered keyframe is exactly what Blender renders directly; a built one is close to the real frame
+direct = bdir / "direct"
+for f in (3, 4):
+    subprocess.run([blender, "-b", str(bdir / "move.blend"), "-o", str(direct / "d####"), "-f", str(f)],
+                   capture_output=True, timeout=600)
+dif = {}
+for f in (3, 4):
+    a_ = np.asarray(Image.open(direct / f"d{f:04d}.png").convert("RGB"), np.float32)
+    b_ = np.asarray(Image.open(frames_dir / f"{f:04d}.png").convert("RGB"), np.float32)
+    dif[f] = round(float(np.abs(a_ - b_).mean()), 2)
+assert dif[3] <= 1.0, dif           # rendered by Blender in the boost run (colour management round-trip)
+assert dif[4] <= 4.0, dif           # built in between
+out["render_boost"] = {"check": {k: (v["score"], v["level"]) for k, v in chk.items()}, "run": res,
+                       "keyframe_diff": dif[3], "built_diff": dif[4]}
+
 print(json.dumps(out, indent=1))
 print("E2E v2 OK")

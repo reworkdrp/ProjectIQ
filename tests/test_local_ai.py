@@ -264,3 +264,61 @@ def test_rosetta_counts_as_apple_silicon(monkeypatch):
     assert paths.apple_silicon() is True
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "0\n", ""))
     assert paths.apple_silicon() is False
+
+
+def _drive_setup_window(actions):
+    """Clicks buttons in the modal setup window by their text, in order, as a person would."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+    seen = []
+
+    def step():
+        dlg = next((w for w in QApplication.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible()), None)
+        if dlg is None or not actions:
+            if actions:
+                QTimer.singleShot(50, step)
+            return
+        want, cond = actions[0]
+        btn = next((b for b in dlg.findChildren(QPushButton) if b.text() == want and b.isEnabled()), None)
+        if btn is None or (cond and not cond(dlg)):
+            QTimer.singleShot(50, step)
+            return
+        seen.append(want)
+        actions.pop(0)
+        btn.click()
+        QTimer.singleShot(50, step)
+    QTimer.singleShot(50, step)
+    return seen
+
+
+@pytest.mark.real_ai_setup
+def test_setup_window_downloads_with_progress_and_can_cancel_and_retry(monkeypatch):
+    """The real window, real background worker: Download → Cancel → Try again → finished."""
+    import threading
+    import time as _t
+    from PySide6.QtWidgets import QApplication, QLabel
+    from projectiq.ui import ai_ui
+    QApplication.instance() or QApplication([])
+    calls, state = [], {"done": False}
+
+    def fake_install(progress=None, cancel=None):
+        calls.append(cancel)
+        assert isinstance(cancel, threading.Event)
+        for i in range(1, 41):
+            if cancel.is_set():
+                raise localai.LocalAIError("Cancelled — the download resumes from here next time.")
+            progress(i * 75_000_000, 3_000_000_000)
+            _t.sleep(0.02 if len(calls) > 1 else 0.1)
+        state["done"] = True
+
+    monkeypatch.setattr(localai, "installed", lambda: state["done"])
+    monkeypatch.setattr(localai, "supported", lambda: (True, ""))
+    monkeypatch.setattr(localai, "install", fake_install)
+
+    def msg_has(text):
+        return lambda d: any(text in l.text() for l in d.findChildren(QLabel))
+    seen = _drive_setup_window([("Download and set up", None), ("Cancel", msg_has("GB")),
+                                ("Try again", msg_has("Cancelled"))])
+    assert ai_ui.setup_ai(None) is True
+    assert seen == ["Download and set up", "Cancel", "Try again"]
+    assert len(calls) == 2 and state["done"]

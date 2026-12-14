@@ -12,6 +12,7 @@ from ...core.db import get_db
 from ...core.licensing import get_license
 from ..nav import switch
 from ..perf import hub
+from ..platform_text import IS_MAC
 from ..state import state
 from ..theme import APP_COLORS, C
 from ..viz import Gauge, MetricCard, fmt_gb, pct
@@ -20,7 +21,7 @@ from ..widgets import (Card, ClickCard, IconBadge, LineChart, Pill, ago, button,
 
 TOOLS = [  # (key, title, line, icon, pro)
     ("analyse", "Analyse", "Health check & inspectors for any project", "analyse", False),
-    ("enhance", "Scene Enhance", "Better light & colour on a copy, one click", "enhance", False),
+    ("boost", "Render Boost", "Render every other frame, fill in the rest — checked first", "bolt", False),
     ("renders", "Render queue", "Line up renders and walk away", "render", False),
     ("nodes", "Presets & Nodes", "Your node groups, Fusion nodes, presets, LUTs", "nodes", False),
     ("versions", "Versions", "Every save backed up, restore in one click", "history", False),
@@ -62,7 +63,7 @@ class CommandCentrePage(QWidget):
                                            switch=switch("dashboard"))
         right.layout().addWidget(QuickBar([
             ("Analyse project", lambda: state.navigate.emit("analyse")),
-            ("Enhance", lambda: state.navigate.emit("enhance")),
+            ("Render Boost", lambda: state.navigate.emit("boost")),
             ("Render", lambda: state.navigate.emit("renders")),
             ("Ask AI", lambda: state.navigate.emit("assistant")),
         ]))
@@ -74,10 +75,14 @@ class CommandCentrePage(QWidget):
         # row 1: live hardware
         g = QGridLayout()
         g.setSpacing(14)
+        # a Mac's GPU shares the computer's memory (unified memory), so the fourth gauge is the GPU's share of it;
+        # on Windows it's the graphics card's own VRAM
+        self.mac = IS_MAC
         self.cpu = MetricCard("CPU", "cpu", "#F5A524", 100)
-        self.ram = MetricCard("Memory", "memory", "#8B6CFF")
+        self.ram = MetricCard("Unified memory" if self.mac else "Memory", "memory", "#8B6CFF")
         self.gpu = MetricCard("GPU", "gpu", "#2EC4B6", 100)
-        self.vram = MetricCard("VRAM", "layers", "#E255C9")
+        self.vram = MetricCard("GPU memory in use" if self.mac else "VRAM", "layers", "#E255C9")
+        self._gpu_label = ""
         for i, c in enumerate((self.cpu, self.ram, self.gpu, self.vram)):
             g.addWidget(c, 0, i)
         body.addLayout(g)
@@ -175,6 +180,17 @@ class CommandCentrePage(QWidget):
 
     def on_show(self):
         hub().start()
+        if not self._gpu_label:                # macOS doesn't name the GPU in its live statistics
+            def name(progress=None, cancel=None):
+                from ...core.analysis import hardware
+                from ...core.hardware import primary_gpu
+                g = primary_gpu(hardware()[0])
+                if not g:
+                    return ""
+                if g.get("unified") and g.get("cores"):
+                    return f"{g['cores']}-core Apple GPU · Metal"
+                return g["name"] + (" · Metal" if self.mac else "")
+            run_bg(name, lambda n: setattr(self, "_gpu_label", n or ""))
         self._refresh()
 
     def _refresh(self):
@@ -193,16 +209,18 @@ class CommandCentrePage(QWidget):
         h = list(hub().monitor.history)
         open_apps = len(s.apps)
         self.cpu.set(pct(s.cpu), f"{open_apps} creative app{'s' if open_apps != 1 else ''} open", [x.cpu for x in h])
-        self.ram.set(fmt_gb(s.ram_used), f"of {fmt_gb(s.ram_total)}" if s.ram_total else "", [x.ram_used for x in h])
+        ram_sub = (f"of {fmt_gb(s.ram_total)}" + (" · shared with the GPU" if self.mac else "")) if s.ram_total else ""
+        self.ram.set(fmt_gb(s.ram_used), ram_sub, [x.ram_used for x in h])
         if s.ram_total:
             self.ram.spark.max_value = s.ram_total
         if s.gpu is None and s.vram_used is None:
             self.gpu.set("—", "Not available on this PC")
             self.vram.set("—", "")
         else:
-            self.gpu.set(pct(s.gpu), (s.gpu_name or "")[:40], [x.gpu for x in h])
-            self.vram.set(fmt_gb(s.vram_used), f"of {fmt_gb(s.vram_total)}" if s.vram_total else "",
-                          [x.vram_used for x in h])
+            self.gpu.set(pct(s.gpu), (s.gpu_name or self._gpu_label or "")[:40], [x.gpu for x in h])
+            vsub = ((f"up to {fmt_gb(s.vram_total)} of the shared memory" if self.mac else
+                     f"of {fmt_gb(s.vram_total)}") if s.vram_total else "")
+            self.vram.set(fmt_gb(s.vram_used), vsub, [x.vram_used for x in h])
             if s.vram_total:
                 self.vram.spark.max_value = s.vram_total
         self.apps.update_sample(s)
@@ -344,8 +362,8 @@ class CommandCentrePage(QWidget):
                                                       f"{r['issues_warning'] or 0} warnings in {r['project_name']}",
                               lambda: state.open_fix.emit(rid)))
             if r["app"] == "blender":
-                steps.append(("Enhance the look", "Try Cinematic, Bright & clean or Moody on a copy",
-                              lambda: state.navigate.emit("enhance")))
+                steps.append(("Render it faster", "Render Boost renders every other frame and fills in the rest",
+                              lambda: state.navigate.emit("boost")))
             if time.time() - float(r["created_at"]) > 3 * 86400:
                 steps.append(("Re-analyse", f"{r['project_name']} was last checked {ago(r['created_at'])}",
                               lambda: state.navigate.emit("analyse")))

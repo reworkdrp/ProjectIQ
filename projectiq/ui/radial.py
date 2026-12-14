@@ -20,7 +20,7 @@ APP_NAMES = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects":
 
 # (key, label, icon, pro) per app — at most 8 so every slice stays easy to hit
 ACTIONS = {
-    "blender": [("analyse", "Analyse", "analyse", False), ("enhance", "Enhance", "enhance", False),
+    "blender": [("analyse", "Analyse", "analyse", False), ("boost", "Render Boost", "bolt", False),
                 ("nodes", "Save nodes", "nodes", False), ("render", "Render queue", "render", False),
                 ("backup", "Back up now", "history", False), ("monitor", "Live monitor", "pulse", False),
                 ("doctor", "Scene Doctor", "sphere", False), ("ask", "Ask AI", "sparkle", True)],
@@ -348,8 +348,27 @@ class RadialController(QObject):
                 from ..core.db import get_db
                 self.launcher.place(float(get_db().get_setting("radial.pos", 0.5) or 0.5))
                 self.launcher.show()
-        elif not (self.menu and self.menu.isVisible()):
+        elif not self._menu_open():
             self.launcher.hide()
+
+    def _menu_gone(self, *_):
+        self.menu = None
+
+    def _menu_open(self) -> bool:
+        """True while the ring is on screen. The ring deletes itself when it closes, so a stale reference must
+        never be touched (that was "Internal C++ object (RadialMenu) already deleted")."""
+        m = self.menu
+        if m is None:
+            return False
+        try:
+            from shiboken6 import isValid
+            if not isValid(m):
+                self.menu = None
+                return False
+            return m.isVisible()
+        except RuntimeError:
+            self.menu = None
+            return False
 
     def hotkey(self):
         app, _ = foreground_app()
@@ -361,5 +380,6 @@ class RadialController(QObject):
         from ..core.licensing import get_license
         acts = ACTIONS[app]
         self.menu = RadialMenu(app, acts, get_license().has("radial_ai"))
+        self.menu.destroyed.connect(self._menu_gone)     # it deletes itself when closed
         self.menu.picked.connect(lambda key, a=app: self.action.emit(a, key))
         self.menu.popup_at(at or QCursor.pos())

@@ -24,6 +24,8 @@ hiddenimports = [
     "projectiq.integrations.resolve.live",
     "projectiq.core.looks", "projectiq.core.looks_apply", "projectiq.core.livetask", "projectiq.core.helpers",
     "projectiq.core.localai",
+    "projectiq.core.boost",
+    "OpenEXR",
     "projectiq.ui.dialogs",
     "PySide6.QtSvg",
     "zstandard",

@@ -295,12 +295,19 @@ class Monitor:
     def warnings(self, s: Sample) -> list[tuple[str, str]]:
         """(level, text) for things worth knowing right now."""
         out = []
+        mac = sys.platform == "darwin"
         if s.ram_total and s.ram_used / s.ram_total > 0.9:
-            out.append(("critical", "System memory is over 90% full — Windows will start swapping to disk, which "
-                                    "makes everything crawl. Close other apps or lower texture / cache sizes."))
+            out.append(("critical", "Memory is over 90% full — macOS is compressing memory and swapping to disk, so "
+                                    "everything slows down (Activity Monitor › Memory shows the pressure). Close "
+                                    "other apps or lower texture / cache sizes." if mac else
+                        "System memory is over 90% full — Windows will start swapping to disk, which "
+                        "makes everything crawl. Close other apps or lower texture / cache sizes."))
         if s.vram_total and s.vram_used and s.vram_used / s.vram_total > 0.9:
-            out.append(("critical", "Graphics memory (VRAM) is over 90% full — renders may fall back to the CPU or "
-                                    "fail. Smaller textures, fewer subdivision levels or simplify settings help."))
+            out.append(("critical", "The GPU is using nearly all the memory macOS lets it have — on a Mac that memory "
+                                    "is shared, so the whole system slows and renders may fail. Smaller textures, "
+                                    "fewer subdivision levels or simplify settings help." if mac else
+                        "Graphics memory (VRAM) is over 90% full — renders may fall back to the CPU or "
+                        "fail. Smaller textures, fewer subdivision levels or simplify settings help."))
         if s.cpu is not None and s.cpu > 95 and len(self.history) >= 10 and \
                 all((h.cpu or 0) > 90 for h in list(self.history)[-10:]):
             out.append(("warning", "The CPU has been flat out for 10+ seconds. If you're not rendering, a "

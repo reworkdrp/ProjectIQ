@@ -133,7 +133,7 @@ def test_session_lifecycle_and_stats(fresh_db, tmp_path):
     assert tr.poll(_snap(), t + 15) == []
     end = tr.poll(_snap(), t + act.END_GRACE + 1)
     assert [n.kind for n in end] == ["session_end"]
-    assert "Session: 1h 01m" in end[0].body
+    assert "Worked 1h 01m" in end[0].body and "open 1h 01m" in end[0].body
     row = fresh_db.one("SELECT * FROM work_sessions")
     assert row["ended_at"] == pytest.approx(t)
     # reopening reports the time already spent
@@ -222,16 +222,45 @@ def test_crash_leftovers_are_closed(fresh_db):
 
 def test_daily_totals_and_today(fresh_db):
     now = time.time()
-    fresh_db.execute("INSERT INTO work_sessions(app,name,path,project_key,started_at,last_seen,ended_at) "
-                     "VALUES('blender','a.blend',NULL,'k',?,?,?)", (now - 1800, now - 600, now - 600))
-    fresh_db.execute("INSERT INTO work_sessions(app,name,path,project_key,started_at,last_seen,ended_at) "
-                     "VALUES('blender','a.blend',NULL,'k',?,?,?)", (now - 3 * 86400, now - 3 * 86400 + 3600,
-                                                                    now - 3 * 86400 + 3600))
+    ins = ("INSERT INTO work_sessions(app,name,path,project_key,started_at,last_seen,ended_at,active_seconds) "
+           "VALUES(?,?,NULL,?,?,?,?,?)")
+    fresh_db.execute(ins, ("blender", "a.blend", "k", now - 1800, now - 600, now - 600, 900))
+    fresh_db.execute(ins, ("blender", "a.blend", "k", now - 3 * 86400, now - 3 * 86400 + 3600,
+                           now - 3 * 86400 + 3600, 3000))
     days = act.daily_totals(fresh_db, 7, now)
-    assert len(days) == 7 and sum(v for _, v in days) == pytest.approx(1200 + 3600, abs=1)
-    assert act.today_seconds(fresh_db, now) >= 1200 - 1
+    assert len(days) == 7 and sum(v for _, v in days) == pytest.approx(900 + 3000, abs=1)
+    assert act.today_seconds(fresh_db, now) == pytest.approx(900, abs=1)
     wk = act.week_stats(fresh_db, now)
-    assert wk["sessions"] == 2 and wk["top"]["name"] == "a.blend"
+    assert wk["sessions"] == 2 and wk["top"]["name"] == "a.blend" and wk["seconds"] == pytest.approx(3900, abs=1)
+
+
+def test_overlapping_sessions_are_not_counted_twice(fresh_db):
+    """Blender and Resolve open at the same time: open time is the span once; worked time is what was used."""
+    now = time.time()
+    ins = ("INSERT INTO work_sessions(app,name,path,project_key,started_at,last_seen,ended_at,active_seconds) "
+           "VALUES(?,?,NULL,?,?,?,?,?)")
+    fresh_db.execute(ins, ("blender", "a.blend", "a", now - 3600, now - 60, now - 60, 1200))
+    fresh_db.execute(ins, ("resolve", "Edit", "r", now - 1800, now - 60, now - 60, 900))
+    a, b = now - 4000, now
+    assert act.open_between(fresh_db, a, b) == pytest.approx(3540, abs=1)        # not 3540 + 1740
+    assert act.seconds_between(fresh_db, a, b) == pytest.approx(2100, abs=1)
+    # half of a session inside the window gets half its worked time
+    assert act.seconds_between(fresh_db, now - 1830, b, "a") == pytest.approx(600, abs=5)
+
+
+def test_left_open_in_the_background_is_not_worked_time_but_renders_are(fresh_db):
+    tr = act.ActivityTracker(fresh_db)
+    t = 2_000_000.0
+    for i in range(act.CONFIRM_POLLS + 1):
+        tr.poll(_snap(_item(None, fg=False)), t + i * 15)
+    s = next(iter(tr.live.values()))
+    assert s["active"] == 0
+    it = _item(None, fg=False)
+    it["task"] = "Rendering"
+    tr.poll(_snap(it), t + 200)
+    assert s["active"] > 0                              # a running render counts
+    tr.poll(_snap(_item(None, fg=True), idle=200), t + 260)
+    assert s["active"] > 60                             # a few minutes without input (playback, thinking) counts
 
 
 def test_notice_history(fresh_db):

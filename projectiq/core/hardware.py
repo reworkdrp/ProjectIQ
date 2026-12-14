@@ -178,7 +178,10 @@ def _mac_disk_kind(mount: str) -> dict | None:
     media = "SSD" if solid == "yes" else "HDD" if solid == "no" else "Unknown"
     bus = "USB" if "usb" in proto.lower() else "NVMe" if "pci" in proto.lower() or "apple fabric" in proto.lower() \
         else proto
-    return {"media_type": media, "bus": bus}
+    loc = info.get("Device Location", "") or ("External" if info.get("Removable Media", "").lower() == "removable"
+                                               else "")
+    return {"media_type": media, "bus": bus, "name": info.get("Volume Name", ""),
+            "location": "Internal" if loc.lower().startswith("int") else "External" if loc else ""}
 
 
 def _disk_kinds() -> dict:
@@ -240,6 +243,17 @@ def is_slow_drive(d: dict | None) -> bool:
     return bool(d) and (str(d.get("media_type", "")).upper() == "HDD" or str(d.get("bus", "")).upper() == "USB")
 
 
+def _mac_core_split() -> dict:
+    """Apple Silicon has performance and efficiency cores; Blender and Resolve lean on the performance ones."""
+    def n(key):
+        try:
+            return int(_run(["/usr/sbin/sysctl", "-n", key], timeout=5).strip() or 0)
+        except ValueError:
+            return 0
+    p, e = n("hw.perflevel0.physicalcpu"), n("hw.perflevel1.physicalcpu")
+    return {"cpu_perf_cores": p, "cpu_eff_cores": e} if p else {}
+
+
 def detect_hardware() -> dict:
     ram_total = psutil.virtual_memory().total / GB if psutil else 0
     ram_avail = psutil.virtual_memory().available / GB if psutil else 0
@@ -253,6 +267,8 @@ def detect_hardware() -> dict:
         "gpus": _gpus(),
         "storage": _storage(),
     }
+    if sys.platform == "darwin":
+        profile.update(_mac_core_split())
     fp_src = json.dumps({k: profile[k] for k in ("cpu", "cpu_threads", "ram_gb")}) + \
         json.dumps([(g["name"], g["vram_gb"]) for g in profile["gpus"]])
     profile["fingerprint"] = hashlib.sha1(fp_src.encode()).hexdigest()[:16]

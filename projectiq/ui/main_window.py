@@ -42,6 +42,7 @@ class MainWindow(QMainWindow):
         from .pages.analyse import AnalysePage
         from .pages.fix import FixPage
         from .pages.enhance import EnhancePage
+        from .pages.boost import BoostPage
         from .pages.library import LibraryPage
         from .pages.insights import InsightsPage
         from .pages.settings import SettingsPage
@@ -54,7 +55,6 @@ class MainWindow(QMainWindow):
         from .pages.pack import PackPage
         from .pages.palettes import PalettesPage
         from .pages.renders import RenderQueuePage
-        from .pages.scene import SceneEnhancePage
         from .pages.versions import VersionsPage
         self.pages = {
             # free tabs
@@ -62,7 +62,7 @@ class MainWindow(QMainWindow):
             "analyse": AnalysePage(),
             "activity": ActivityPage(),
             "fix": FixPage(), "renders": RenderQueuePage(), "pack": PackPage(),
-            "enhance": SceneEnhancePage(), "recommend": EnhancePage(), "palettes": PalettesPage(),
+            "boost": BoostPage(), "palettes": PalettesPage(),
             "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
             # Pro tabs
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
@@ -126,6 +126,11 @@ class MainWindow(QMainWindow):
         self._store_timer.timeout.connect(self._refresh_purchase)
         self._store_timer.start()
         QTimer.singleShot(5000, self._refresh_purchase)
+        # "Send to ProjectIQ" run inside DaVinci Resolve while ProjectIQ wasn't waiting: analyse it straight away
+        self._resolve_watch = QTimer(self)
+        self._resolve_watch.setInterval(1500)
+        self._resolve_watch.timeout.connect(self._check_resolve_sent)
+        self._resolve_watch.start()
         if takeover is None and not os.environ.get("PROJECTIQ_TEST"):
             QTimer.singleShot(4000, self._install_helpers)
         if takeover is None:
@@ -333,8 +338,17 @@ class MainWindow(QMainWindow):
     def _go_fix(self, *_):
         self.go("fix")
 
+    def _check_resolve_sent(self):
+        from ..core.analysis import resolve_sent_file
+        page = self.pages.get("analyse")
+        if page is None or page.worker is not None or not resolve_sent_file().exists():
+            return
+        self.go("analyse")
+        self.bring_to_front()
+        page.start_live()
+
     def _go_recommend(self, *_):
-        self.go("recommend")
+        self.go("analyse")
 
     def _toast(self, text, kind):
         if get_db().get_setting("notifications.toasts", True):
@@ -388,7 +402,7 @@ class MainWindow(QMainWindow):
         from ..core import versions
         from .paywall import require_pro
         from .widgets import run_bg
-        needs_file = key in ("enhance", "nodes", "render", "backup", "pack") or (key == "analyse" and app == "blender")
+        needs_file = key in ("boost", "nodes", "render", "backup", "pack") or (key == "analyse" and app == "blender")
         path = self._open_project_path(app) if needs_file else None
         if needs_file and not path:
             state.notify.emit("ProjectIQ", "Save the project first — ProjectIQ works on the saved file.")
@@ -410,9 +424,9 @@ class MainWindow(QMainWindow):
         elif key in ("media", "expressions", "rq"):
             self.go("analyse")
             state.analyse_live.emit(app)
-        elif key == "enhance":
-            self.go("enhance")
-            self.pages["enhance"].set_path(path)
+        elif key == "boost":
+            self.go("boost")
+            self.pages["boost"].set_path(path)
         elif key == "nodes":
             self.go("nodes")
             self.pages["nodes"].save_from_blend(path)

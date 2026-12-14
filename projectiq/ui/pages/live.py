@@ -184,20 +184,12 @@ class WorkstationCard(Card):
 
     def _load(self):
         from ...core.analysis import hardware
-        from ...core.hardware import primary_gpu
-        from .dashboard import _elide, _storage_rows
+        from .dashboard import _elide, workstation_rows
         from ..widgets import IconLabel
 
         def show(hw):
             clear_layout(self.hw_box)
-            gpu = primary_gpu(hw)
-            for ic, title, sub in (
-                ("cpu", hw.get("cpu") or "CPU", f"{hw.get('cpu_cores')} cores · {hw.get('cpu_threads')} threads"),
-                ("gpu", gpu["name"] if gpu else "No dedicated GPU detected",
-                 f"{gpu['vram_gb']:.0f} GB VRAM" if gpu and gpu.get("vram_gb") else "VRAM unknown"),
-                ("memory", f"{hw.get('ram_gb', 0):.0f} GB system memory",
-                 f"{hw.get('ram_available_gb', 0):.0f} GB available now"),
-            ) + _storage_rows(hw):
+            for ic, title, sub in workstation_rows(hw):
                 self.hw_box.addLayout(hbox(IconLabel(ic, C["text3"], 17),
                                            vbox(label(_elide(title, 48), "H3"), label(sub, "Faint"), spacing=1),
                                            None, spacing=10))

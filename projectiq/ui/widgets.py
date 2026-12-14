@@ -34,16 +34,24 @@ class Worker(QRunnable):
         self.cancel = threading.Event()
         self.setAutoDelete(True)
 
+    def _emit(self, sig: str, *a) -> None:
+        """Signals may already be gone if ProjectIQ is closing (or the page that asked was closed): then the result
+        simply has nobody to go to — never an error dialog."""
+        try:
+            getattr(self.signals, sig).emit(*a)
+        except RuntimeError:
+            pass
+
     def run(self):
         try:
-            res = self.fn(*self.args, progress=lambda v, m="": self.signals.progress.emit(int(v), m),
+            res = self.fn(*self.args, progress=lambda v, m="": self._emit("progress", int(v), m),
                           cancel=self.cancel, **self.kwargs)
-            self.signals.done.emit(res)
+            self._emit("done", res)
         except Exception as exc:  # surfaced to the user, never crashes the UI
             msg = str(exc) or exc.__class__.__name__
             if not isinstance(exc, RuntimeError):
                 msg += "\n\n" + traceback.format_exc(limit=3)
-            self.signals.failed.emit(msg)
+            self._emit("failed", msg)
 
 
 _LIVE_WORKERS: set = set()  # keeps workers (and their signal objects) alive until they report back

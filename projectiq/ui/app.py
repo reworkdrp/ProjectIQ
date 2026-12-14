@@ -215,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ProjectIQ.Desktop")
         except Exception:
             pass
+    from . import platform_text
+    platform_text.install()                  # Mac words (Cmd, Finder, this Mac…) everywhere on a Mac
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(argv)
     app.setApplicationName("ProjectIQ")

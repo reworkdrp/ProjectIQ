@@ -281,6 +281,44 @@ def unreal_status() -> dict:
 
 
 # ------------------------------------------------------------------ all
+# ------------------------------------------------------------------ DaVinci Resolve
+RESOLVE_SCRIPT = "Send to ProjectIQ.lua"
+
+
+def resolve_fusion_dir() -> Path | None:
+    """Resolve's per-user Fusion folder (Scripts, Macros…): %APPDATA%\\Blackmagic Design\\DaVinci Resolve\\Support\\Fusion
+    on Windows, ~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion on a Mac."""
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "Blackmagic Design" / "DaVinci Resolve"
+        return base / "Fusion" if base.exists() else None
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return None
+    base = Path(appdata) / "Blackmagic Design" / "DaVinci Resolve"
+    if not base.exists():
+        return None
+    return base / "Support" / "Fusion" if (base / "Support").exists() or not (base / "Fusion").exists() \
+        else base / "Fusion"
+
+
+def install_resolve() -> str | None:
+    """Workspace › Scripts › Send to ProjectIQ inside Resolve (Lua, so it runs in the free DaVinci Resolve and in
+    Studio without external scripting or Python). It writes the open project for ProjectIQ to analyse."""
+    root = resolve_fusion_dir()
+    if root is None:
+        return None
+    from .analysis import resolve_sent_file
+    out = resolve_sent_file()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    text = integration_script("resolve", RESOLVE_SCRIPT).read_text(encoding="utf-8")
+    text = text.replace("__PIQ_OUT__", str(out))
+    dst = root / "Scripts" / "Utility" / RESOLVE_SCRIPT
+    if not (dst.exists() and dst.read_text(encoding="utf-8", errors="replace") == text):
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(text, encoding="utf-8")
+    return str(dst)
+
+
 def auto_install() -> dict:
     """Quiet install of everything that needs no permission prompt (run in the background at startup)."""
     out = {}
@@ -295,6 +333,11 @@ def auto_install() -> dict:
             out["unreal"] = install_unreal()
     except Exception as e:
         out["unreal_error"] = str(e)
+    try:
+        if apps.get("resolve", {}).get("installed") or resolve_fusion_dir() is not None:
+            out["resolve"] = install_resolve()
+    except Exception as e:
+        out["resolve_error"] = str(e)
     try:
         if apps["aftereffects"]["installed"]:
             out["aftereffects"] = install_ae(elevate=False)

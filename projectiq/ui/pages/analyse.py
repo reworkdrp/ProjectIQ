@@ -202,8 +202,6 @@ class ReportView(QWidget):
         if self.show_actions:
             actions.addWidget(button("Optimise in Fix", "Primary", "fix",
                                      on_click=lambda: state.open_fix.emit(self.report_id)))
-            actions.addWidget(button("Creative review", icon_name="enhance",
-                                     on_click=lambda: state.open_enhance.emit(self.report_id)))
             actions.addWidget(button("Export report", icon_name="download", on_click=self.export))
         head.lay.addLayout(hbox(ring, 18, info, None, actions, spacing=0))
         self.v.addWidget(head)
@@ -634,7 +632,7 @@ class AnalysePage(QWidget):
         self.p_bar.setValue(0)
         self.p_stage.setText("Connecting to DaVinci Resolve…")
         self.stack.setCurrentIndex(1)
-        self.worker = self._run(lambda progress, cancel: analyse_resolve_live(progress))
+        self.worker = self._run(lambda progress, cancel: analyse_resolve_live(progress, cancel))
 
     def start_ae_live(self):
         if self.worker is not None:
@@ -657,7 +655,8 @@ class AnalysePage(QWidget):
         return w
 
     def _progress(self, v: int, msg: str):
-        self.p_bar.setValue(v)
+        if v >= 0:                       # -1: just a new message (e.g. waiting for Resolve)
+            self.p_bar.setValue(v)
         if msg:
             self.p_stage.setText(msg)
 

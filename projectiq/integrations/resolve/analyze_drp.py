@@ -122,13 +122,10 @@ def _safe(fn):
 def analyse_live() -> dict | None:
     """Query a running Resolve via its scripting API (Resolve Studio / external scripting enabled)."""
     try:
-        if sys.platform == "win32":
-            mod = os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
-                               "Blackmagic Design", "DaVinci Resolve", "Support", "Developer", "Scripting", "Modules")
-            if mod not in sys.path:
-                sys.path.append(mod)
-        import DaVinciResolveScript as dvr  # type: ignore
-        resolve = dvr.scriptapp("Resolve")
+        # Resolve's own DaVinciResolveScript.py uses the "imp" module, which Python 3.12+ no longer has, so the
+        # scripting library is loaded directly (live.connect) on every Python version
+        from .live import connect
+        resolve = connect(retry_after=0)
         if not resolve:
             return None
         proj = resolve.GetProjectManager().GetCurrentProject()

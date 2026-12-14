@@ -78,8 +78,9 @@ def why_not_connected() -> str:
     if _load_fusionscript() is None:
         return ("DaVinci Resolve's scripting library wasn't found — reinstall Resolve or set its location in "
                 "Settings › Apps.")
-    return ("DaVinci Resolve is open but doesn't accept connections. This needs DaVinci Resolve Studio, with "
-            "Preferences › System › General › External scripting using set to Local.")
+    return ("DaVinci Resolve is open but doesn't accept outside connections (that needs Resolve Studio with "
+            "Preferences › System › General › External scripting using set to Local). In any edition you can "
+            "choose Workspace › Scripts › Send to ProjectIQ inside Resolve instead.")
 
 
 def connect(retry_after: float = 60.0):

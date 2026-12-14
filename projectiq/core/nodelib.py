@@ -379,16 +379,10 @@ def fusion_text(item_id: int) -> str:
 
 
 def fusion_macros_dir() -> Path | None:
-    """Resolve's own Macros folder (macros there appear in Fusion's Add Tool › Macros menu)."""
-    base = os.environ.get("APPDATA")
-    if not base:
-        return None
-    for sub in (r"Blackmagic Design\DaVinci Resolve\Support\Fusion\Macros",
-                r"Blackmagic Design\DaVinci Resolve\Fusion\Macros"):
-        p = Path(base) / sub
-        if p.parent.exists():
-            return p
-    return None
+    """Resolve's own Macros folder (macros there appear in Fusion's Add Tool › Macros menu), on Windows and Mac."""
+    from .helpers import resolve_fusion_dir
+    root = resolve_fusion_dir()
+    return root / "Macros" if root is not None else None
 
 
 # ------------------------------------------------------------------ Blender

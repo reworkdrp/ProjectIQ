@@ -22,6 +22,7 @@ from ...core import colour_match as CM
 from ...core import looks as L
 from ...core.licensing import get_license
 from ..paywall import require_pro
+from ..nav import switch
 from ..state import state
 from ..theme import APP_COLORS, APP_LABELS, C
 from ..viz import Gauge
@@ -73,7 +74,8 @@ class ColourPage(QWidget):
     def __init__(self):
         super().__init__()
         outer, body, right = page_scaffold("Colour Assistant", "Match your shots and give the whole project a look — "
-                                                               "Blender, Resolve, After Effects and Unreal", pro=True)
+                                                               "Blender, Resolve, After Effects and Unreal", pro=True,
+                                           switch=switch("colour"))
         right.layout().addWidget(button("Add frames", None, "image", on_click=self._pick_frames))
         right.layout().addWidget(button("Choose project", "Primary", "folder", on_click=self._pick_project))
         v = QVBoxLayout(self)

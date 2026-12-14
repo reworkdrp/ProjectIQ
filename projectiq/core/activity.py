@@ -42,7 +42,8 @@ CONFIRM_POLLS = 2       # a project must be seen on this many polls in a row bef
 RESUME_GAP = 600        # re-opening a project within 10 min continues quietly: no second "is open" pop-up
 END_GRACE = 40          # a project must be missing this long before its session ends
 SLEEP_GAP = 300         # longer gaps between polls (sleep, hibernate) split the session
-IDLE_LIMIT = 120        # no keyboard/mouse input for this long → not "active" time
+IDLE_LIMIT = 300        # no keyboard/mouse input for this long → not "worked" time (watching playback or thinking
+                        # for a few minutes still counts; walking away doesn't)
 
 DEFAULTS = {
     "activity.tracking": True,
@@ -452,10 +453,12 @@ class ActivityTracker:
 
     # ---------------------------------------------------------------- stats
     def totals(self, key: str, exclude_id: int | None = None) -> dict:
+        """seconds = time worked on it (in front and in use, or rendering); open = time the project was open."""
         row = self.db.one("SELECT COUNT(*) AS n, COALESCE(SUM(last_seen-started_at),0) AS secs, "
                           "COALESCE(SUM(active_seconds),0) AS active FROM work_sessions WHERE project_key=? AND id<>?",
                           (key, exclude_id or -1))
-        return {"sessions": int(row["n"]), "seconds": float(row["secs"]), "active": float(row["active"])}
+        return {"sessions": int(row["n"]), "seconds": float(row["active"]), "active": float(row["active"]),
+                "open": float(row["secs"])}
 
     def _live_seconds(self, now: float) -> float:
         return sum(now - s["started"] for s in self.live.values())
@@ -498,10 +501,11 @@ class ActivityTracker:
             s["unsaved"] = it.get("unsaved")
             s["rss"] = it.get("rss", 0)
             engaged = bool(it.get("foreground") and (idle is None or idle < IDLE_LIMIT))
-            if engaged:
-                s["active"] += dt
-                s["active_since_save"] += dt
             task = it.get("task")
+            if engaged or task == "Rendering":    # a render running is work on the project, even unattended
+                s["active"] += dt
+            if engaged:
+                s["active_since_save"] += dt
             s["task"], s["task_detail"] = task, it.get("task_detail")
             # time per activity inside the app: active editing only, except renders, which count while they run
             if task and dt > 0 and (engaged or task == "Rendering"):
@@ -564,13 +568,12 @@ class ActivityTracker:
             return None
         tot = self.totals(k)
         today = today_seconds(self.db, s["last_seen"])
-        bits = [f"Session: {fmt_dur(dur)}"]
-        if s["active"] >= 60:
-            bits.append(f"{fmt_dur(s['active'])} active")
+        bits = [f"Worked {fmt_dur(s['active'])}" if s["active"] >= 60 else "Worked under a minute",
+                f"open {fmt_dur(dur)}"]
         if s["saves"]:
             bits.append(f"{s['saves']} save{'s' if s['saves'] != 1 else ''}")
-        body = " · ".join(bits) + f"\nTotal on this project: {fmt_dur(tot['seconds'])} over {tot['sessions']} " \
-                                  f"session{'s' if tot['sessions'] != 1 else ''} · today overall {fmt_dur(today)}"
+        body = " · ".join(bits) + f"\nWorked on this project: {fmt_dur(tot['seconds'])} over {tot['sessions']} " \
+                                  f"session{'s' if tot['sessions'] != 1 else ''} · worked today {fmt_dur(today)}"
         return Notice("session_end", f"{s['name']} closed", body, s["app"], k, s["path"], "activity", "good")
 
     def _start_notice(self, s: dict) -> Notice:
@@ -583,7 +586,7 @@ class ActivityTracker:
                 body += f" {fmt_dur(tot['seconds'])} in {app} so far."
             return Notice("session_start", f"{app} is open", body, s["app"], s["key"], None, "activity", "info")
         if tot["sessions"]:
-            body = f"You've spent {fmt_dur(tot['seconds'])} on it across {tot['sessions']} " \
+            body = f"You've worked {fmt_dur(tot['seconds'])} on it across {tot['sessions']} " \
                    f"session{'s' if tot['sessions'] != 1 else ''}."
             last = self.db.one("SELECT MAX(last_seen) AS t FROM work_sessions WHERE project_key=? AND id<>?",
                                (s["key"], s["id"]))
@@ -614,18 +617,17 @@ class ActivityTracker:
         name, app, k = s["name"], s["app"], s["key"]
 
         every = int(setting(db, "notify.milestone_minutes") or 0)
-        if every > 0 and dur >= (s["milestones"] + 1) * every * 60:
-            s["milestones"] = int(dur // (every * 60))
+        worked = s["active"]                 # milestones count real work, not a project left open in the background
+        if every > 0 and worked >= (s["milestones"] + 1) * every * 60:
+            s["milestones"] = int(worked // (every * 60))
             tot = self.totals(k, exclude_id=s["id"])
-            body = f"Open for {fmt_dur(dur)}"
-            if s["active"] >= 60:
-                body += f" · {fmt_dur(s['active'])} active"
-            body += f"\nToday overall {fmt_dur(today_seconds(db, now))} · all-time on this project " \
-                    f"{fmt_dur(tot['seconds'] + dur)}"
-            if dur >= 3 * 3600:
+            body = f"Worked {fmt_dur(worked)} this session (open {fmt_dur(dur)})"
+            body += f"\nWorked today {fmt_dur(today_seconds(db, now))} · all-time on this project " \
+                    f"{fmt_dur(tot['seconds'] + worked)}"
+            if worked >= 3 * 3600:
                 body += "\nA short break helps — your work will be right here."
-            out.append(Notice("milestone", f"{name} — {fmt_dur(dur)} and counting", body, app, k, s["path"],
-                              "activity", "info"))
+            out.append(Notice("milestone", f"{name} — {fmt_dur(worked)} of work and counting", body, app, k,
+                              s["path"], "activity", "info"))
 
         save_min = int(setting(db, "notify.save_reminder_minutes") or 0)
         if save_min > 0 and s["path"] and s["unsaved"] is not False and app != "resolve" and s["mtime"]:
@@ -691,14 +693,43 @@ def _day_start(t: float) -> float:
     return datetime(d.year, d.month, d.day).timestamp()
 
 
-def seconds_between(db: Database, a: float, b: float, key: str | None = None) -> float:
-    q = ("SELECT COALESCE(SUM(MIN(last_seen, ?) - MAX(started_at, ?)), 0) AS s FROM work_sessions "
-         "WHERE last_seen > ? AND started_at < ?")
-    params = [b, a, a, b]
+def _sessions_in(db: Database, a: float, b: float, key: str | None = None) -> list:
+    q = "SELECT started_at, last_seen, active_seconds FROM work_sessions WHERE last_seen > ? AND started_at < ?"
+    params: list = [a, b]
     if key:
         q += " AND project_key=?"
         params.append(key)
-    return float(db.one(q, params)["s"])
+    return list(db.query(q, params))
+
+
+def seconds_between(db: Database, a: float, b: float, key: str | None = None) -> float:
+    """Time worked between a and b: each session's worked time, shared out over the part of it inside [a, b]."""
+    total = 0.0
+    for r in _sessions_in(db, a, b, key):
+        s, e, act = float(r["started_at"]), float(r["last_seen"]), float(r["active_seconds"] or 0)
+        if e <= s or act <= 0:
+            continue
+        total += min(act, e - s) * max(0.0, min(e, b) - max(s, a)) / (e - s)
+    return total
+
+
+def open_between(db: Database, a: float, b: float, key: str | None = None) -> float:
+    """Time any project was open between a and b — overlapping sessions (two apps, two files) count once."""
+    spans = sorted((max(float(r["started_at"]), a), min(float(r["last_seen"]), b))
+                   for r in _sessions_in(db, a, b, key))
+    total, cur_s, cur_e = 0.0, None, None
+    for s, e in spans:
+        if e <= s:
+            continue
+        if cur_e is None or s > cur_e:
+            if cur_e is not None:
+                total += cur_e - cur_s
+            cur_s, cur_e = s, e
+        else:
+            cur_e = max(cur_e, e)
+    if cur_e is not None:
+        total += cur_e - cur_s
+    return total
 
 
 def today_seconds(db: Database, now: float | None = None) -> float:
@@ -719,7 +750,8 @@ def daily_totals(db: Database, days: int = 7, now: float | None = None) -> list[
 
 def project_summary(db: Database, since: float | None = None, limit: int = 50) -> list[dict]:
     q = ("SELECT project_key, app, name, MAX(path) AS path, COUNT(*) AS sessions, "
-         "SUM(last_seen-started_at) AS seconds, SUM(active_seconds) AS active, SUM(saves) AS saves, "
+         "SUM(active_seconds) AS seconds, SUM(last_seen-started_at) AS open, SUM(active_seconds) AS active, "
+         "SUM(saves) AS saves, "
          "MAX(last_seen) AS last FROM work_sessions")
     params: list = []
     if since:
@@ -754,7 +786,8 @@ def week_stats(db: Database, now: float | None = None) -> dict:
     row = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(active_seconds),0) AS active FROM work_sessions "
                  "WHERE last_seen > ?", (week_ago,))
     top = project_summary(db, week_ago, 1)
-    return {"seconds": seconds_between(db, week_ago, now + 1), "sessions": int(row["n"]),
+    return {"seconds": seconds_between(db, week_ago, now + 1), "open": open_between(db, week_ago, now + 1),
+            "sessions": int(row["n"]),
             "active": float(row["active"]), "top": top[0] if top else None}
 
 

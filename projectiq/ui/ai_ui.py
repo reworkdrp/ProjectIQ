@@ -116,19 +116,20 @@ def setup_ai(parent: QWidget | None) -> bool:
     later = bb.addButton("Not now", QDialogButtonBox.RejectRole)
     v.addWidget(bb)
     import threading
-    cancel = threading.Event()
+    stop = threading.Event()                              # set by the dialog's Cancel button
     state_ = {"busy": False}
 
     def start():
         state_["busy"] = True
+        stop.clear()                                      # "Try again" after a cancel starts a fresh attempt
         go.setEnabled(False)
         later.setText("Cancel")
         bar.setVisible(True)
         msg.setText("Downloading…")
 
-        def work(progress=None, cancel_=None):
+        def work(progress=None, cancel=None, **_):         # run_bg passes progress= and cancel=
             localai.install(lambda d, t: progress(int(1000 * d / max(1, t)), f"{d / 1e9:.2f} of {t / 1e9:.1f} GB"),
-                            cancel)
+                            stop)
             return True
 
         def prog(pct, text=""):
@@ -145,11 +146,13 @@ def setup_ai(parent: QWidget | None) -> bool:
             go.setText("Try again")
             later.setText("Not now")
             msg.setText(str(err).split("\n")[0])
+            import logging
+            logging.getLogger("projectiq.ai").error("ProjectIQ AI setup failed: %s", err)
         run_bg(work, done, failed, prog)
 
     def reject():
         if state_["busy"]:
-            cancel.set()
+            stop.set()
             msg.setText("Stopping… the download resumes from here next time.")
             return
         dlg.reject()
