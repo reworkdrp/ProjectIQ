@@ -361,7 +361,7 @@ subprocess.run([blender, "-b", str(shot_a), "-s", "1", "-e", "5", "-a"], capture
 pid = PR.create("E2E film", str(film))
 sh = PR.shots(pid)[0]
 inf = PR.refresh_info(sh, force=True)
-assert inf["start"] == 1 and inf["end"] == 24 and inf["filepath"] == "//render/a_####", inf
+assert inf["start"] == 1 and inf["end"] == 24 and inf["filepath"].replace("\\", "/") == "//render/a_####", inf
 st = PR.status(PR.shots(pid)[0])
 assert st["status"] == "partial" and st["rendered"] == 5 and st["missing_frames"][0] == 6, st
 time.sleep(1.5)
