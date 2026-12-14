@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 lupa = pytest.importorskip("lupa")
-from lupa import luajit21  # noqa: E402
+luajit21 = pytest.importorskip("lupa.luajit21", reason="this computer's lupa has no LuaJIT (Resolve's Lua)")
 
 from projectiq.core import analysis, helpers  # noqa: E402
 from projectiq.core.paths import integration_script  # noqa: E402
