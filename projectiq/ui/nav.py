@@ -1,4 +1,4 @@
-"""Tabs and sub-pages: 4 free tabs and 4 Pro tabs. Every feature lives inside one of them; related pages are
+"""Tabs and sub-pages: 5 free tabs and 4 Pro tabs. Every feature lives inside one of them; related pages are
 reached with the switch under the page title, and the parent tab stays highlighted in the sidebar."""
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ NAV = [
     ("dashboard", "Command Centre", "dashboard"),
     ("analyse", "Analyse", "analyse"),
     ("fix", "Fix & Render", "fix"),
+    ("productions", "Productions", "film"),
     ("library", "Library", "library"),
 ]
 # (key, label, icon, licence feature, fully locked on Free?)

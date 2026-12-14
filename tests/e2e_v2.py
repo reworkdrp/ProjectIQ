@@ -347,5 +347,30 @@ assert dif[4] <= 4.0, dif           # built in between
 out["render_boost"] = {"check": {k: (v["score"], v["level"]) for k, v in chk.items()}, "run": res,
                        "keyframe_diff": dif[3], "built_diff": dif[4]}
 
+# ---------------------------------------------------------------- Productions with real Blender
+from projectiq.core import productions as PR  # noqa: E402
+film = work / "film"
+(film / "Shot A").mkdir(parents=True, exist_ok=True)
+import shutil as _sh  # noqa: E402
+shot_a = film / "Shot A" / "Shot A.blend"
+_sh.copy(bdir / "move.blend", shot_a)
+subprocess.run([blender, "-b", str(shot_a), "--python-expr",
+                "import bpy; bpy.context.scene.render.filepath='//render/a_####'; bpy.ops.wm.save_mainfile()"],
+               capture_output=True, timeout=300)
+subprocess.run([blender, "-b", str(shot_a), "-s", "1", "-e", "5", "-a"], capture_output=True, timeout=900)
+pid = PR.create("E2E film", str(film))
+sh = PR.shots(pid)[0]
+inf = PR.refresh_info(sh, force=True)
+assert inf["start"] == 1 and inf["end"] == 24 and inf["filepath"] == "//render/a_####", inf
+st = PR.status(PR.shots(pid)[0])
+assert st["status"] == "partial" and st["rendered"] == 5 and st["missing_frames"][0] == 6, st
+time.sleep(1.5)
+os.utime(shot_a, None)                       # the scene is saved again after its frames were rendered
+st2 = PR.status(PR.shots(pid)[0])
+assert st2["status"] == "out_of_date" and st2["stale"] == 5, st2
+anim = PR.animatic(pid, str(work / "film.mp4"), width=320)
+assert anim["frames"] == 24 and (work / "film.mp4").stat().st_size > 1000
+out["productions"] = {"status": st["status"], "after_save": st2["status"], "animatic_frames": anim["frames"]}
+
 print(json.dumps(out, indent=1))
 print("E2E v2 OK")

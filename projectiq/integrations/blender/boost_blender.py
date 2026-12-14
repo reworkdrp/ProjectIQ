@@ -60,6 +60,7 @@ if mode == "info":
           "uses_compositor": bool(getattr(r, "use_compositing", False) and (
               getattr(sc, "use_nodes", False) or getattr(sc, "compositing_node_group", None) is not None)),
           "filepath": r.filepath, "output": out_format(), "blender": bpy.app.version_string,
+          "file_extension": r.file_extension, "use_file_extension": bool(r.use_file_extension),
           "layer": vl.name}, argv[1])
     sys.exit(0)
 
