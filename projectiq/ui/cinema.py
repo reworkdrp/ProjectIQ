@@ -28,9 +28,10 @@ from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient, QPainter, Q
 from PySide6.QtWidgets import QWidget
 
 FPS = 20
-HERO_FPS = 12
+HERO_FPS = 20          # = FPS: one rendered frame per tick, no blending between frames
 FADE_MS = 700
 ASSETS = Path(__file__).parent / "assets" / "heroes"
+HERO_STAGES = {"core"}      # where a 3D object appears (Command Centre); other tabs keep light only
 
 # page → stage
 STAGE_OF = {
@@ -175,6 +176,7 @@ class CinemaBackdrop(QWidget):
         self.frost_scale = 8
         self._frost_at = 0.0
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)     # steady ticks, so the turntable never skips a frame
         self._timer.setInterval(int(1000 / FPS))
         self._timer.timeout.connect(self._tick)
         self._seed()
@@ -246,6 +248,8 @@ class CinemaBackdrop(QWidget):
         self._lines = [0.25, 0.5, 0.75]
 
     def hero(self) -> Hero | None:
+        if self.scene not in HERO_STAGES:            # one object, on the home screen only: the rest stay clean
+            return None
         h = self._heroes.get(self.scene)
         if h is None:
             h = self._heroes[self.scene] = Hero(self.scene)
@@ -351,7 +355,7 @@ class CinemaBackdrop(QWidget):
         p = QPainter(self)
         p.setClipRect(e.rect())
         t = (time.monotonic() - self._t0) if self._animate else 4.0
-        if self.frost is None or time.monotonic() - self._frost_at > 0.1 or \
+        if self.frost is None or time.monotonic() - self._frost_at > 0.04 or \
                 self.frost.width() != max(2, self.width() // self.frost_scale):
             self._refresh_frost(t)
         self._paint(p, t)
@@ -434,36 +438,31 @@ class CinemaBackdrop(QWidget):
         self._paint_front(p, t, st, light, W, H, lx, ly, add)
 
     def _paint_hero(self, p, t, st, light, W, H, lx, ly, add):
-        # the hero: Blender loop, frames blended for smooth motion, bloom glow behind, reflection under
+        # the hero: a Blender turntable loop played one frame per tick, with a bloom glow behind and a faint
+        # reflection under it. It stays exactly where it is (whole pixels, fixed size): only the light, stars
+        # and bokeh drift, so the object itself never wobbles or shimmers.
         hero = self.hero()
-        if hero:
-            hx, hy, hs = st["hero"]
-            size = H * hs
-            bob = math.sin(t * 0.8) * H * 0.012
-            cx, cy = W * hx - lx * W * 0.035, H * hy + bob - ly * H * 0.03
-            n = len(hero.frames)
-            fpos = (t * HERO_FPS) % n
-            i0 = int(fpos)
-            i1 = (i0 + 1) % n
-            f = fpos - i0
-            rect = QRectF(cx - size / 2, cy - size / 2, size, size)
-            p.setCompositionMode(add)
-            p.setOpacity(0.85 if not light else 0.3)
-            p.drawImage(rect.adjusted(-size * 0.15, -size * 0.15, size * 0.15, size * 0.15), hero.glows[i0])
-            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-            # reflection: flipped, faded, a little below
-            p.save()
-            p.setOpacity(0.10)
-            p.translate(cx, cy + size * 0.95)
-            p.scale(1, -0.35)
-            p.drawImage(QRectF(-size / 2, -size / 2, size, size), hero.frames[i0])
-            p.restore()
-            p.setOpacity(1.0)
-            p.drawImage(rect, hero.frames[i0])
-            if f > 0.05:
-                p.setOpacity(f)
-                p.drawImage(rect, hero.frames[i1])
-            p.setOpacity(1.0)
+        if not hero:
+            return
+        hx, hy, hs = st["hero"]
+        size = int(round(H * hs))
+        cx, cy = int(round(W * hx)), int(round(H * hy))
+        n = len(hero.frames)
+        i = int(t * HERO_FPS + 1e-6) % n
+        rect = QRectF(cx - size // 2, cy - size // 2, size, size)
+        g = int(round(size * 0.15))
+        p.setCompositionMode(add)
+        p.setOpacity(0.85 if not light else 0.3)
+        p.drawImage(rect.adjusted(-g, -g, g, g), hero.glows[i])
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        p.save()                                          # reflection: flipped, faded, a little below
+        p.setOpacity(0.10)
+        p.translate(cx, cy + int(round(size * 0.95)))
+        p.scale(1, -0.35)
+        p.drawImage(QRectF(-(size // 2), -(size // 2), size, size), hero.frames[i])
+        p.restore()
+        p.setOpacity(1.0)
+        p.drawImage(rect, hero.frames[i])
 
     def _paint_front(self, p, t, st, light, W, H, lx, ly, add):
         # near bokeh: big, out of focus, in front of everything; moves the most with the mouse

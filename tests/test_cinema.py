@@ -53,12 +53,15 @@ def test_stages_draw_differ_and_move(app, mode):
         theme.set_mode("dark")
 
 
-def test_heroes_are_bundled_and_load():
-    for stage in cinema.STAGES:
+def test_hero_only_on_the_home_screen(app):
+    for stage in cinema.HERO_STAGES:
         frames = sorted((cinema.ASSETS / stage).glob("*.webp"))
-        assert len(frames) >= 24, stage
-        h = cinema.Hero(stage)
-        assert h, stage
+        assert len(frames) >= 48, stage
+        assert cinema.Hero(stage), stage
+    cb = cinema.CinemaBackdrop()
+    for page in cinema.STAGE_OF:
+        cb.set_scene(page)
+        assert bool(cb.hero()) == (page in ("dashboard", "insights", "activity")), page
 
 
 def test_frost_tracks_the_stage(app):
@@ -78,3 +81,38 @@ def test_stops_when_not_active(app):
     assert not cb._timer.isActive()            # never shown, so never the active window: no timer, no CPU
     cb.set_animated(False)
     assert not cb._timer.isActive()
+
+
+class _Rec:
+    """Stands in for QPainter and records where the hero is drawn."""
+    def __init__(self):
+        self.rects = []
+
+    def drawImage(self, rect, img, *a):
+        self.rects.append((rect.x(), rect.y(), rect.width(), rect.height(), img.cacheKey()))
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def test_hero_holds_still_and_steps_one_frame_per_tick(app):
+    from PySide6.QtCore import QPointF
+    theme.set_mode("dark")
+    cb = cinema.CinemaBackdrop()
+    cb.resize(1200, 760)
+    cb.set_scene("dashboard")
+    hero = cb.hero()
+    places, frames = set(), []
+    for k in range(len(hero.frames) + 1):
+        cb._mouse = QPointF((k % 7) / 6, (k % 5) / 4)       # mouse moving around must not move the object
+        cb._look = cb._mouse
+        r = _Rec()
+        cb._paint_hero(r, 3.0 + k / cinema.FPS, cinema.STAGES["core"], False, 1200, 760, 0.3, -0.2, 0)
+        glow, refl, main = r.rects
+        places.add(main[:4])
+        assert all(float(v).is_integer() for v in main[:4])   # whole pixels: no shimmer from resampling
+        frames.append(main[4])
+    assert len(places) == 1                                    # never moves
+    n = len(hero.frames)
+    assert len(set(frames[:n])) == n                           # every rendered frame shown, none skipped
+    assert frames[n] == frames[0]                              # and the loop closes
