@@ -41,9 +41,11 @@ def apply_font(app) -> None:
         theme.FONT_FALLBACK if theme.FONT_FALLBACK in QFontDatabase.families() else app.font().family())
     theme.FONT = fam
     f = QFont(fam)
-    f.setPointSize(10)                       # scaled up for Cormorant by theme
-    if fam == theme.DISPLAY:
-        f.setWeight(QFont.DemiBold)          # Cormorant's strokes are fine: SemiBold keeps body text solid and legible
+    f.setPointSize(10)
+    if fam == "Manrope":
+        f.setWeight(QFont.Medium)            # a touch above Regular: crisp on dark glass
+    elif fam == theme.DISPLAY:
+        f.setWeight(QFont.DemiBold)          # serif fallback: Cormorant's strokes are fine, SemiBold reads better
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
 

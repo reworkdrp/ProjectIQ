@@ -132,16 +132,22 @@ FONT_SCALE = 1.0      # set by load_fonts: Cormorant draws small for its size, s
 
 
 def load_fonts() -> None:
-    """Register the bundled Cormorant Garamond family and make it the face for ALL text in the app.
-
-    Call once, after QApplication exists and before the stylesheet is built."""
+    """Register the bundled faces: Manrope (a clean sans) for all text, Cormorant Garamond (a light serif) for
+    titles, headings, big numbers and the brand. Call once, after QApplication exists, before the stylesheet."""
     global DISPLAY, FONT, FONT_FALLBACK, MONO, MONO_STACK, FONT_SCALE
     from pathlib import Path
     from PySide6.QtGui import QFontDatabase
     for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(f))
-    if "Cormorant Garamond" in QFontDatabase.families():
-        DISPLAY = FONT = FONT_FALLBACK = MONO = "Cormorant Garamond"
+    fams = QFontDatabase.families()
+    if "Cormorant Garamond" in fams:
+        DISPLAY = "Cormorant Garamond"
+    if "Manrope" in fams:
+        FONT = FONT_FALLBACK = MONO = "Manrope"
+        MONO_STACK = '"Manrope", sans-serif'
+        FONT_SCALE = 1.0
+    elif DISPLAY == "Cormorant Garamond":          # sans missing: the serif everywhere, sized up to read well
+        FONT = FONT_FALLBACK = MONO = DISPLAY
         MONO_STACK = f'"{DISPLAY}", {SERIF}, serif'
         FONT_SCALE = 1.22
         _scale_painted_fonts()
@@ -248,7 +254,7 @@ QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['
 
 /* ---------- sidebar: floating glass ---------- */
 QFrame#Sidebar {{ background: {m['sidebar']}; border-right: 1px solid {m['edge']}; }}
-QLabel#Brand {{ font-size: 16px; font-weight: 600; letter-spacing: 0.2px; }}
+QLabel#Brand {{ font-family: "{DISPLAY}"; font-size: 21px; font-weight: 600; letter-spacing: 0.6px; }}
 QLabel#BrandSub {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.3px; }}
 QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
@@ -264,15 +270,15 @@ QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-sp
 QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['text2']}; letter-spacing: 3.2px; padding: 0; }}
 
 /* ---------- typography ---------- */
-QLabel#H1 {{ font-size: 25px; font-weight: 700; letter-spacing: -0.5px; }}
-QLabel#PageTitle {{ font-size: 44px; font-weight: 300; letter-spacing: 0.2px; }}
+QLabel#H1 {{ font-family: "{DISPLAY}"; font-size: 32px; font-weight: 600; letter-spacing: 0px; }}
+QLabel#PageTitle {{ font-family: "{DISPLAY}"; font-size: 54px; font-weight: 300; letter-spacing: 0.2px; }}
 QLabel#Display {{ font-size: 38px; font-weight: 600; letter-spacing: -1.2px; }}
-QLabel#H2 {{ font-size: 15px; font-weight: 700; }}
-QLabel#H3 {{ font-size: 13px; font-weight: 700; }}
+QLabel#H2 {{ font-family: "{DISPLAY}"; font-size: 21px; font-weight: 600; }}
+QLabel#H3 {{ font-size: 13px; font-weight: 600; }}
 QLabel#Muted {{ color: {C['text2']}; }}
 QLabel#Faint {{ color: {C['text3']}; font-size: 12px; }}
 QLabel#Mono {{ font-family: {MONO_STACK}; color: {C['text2']}; font-size: 12px; }}
-QLabel#StatValue {{ font-size: 26px; font-weight: 600; letter-spacing: -0.6px; }}
+QLabel#StatValue {{ font-family: "{DISPLAY}"; font-size: 34px; font-weight: 500; letter-spacing: 0px; }}
 QLabel#StatLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.8px; }}
 
 /* ---------- surfaces: liquid glass ---------- */
