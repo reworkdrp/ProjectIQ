@@ -23,13 +23,15 @@ import random
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient, QPainter, QPixmap, QRadialGradient)
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient,
+                           QRegion)
 from PySide6.QtWidgets import QWidget
 
 FPS = 20
+GLASS_EVERY = 5      # glass panels (and what's in them) refresh every 5th frame: 4 times a second
 HERO_FPS = 20          # = FPS: one rendered frame per tick, no blending between frames
-FADE_MS = 700
+FADE_MS = 420         # scene crossfade, eased; about as long as the page swap
 ASSETS = Path(__file__).parent / "assets" / "heroes"
 HERO_STAGES = {"core"}      # where a 3D object appears (Command Centre); other tabs keep light only
 
@@ -67,6 +69,30 @@ STAGES = {
 
 def stage_for(page: str | None) -> str:
     return STAGE_OF.get(page or "", "orb")
+
+
+_GRAIN: QPixmap | None = None
+
+
+def _grain() -> QPixmap:
+    global _GRAIN
+    if _GRAIN is None:
+        import numpy as np
+        rng = np.random.default_rng(3)
+        v = rng.integers(0, 256, (160, 160), dtype=np.uint8)
+        a = np.where(rng.random((160, 160)) < 0.10, rng.integers(4, 15, (160, 160)), 0).astype(np.uint16)
+        px = np.empty((160, 160, 4), np.uint8)                 # premultiplied BGRA
+        pm = (v.astype(np.uint16) * a // 255).astype(np.uint8)
+        px[..., 0] = px[..., 1] = px[..., 2] = pm
+        px[..., 3] = a.astype(np.uint8)
+        img = QImage(px.data, 160, 160, 640, QImage.Format_ARGB32_Premultiplied).copy()
+        _GRAIN = QPixmap.fromImage(img)
+    return _GRAIN
+
+
+def _smooth(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
 
 
 def _c(hex_: str, a: float = 1.0) -> QColor:
@@ -172,6 +198,13 @@ class CinemaBackdrop(QWidget):
         self.glass = False
         self._sprites: dict = {}
         self._beam_layer: QImage | None = None
+        self._frozen: QPixmap | None = None
+        self._base_cache: dict = {}
+        self._ticks = 0
+        self._open: QRegion | None = None
+        self._open_size = QSize()
+        self._occl_at = 0.0
+        self._frozen_until = 0.0
         self.frost: QImage | None = None        # the stage, small and blurred: frosted glass for the panels
         self.frost_scale = 8
         self._frost_at = 0.0
@@ -237,7 +270,28 @@ class CinemaBackdrop(QWidget):
         pos = self.mapFromGlobal(QCursor.pos())
         if self.width() > 0 and self.height() > 0:
             self._mouse = QPointF(min(1, max(0, pos.x() / self.width())), min(1, max(0, pos.y() / self.height())))
-        self.update()
+        self._ticks += 1
+        if self._ticks % GLASS_EVERY == 0 or self._prev is not None or self._frozen is not None:
+            self.update()                               # everything, glass panels included
+        else:
+            self.update(self._open_region())            # only the stage between the panels
+
+    def _open_region(self) -> QRegion:
+        """The parts of the window not covered by panels, controls or text. Redrawing only these keeps the
+        widgets from repainting on every frame (they refresh with the glass, a few times a second). Layout
+        containers (anything bigger than half the window) don't count. Refreshed twice a second."""
+        now = time.monotonic()
+        if self._open is None or now - self._occl_at > 0.5 or self._open_size != self.size():
+            area = self.width() * self.height()
+            reg = QRegion(self.rect())
+            for wdg in self.findChildren(QWidget):
+                if not wdg.isVisible() or wdg.width() * wdg.height() > area * 0.5 or wdg.width() < 6:
+                    continue
+                if not wdg.window() is self.window():
+                    continue
+                reg = reg.subtracted(QRegion(QRect(wdg.mapTo(self, QPoint(0, 0)), wdg.size())))
+            self._open, self._occl_at, self._open_size = reg, now, self.size()
+        return self._open
 
     # ------------------------------------------------------------------ content
     def _seed(self):
@@ -266,8 +320,13 @@ class CinemaBackdrop(QWidget):
 
     def _ensure_base(self):
         from .theme import MODE
-        key = (self.width(), self.height(), self.scene, MODE)
+        key = (self.width(), self.height(), self.scene, MODE, self.devicePixelRatioF())
         if key == self._base_key and self._base is not None:
+            return
+        hit = self._base_cache.get(key)
+        if hit is not None:                     # a scene seen recently: no rebuild on the way back
+            self._base, self._beam, self._vignette, self._beam_size = hit
+            self._base_key = key
             return
         st = STAGES[self.scene]
         W, H = max(8, self.width()), max(8, self.height())
@@ -296,17 +355,9 @@ class CinemaBackdrop(QWidget):
         for fx in self._lines:
             for _ in range(3):
                 p.drawEllipse(QPointF(W * fx, H * rnd.uniform(0.1, 0.95)), 2.4, 2.4)
-        # film grain
-        grain = QImage(160, 160, QImage.Format_ARGB32_Premultiplied)
-        grain.fill(Qt.transparent)
-        gp = QPainter(grain)
-        for _ in range(2600):
-            v = rnd.randint(0, 255)
-            gp.setPen(QColor(v, v, v, rnd.randint(4, 14)))
-            gp.drawPoint(rnd.randint(0, 159), rnd.randint(0, 159))
-        gp.end()
+        # film grain (one small tile, made once and shared)
         p.setOpacity(0.9)
-        p.drawTiledPixmap(QRectF(0, 0, W, H), QPixmap.fromImage(grain))
+        p.drawTiledPixmap(QRectF(0, 0, W, H), _grain())
         p.setOpacity(1.0)
         p.end()
         self._base = QPixmap.fromImage(img)
@@ -323,10 +374,25 @@ class CinemaBackdrop(QWidget):
             vg.setColorAt(0.6, _c("#000000", 0.0))
             vg.setColorAt(1.0, _c("#000000", 0.55))
             vp.fillRect(QRectF(0, 0, W, H), vg)
+            # a soft veil where the text lives (left side and the header band), eased so it has no edge:
+            # the light stays bright on the right, where the stage is, and never washes out the words
+            lg = QLinearGradient(QPointF(0, 0), QPointF(W * 0.75, 0))
+            for i in range(13):
+                u = i / 12
+                lg.setColorAt(u, _c("#000000", 0.50 * (1 - _smooth(u))))
+            vp.fillRect(QRectF(0, 0, W, H), lg)
+            tg = QLinearGradient(QPointF(0, 0), QPointF(0, H * 0.30))
+            for i in range(9):
+                u = i / 8
+                tg.setColorAt(u, _c("#000000", 0.40 * (1 - _smooth(u))))
+            vp.fillRect(QRectF(0, 0, W, H), tg)
             vp.end()
         self._vignette = QPixmap.fromImage(vimg)
         self._beam_size = (bw, bh)
         self._base_key = key
+        self._base_cache[key] = (self._base, self._beam, self._vignette, self._beam_size)
+        while len(self._base_cache) > 3:
+            self._base_cache.pop(next(iter(self._base_cache)))
 
     def grab_background(self) -> QPixmap:
         pm = QPixmap(self.size() * self.devicePixelRatioF())
@@ -351,25 +417,53 @@ class CinemaBackdrop(QWidget):
         self.frost = _blur(img, 4)
         self._frost_at = time.monotonic()
 
+    def freeze(self, ms: int):
+        """Hold the stage still for a moment (a page switch is playing): one picture of the new scene is drawn
+        now and simply shown until then, so the switch gets the whole frame budget."""
+        if not self.isVisible() or self.width() < 8:
+            return
+        t = (time.monotonic() - self._t0) if self._animate else 4.0
+        self._refresh_frost(t)
+        pm = QPixmap(self.size() * self.devicePixelRatioF())
+        pm.setDevicePixelRatio(self.devicePixelRatioF())
+        pm.fill(Qt.black)
+        p = QPainter(pm)
+        self._paint(p, t)
+        p.end()
+        self._frozen, self._frozen_until = pm, time.monotonic() + ms / 1000.0
+
     def paintEvent(self, e):
         p = QPainter(self)
         p.setClipRect(e.rect())
+        if self._frozen is not None:
+            if time.monotonic() < self._frozen_until and self._frozen.size() == self.size() * \
+                    self.devicePixelRatioF():
+                p.drawPixmap(0, 0, self._frozen)
+                self._paint_prev(p)
+                return
+            self._frozen = None
+
         t = (time.monotonic() - self._t0) if self._animate else 4.0
         if self.frost is None or time.monotonic() - self._frost_at > 0.04 or \
                 self.frost.width() != max(2, self.width() // self.frost_scale):
             self._refresh_frost(t)
         self._paint(p, t)
-        if self._prev is not None:
-            a = 1.0 - (time.monotonic() - self._prev_at) * 1000 / FADE_MS
-            if a <= 0:
-                self._prev = None
-            else:
-                p.setOpacity(a)
-                p.drawPixmap(0, 0, self._prev)
-                p.setOpacity(1.0)
-                if not self._timer.isActive():
-                    QTimer.singleShot(30, self.update)
+        self._paint_prev(p)
         p.end()
+
+    def _paint_prev(self, p: QPainter):
+        """The scene being left, fading out over the new one."""
+        if self._prev is None:
+            return
+        a = 1.0 - (time.monotonic() - self._prev_at) * 1000 / FADE_MS
+        if a <= 0:
+            self._prev = None
+            return
+        p.setOpacity(_smooth(a))
+        p.drawPixmap(0, 0, self._prev)
+        p.setOpacity(1.0)
+        if not self._timer.isActive():
+            QTimer.singleShot(16, self.update)
 
     def _paint(self, p: QPainter, t: float, cheap: bool = False):
         from .theme import MODE
@@ -417,19 +511,28 @@ class CinemaBackdrop(QWidget):
             lp.fillRect(QRectF(W * 0.6, 0, W * 0.4, H * 0.45), hz)
             lp.end()
             p.setCompositionMode(add)
-            p.setOpacity(0.35 if light else 1.0)
+            p.setOpacity(0.35 if light else 0.80)
             p.drawImage(QRectF(0, 0, W, H), layer)
             p.setOpacity(1.0)
         if cheap:                       # the frosted copy only needs the big shapes: base, light, hero
             self._paint_hero(p, t, st, light, W, H, lx, ly, add)
             return
         # far stars: tiny, twinkling, barely moving
+        # (grouped by brightness and drawn as a few batches of round points: far cheaper than one image each)
         p.setCompositionMode(add)
+        levels = 6
+        buckets = [[] for _ in range(levels)]
         for (x, y, b, ph) in self._far:
             tw = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * (0.6 + b) + ph * 6.28))
-            p.setOpacity(tw * b * (0.55 if light else 0.8))
-            spr = self._sprite(st["star"] if not light else "#3A3A3A", 2, 0)
-            p.drawImage(QPointF(((x - lx * 0.01) % 1) * W, ((y - ly * 0.01 - t * 0.0015 * b) % 1) * H), spr)
+            k = min(levels - 1, int(tw * b * levels))
+            buckets[k].append(QPointF(((x - lx * 0.01) % 1) * W, ((y - ly * 0.01 - t * 0.0015 * b) % 1) * H))
+        pen = QPen(QColor(st["star"] if not light else "#3A3A3A"), 1.7, Qt.SolidLine, Qt.RoundCap)
+        p.setPen(pen)
+        for k, pts in enumerate(buckets):
+            if pts:
+                p.setOpacity((k + 0.5) / levels * (0.55 if light else 0.8))
+                p.drawPoints(pts)
+        p.setPen(Qt.NoPen)
         for (x, y, b, ph) in self._mid:
             p.setOpacity(b * 0.6 * (0.6 if light else 1.0))
             spr = self._sprite(st["star"] if not light else "#3A3A3A", 4, 0)

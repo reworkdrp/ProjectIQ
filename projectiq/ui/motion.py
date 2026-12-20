@@ -268,7 +268,7 @@ def burst(host: QWidget | None, text: str = "", at: QPointF | None = None) -> No
 
 # ================================================================ count-up
 def count_up(lbl: QLabel, target: float, fmt=lambda v: f"{v:,.0f}", duration: int = 700) -> None:
-    if not motion_enabled():
+    if not motion_enabled() or SWITCHING:
         lbl.setText(fmt(target))
         return
     anim = QVariantAnimation(lbl)
@@ -285,7 +285,7 @@ def count_up(lbl: QLabel, target: float, fmt=lambda v: f"{v:,.0f}", duration: in
 # ================================================================ entrances / transitions
 def stagger_in(widgets: list[QWidget], step: int = 45, duration: int = 320) -> None:
     """Fade cards in one after another."""
-    if not motion_enabled():
+    if not motion_enabled() or SWITCHING:      # a page switch animates the whole page already
         return
     i = 0
     for w in widgets:
@@ -556,50 +556,87 @@ def _content_cards(page: QWidget, limit: int = 10) -> list[QWidget]:
     return top[:limit]
 
 
+SWITCHING = False          # true while a page switch is animating
+_SWAP = None               # the switch in flight, if any
+
+
+def _ease_out(t: float, k: float = 3.0) -> float:
+    return 1.0 - (1.0 - max(0.0, min(1.0, t))) ** k
+
+
+class _Swap(QWidget):
+    """A page switch, played on two still pictures (cheap to move and fade, so it stays smooth at full frame
+    rate): the old page drifts up and fades out while the new page rises in and fades up, overlapping. The real
+    page is shown again the moment it ends."""
+
+    DURATION = 340
+
+    def __init__(self, host: QWidget, old_pm, new_pm, page: QWidget):
+        super().__init__(host)
+        self.old_pm, self.new_pm, self.page = old_pm, new_pm, page
+        self.t = 0.0
+        self.setGeometry(host.rect())          # takes clicks for the moment it plays (nothing half-shown is hit)
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(self.DURATION)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self.finish)
+        self.show()
+        self.raise_()
+        self.anim.start()
+
+    def _step(self, v):
+        self.t = float(v)
+        self.update()
+
+    def finish(self):
+        global SWITCHING, _SWAP
+        if _SWAP is self:
+            _SWAP, SWITCHING = None, False
+        try:
+            self.anim.stop()
+            if isinstance(self.page.graphicsEffect(), QGraphicsOpacityEffect):
+                self.page.setGraphicsEffect(None)
+        except RuntimeError:
+            pass
+        self.hide()
+        self.deleteLater()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        t = self.t
+        if self.old_pm is not None and t < 0.5:                     # out: first half, quick
+            u = _ease_out(t / 0.5, 2.0)
+            p.setOpacity(1.0 - u)
+            p.drawPixmap(QPointF(0, -10 * u), self.old_pm)
+        u = max(0.0, (t - 0.10) / 0.90)                             # in: starts almost at once, settles softly
+        if u > 0:
+            p.setOpacity(_ease_out(u, 3.0))
+            p.drawPixmap(QPointF(0, round(18 * (1.0 - _ease_out(u, 5.0)))), self.new_pm)
+        p.end()
+
+
 def page_transition(stack, old_snapshot, new: QWidget) -> None:
-    """Two phases: the old page (a snapshot taken before switching) sinks back and fades; then the new page rises
-    in and its cards cascade in one after another."""
+    """Switch pages with a short, smooth cross-move (see _Swap). Call after the new page is current."""
+    global SWITCHING, _SWAP
     if not motion_enabled():
         return
-    out_ms = 0
-    if old_snapshot is not None and not old_snapshot.isNull():
-        out_ms = 150
-        _PageGhost(stack, old_snapshot, out_ms + 40)
+    if _SWAP is not None:                  # clicked again mid-switch: finish that one at once
+        try:
+            _SWAP.finish()
+        except RuntimeError:
+            pass
     _stop_rise(new)
-    end = stack.contentsRect().topLeft() if new.parentWidget() is stack else new.pos()
-    new.move(end)
+    pm = new.grab()
+    # The page stays "shown" (so live updates still reach it) but is drawn fully transparent while its picture
+    # plays; Qt skips drawing a fully transparent effect entirely, so this costs nothing.
     eff = QGraphicsOpacityEffect(new)
     eff.setOpacity(0.0)
     new.setGraphicsEffect(eff)
-    new.move(end + QPoint(0, 28))
-    fade = QPropertyAnimation(eff, b"opacity", eff)
-    fade.setDuration(260)
-    fade.setStartValue(0.0)
-    fade.setEndValue(1.0)
-    fade.setEasingCurve(QEasingCurve.OutCubic)
-    fade.finished.connect(lambda: _end_page_fade(new, eff))
-    move = QPropertyAnimation(new, b"pos", new)
-    move.setDuration(520)
-    move.setStartValue(end + QPoint(0, 28))
-    move.setEndValue(end)
-    move.setEasingCurve(QEasingCurve.OutQuint)
-    move.finished.connect(lambda: new.move(end))
-    new._rise = (fade, move, eff, end)
-
-    def go():
-        if getattr(new, "_rise", None) is None or new._rise[0] is not fade:
-            return  # a newer transition took over
-        try:
-            fade.start()
-            move.start()
-        except RuntimeError:  # the effect was replaced meanwhile: show the page as it is
-            _settle(new, end)
-            return
-        stagger_in(_content_cards(new), step=42, duration=420)
-    QTimer.singleShot(out_ms, new, go)
-    # safety net: whatever happens to the animations, the page ends fully visible, in place and clickable
-    QTimer.singleShot(out_ms + 900, new, lambda: _settle(new, end) if getattr(new, "_rise", None)
-                      and new._rise[0] is fade else None)
+    SWITCHING = True
+    _SWAP = _Swap(stack, old_snapshot if old_snapshot is not None and not old_snapshot.isNull() else None, pm, new)
 
 
 def _stop_rise(page) -> None:

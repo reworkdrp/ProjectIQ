@@ -37,13 +37,13 @@ MODES = {
     "dark": {
         # near-black, with panels of smoked glass over light streaks; text slightly warm
         "C": {"bg": "#060708", "bg2": "#020303", "sidebar": "#08090A", "surface": "#0F1112", "surface2": "#15181A",
-              "surface3": "#1E2225", "border": "#1C2022", "border2": "#2A3033", "text": "#EEF1EA",
-              "text2": "#BEC2BA", "text3": "#8E938B", "critical": "#FF5A68", "warning": "#FFB547",
+              "surface3": "#1E2225", "border": "#1C2022", "border2": "#2A3033", "text": "#FBF6EE",
+              "text2": "#DAD3C8", "text3": "#ABA396", "critical": "#FF5A68", "warning": "#FFB547",
               "info": "#5AB8FF", "good": "#9BE15D", "high": "#FF8A5B"},
-        "M": {"glass": "rgba(10,9,8,0.58)", "glass_hover": "rgba(18,16,14,0.66)",
+        "M": {"glass": "rgba(9,8,7,0.72)", "glass_hover": "rgba(16,14,12,0.78)",
               "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.07)",
               "edge": "rgba(255,255,255,0.085)", "edge_top": "rgba(255,255,255,0.14)",
-              "sidebar": "rgba(6,7,8,0.70)", "hover": "rgba(255,255,255,0.05)",
+              "sidebar": "rgba(6,6,6,0.84)", "hover": "rgba(255,255,255,0.05)",
               "btn": "rgba(18,21,22,0.85)", "btn_hover": "rgba(32,36,38,0.92)", "btn_press": "rgba(12,14,15,0.9)",
               "btn_edge": "rgba(255,255,255,0.13)", "input": "rgba(4,5,6,0.70)", "track": "rgba(255,255,255,0.07)",
               "scroll": "rgba(255,255,255,0.12)", "scroll_hover": "rgba(255,255,255,0.22)", "line": "rgba(255,255,255,0.05)",
@@ -264,11 +264,11 @@ QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-sp
 QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['text2']}; letter-spacing: 3.2px; padding: 0; }}
 
 /* ---------- typography ---------- */
-QLabel#H1 {{ font-size: 25px; font-weight: 600; letter-spacing: -0.5px; }}
+QLabel#H1 {{ font-size: 25px; font-weight: 700; letter-spacing: -0.5px; }}
 QLabel#PageTitle {{ font-size: 44px; font-weight: 300; letter-spacing: 0.2px; }}
 QLabel#Display {{ font-size: 38px; font-weight: 600; letter-spacing: -1.2px; }}
-QLabel#H2 {{ font-size: 15px; font-weight: 600; }}
-QLabel#H3 {{ font-size: 13px; font-weight: 600; }}
+QLabel#H2 {{ font-size: 15px; font-weight: 700; }}
+QLabel#H3 {{ font-size: 13px; font-weight: 700; }}
 QLabel#Muted {{ color: {C['text2']}; }}
 QLabel#Faint {{ color: {C['text3']}; font-size: 12px; }}
 QLabel#Mono {{ font-family: {MONO_STACK}; color: {C['text2']}; font-size: 12px; }}

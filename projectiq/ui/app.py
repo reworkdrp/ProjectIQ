@@ -27,7 +27,7 @@ def apply_font(app) -> None:
     f = QFont(fam)
     f.setPointSize(10)                       # scaled up for Cormorant by theme
     if fam == theme.DISPLAY:
-        f.setWeight(QFont.Medium)            # a touch heavier than Regular so small text stays crisp on dark glass
+        f.setWeight(QFont.DemiBold)          # Cormorant's strokes are fine: SemiBold keeps body text solid and legible
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
 
@@ -258,7 +258,10 @@ def main(argv: list[str] | None = None) -> int:
     splash = None
     sp = resource_root() / "assets" / "splash.png"
     if sp.exists() and not background and "--no-splash" not in argv:
-        splash = QSplashScreen(QPixmap(str(sp)))
+        spm = QPixmap(str(sp))
+        if spm.width() >= 1280:
+            spm.setDevicePixelRatio(spm.width() / 640)       # drawn at 2×: shown at 640×360, sharp on HiDPI
+        splash = QSplashScreen(spm)
         splash.show()
         app.processEvents()
 

@@ -372,16 +372,24 @@ class MainWindow(QMainWindow):
             if hasattr(page, "on_show"):
                 QTimer.singleShot(0, page.on_show)     # first open, or a click on the tab you're on: refresh
             return
-        from .motion import motion_enabled, page_transition
-        snap = None
+        from . import motion
         old = self.stack.currentWidget()
-        if animate and old is not None and motion_enabled() and self.isVisible():
-            snap = old.grab()
+        animate = animate and old is not None and motion.motion_enabled() and self.isVisible()
+        if not animate:
+            self.stack.setCurrentWidget(page)
+            if hasattr(page, "on_show"):
+                QTimer.singleShot(0, page.on_show)
+            return
+        snap = old.grab()
+        self.centralWidget().freeze(motion._Swap.DURATION + 60)   # background holds still while pages swap
+        motion.SWITCHING = True
         self.stack.setCurrentWidget(page)
         if hasattr(page, "on_show"):
-            QTimer.singleShot(0, page.on_show)
-        if animate:
-            page_transition(self.stack, snap, page)
+            try:
+                page.on_show()                     # fill it in first, so the picture that slides in is the real page
+            except Exception:
+                QTimer.singleShot(0, page.on_show)
+        motion.page_transition(self.stack, snap, page)
 
     # ------------------------------------------------------------------ radial toolbar
     def _setup_radial(self):

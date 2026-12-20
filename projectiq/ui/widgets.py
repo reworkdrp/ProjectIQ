@@ -184,11 +184,11 @@ class Card(QFrame):
             path = QPainterPath()
             path.addRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
             p.setClipPath(path)
-            p.setOpacity(0.75)
+            p.setOpacity(0.55)
             p.drawImage(QRectF(self.rect()), bd.frost, QRectF(tl.x() / fs, tl.y() / fs, self.width() / fs,
                                                               self.height() / fs))
             p.setOpacity(1.0)
-            p.fillRect(self.rect(), QColor(0, 0, 0, 105))        # keep text readable over bright light
+            p.fillRect(self.rect(), QColor(0, 0, 0, 150))        # keep text readable over bright light
             p.end()
         super().paintEvent(e)
 
