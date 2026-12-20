@@ -10,8 +10,8 @@ Every stage is built in layers, back to front, like a camera shot:
   near bokeh  big out-of-focus discs in front of everything, for depth
   depth       all layers shift with the mouse by their distance (near moves more than far): parallax
 
-Stages: gold gyroscope (Command Centre), cyan lens (Analyse), ember turbine (Fix & Render), rose film reel
-(Productions), jade archive (Library), violet crystal (AI), prism (Colour), silver orb (everything else).
+Stages (colours): amber (Command Centre, which also has the 3D gyroscope), cyan (Analyse), ember (Fix &
+Render), jade (Library), violet (AI), white/indigo (Colour), steel (everything else).
 
 It runs at 20 frames a second only while ProjectIQ is the active window; hidden, minimised, behind another app or
 with animations off in Settings, it stops and shows a still.
@@ -40,7 +40,6 @@ STAGE_OF = {
     "dashboard": "core", "insights": "core", "activity": "core",
     "analyse": "lens", "doctor": "lens", "versions": "lens",
     "fix": "engine", "renders": "engine", "boost": "engine", "pack": "engine",
-    "productions": "reel",
     "library": "archive", "nodes": "archive",
     "ai_analysis": "crystal", "assistant": "crystal", "optimizer": "crystal",
     "colour": "prism", "palettes": "prism",
@@ -54,8 +53,6 @@ STAGES = {
              "hero": (0.78, 0.58, 0.74), "beam_angle": -64},
     "engine": {"base": ("#2A0F05", "#050202"), "beams": ("#FF7A2E", "#8A2A0C"), "star": "#FFC59A",
                "hero": (0.78, 0.60, 0.80), "beam_angle": -52},
-    "reel": {"base": ("#2A0812", "#050203"), "beams": ("#FF5A85", "#7A1A3A"), "star": "#FFC2D2",
-             "hero": (0.78, 0.60, 0.78), "beam_angle": -60},
     "archive": {"base": ("#06231A", "#020504"), "beams": ("#3FE0A5", "#165A40"), "star": "#BFFFE4",
                 "hero": (0.79, 0.58, 0.80), "beam_angle": -66},
     "crystal": {"base": ("#170A2E", "#030205"), "beams": ("#A06BFF", "#3A1A8A"), "star": "#DCCBFF",

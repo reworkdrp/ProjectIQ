@@ -30,7 +30,6 @@ hiddenimports = [
     "projectiq.core.looks", "projectiq.core.looks_apply", "projectiq.core.livetask", "projectiq.core.helpers",
     "projectiq.core.localai",
     "projectiq.core.boost",
-    "projectiq.core.productions",
     "projectiq.ui.flow",
     "OpenEXR",
     "projectiq.ui.dialogs",

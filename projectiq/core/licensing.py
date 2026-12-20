@@ -47,8 +47,6 @@ PRO_FEATURES = {
     "versions_pro": "Unlimited version history and labels",
     "palette_ai": "AI palette mood and grading advice",
     "radial_ai": "AI actions in the radial toolbar",
-    "productions_pro": "Production Control (unlimited productions, render everything out of date, forecast and "
-                       "deadline, animatic, frame map, producer's brief)",
 }
 
 

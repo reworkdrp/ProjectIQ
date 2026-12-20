@@ -7,7 +7,6 @@ NAV = [
     ("dashboard", "Command Centre", "dashboard"),
     ("analyse", "Analyse", "analyse"),
     ("fix", "Fix & Render", "fix"),
-    ("productions", "Productions", "film"),
     ("library", "Library", "library"),
 ]
 # (key, label, icon, licence feature, fully locked on Free?)

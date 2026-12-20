@@ -51,14 +51,14 @@ def test_switch_plays_then_shows_the_real_page(win, monkeypatch):
 
 def test_quick_clicks_end_on_the_last_page(win, monkeypatch):
     monkeypatch.setattr(motion, "motion_enabled", lambda: True)
-    for key in ("fix", "productions", "nodes", "colour"):
+    for key in ("fix", "palettes", "nodes", "colour"):
         win.go(key)
         _wait(40)
     _wait(motion._Swap.DURATION + 250)
     page = win.pages["colour"]
     assert win.stack.currentWidget() is page and page.isVisible()
     assert not motion.SWITCHING and not _swaps(win)
-    for key in ("fix", "productions", "nodes"):
+    for key in ("fix", "palettes", "nodes"):
         assert not win.pages[key].isVisible()
 
 

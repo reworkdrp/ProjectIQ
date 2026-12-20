@@ -188,7 +188,7 @@ def test_five_free_tabs_and_every_feature_inside_them(app):
     from projectiq.ui.main_window import MainWindow, NAV, NAV_PARENT
     from projectiq.ui.nav import GROUPS
     w = MainWindow()
-    assert [k for k, *_ in NAV] == ["dashboard", "analyse", "fix", "productions", "library"]
+    assert [k for k, *_ in NAV] == ["dashboard", "analyse", "fix", "library"]
     sidebar = {k for k, *_ in NAV}
     for parent, items in GROUPS.items():
         for key, _label in items:

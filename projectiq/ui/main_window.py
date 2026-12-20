@@ -43,7 +43,6 @@ class MainWindow(QMainWindow):
         from .pages.fix import FixPage
         from .pages.enhance import EnhancePage
         from .pages.boost import BoostPage
-        from .pages.productions import ProductionsPage
         from .pages.library import LibraryPage
         from .pages.insights import InsightsPage
         from .pages.settings import SettingsPage
@@ -63,7 +62,7 @@ class MainWindow(QMainWindow):
             "analyse": AnalysePage(),
             "activity": ActivityPage(),
             "fix": FixPage(), "renders": RenderQueuePage(), "pack": PackPage(),
-            "boost": BoostPage(), "palettes": PalettesPage(), "productions": ProductionsPage(),
+            "boost": BoostPage(), "palettes": PalettesPage(),
             "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
             # Pro tabs
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
