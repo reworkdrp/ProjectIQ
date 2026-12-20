@@ -38,7 +38,7 @@ MODES = {
         # near-black, with panels of smoked glass over light streaks; text slightly warm
         "C": {"bg": "#060708", "bg2": "#020303", "sidebar": "#08090A", "surface": "#0F1112", "surface2": "#15181A",
               "surface3": "#1E2225", "border": "#1C2022", "border2": "#2A3033", "text": "#EEF1EA",
-              "text2": "#A3A9A1", "text3": "#646B66", "critical": "#FF5A68", "warning": "#FFB547",
+              "text2": "#BEC2BA", "text3": "#8E938B", "critical": "#FF5A68", "warning": "#FFB547",
               "info": "#5AB8FF", "good": "#9BE15D", "high": "#FF8A5B"},
         "M": {"glass": "rgba(10,9,8,0.58)", "glass_hover": "rgba(18,16,14,0.66)",
               "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.07)",
@@ -128,18 +128,43 @@ SERIF = "Georgia"          # fallback for the display face
 DISPLAY = "Cormorant Garamond"   # bundled (OFL): page titles, set light and large
 
 
+FONT_SCALE = 1.0      # set by load_fonts: Cormorant draws small for its size, so every size is scaled up by this
+
+
 def load_fonts() -> None:
-    """Register the bundled display faces (call once, after QApplication exists)."""
-    global DISPLAY
+    """Register the bundled Cormorant Garamond family and make it the face for ALL text in the app.
+
+    Call once, after QApplication exists and before the stylesheet is built."""
+    global DISPLAY, FONT, FONT_FALLBACK, MONO, MONO_STACK, FONT_SCALE
     from pathlib import Path
     from PySide6.QtGui import QFontDatabase
-    fams = []
     for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
-        i = QFontDatabase.addApplicationFont(str(f))
-        if i >= 0:
-            fams += QFontDatabase.applicationFontFamilies(i)
-    if fams:
-        DISPLAY = fams[0]
+        QFontDatabase.addApplicationFont(str(f))
+    if "Cormorant Garamond" in QFontDatabase.families():
+        DISPLAY = FONT = FONT_FALLBACK = MONO = "Cormorant Garamond"
+        MONO_STACK = f'"{DISPLAY}", {SERIF}, serif'
+        FONT_SCALE = 1.22
+        _scale_painted_fonts()
+
+
+def _scale_painted_fonts() -> None:
+    """Text drawn in code (gauges, charts, the radial menu…) sets sizes directly; scale those too, once."""
+    from PySide6.QtGui import QFont
+    if getattr(QFont, "_piq_scaled", False):
+        return
+    px, ptf, pt = QFont.setPixelSize, QFont.setPointSizeF, QFont.setPointSize
+    QFont.setPixelSize = lambda self, n: px(self, max(1, int(round(n * FONT_SCALE))))
+    QFont.setPointSizeF = lambda self, n: ptf(self, max(1.0, n * FONT_SCALE))
+    QFont.setPointSize = lambda self, n: pt(self, max(1, int(round(n * FONT_SCALE))))
+    QFont._piq_scaled = True
+
+
+def _scale_css(css: str) -> str:
+    import re
+    if FONT_SCALE == 1.0:
+        return css
+    return re.sub(r"font-size:\s*(\d+(?:\.\d+)?)px",
+                  lambda m: f"font-size: {round(float(m.group(1)) * FONT_SCALE)}px", css)
 
 
 def title_html(text: str) -> str:
@@ -206,12 +231,16 @@ def rgba(hex_color: str, alpha: float) -> str:
 
 # Clear glass: panels are mostly transparent, defined by light edges rather than fills.
 def stylesheet() -> str:
+    return _scale_css(_stylesheet())
+
+
+def _stylesheet() -> str:
     a = C["accent"]
     b = C["accent2"]
     m = M
     on_accent = on(a)
     return f"""
-* {{ font-family: "{FONT}", "{FONT_FALLBACK}", "Segoe UI", sans-serif; color: {C['text']}; outline: 0; }}
+* {{ font-family: "{FONT}", "{FONT_FALLBACK}", sans-serif; color: {C['text']}; outline: 0; }}
 QMainWindow, QWidget#Root {{ background: {C['bg']}; }}
 QWidget {{ background: transparent; font-size: 13px; }}
 QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['border2']};

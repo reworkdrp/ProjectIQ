@@ -18,6 +18,20 @@ from ..core.paths import data_dir, resource_root
 from . import icons, theme
 
 
+def apply_font(app) -> None:
+    """Cormorant Garamond (bundled) for all text; falls back to the system face if it can't be loaded."""
+    theme.load_fonts()
+    fam = theme.FONT if theme.FONT in QFontDatabase.families() else (
+        theme.FONT_FALLBACK if theme.FONT_FALLBACK in QFontDatabase.families() else app.font().family())
+    theme.FONT = fam
+    f = QFont(fam)
+    f.setPointSize(10)                       # scaled up for Cormorant by theme
+    if fam == theme.DISPLAY:
+        f.setWeight(QFont.Medium)            # a touch heavier than Regular so small text stays crisp on dark glass
+    f.setHintingPreference(QFont.PreferNoHinting)
+    app.setFont(f)
+
+
 def apply_style(app: QApplication) -> None:
     check = data_dir() / "ui-check.svg"
     check.write_text(icons.svg("check", theme.on(theme.C["accent"]), 3), encoding="utf-8")
@@ -229,14 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     QPixmapCache.setCacheLimit(200 * 1024)
 
-    fam = theme.FONT if theme.FONT in QFontDatabase.families() else (
-        theme.FONT_FALLBACK if theme.FONT_FALLBACK in QFontDatabase.families() else app.font().family())
-    theme.FONT = fam
-    f = QFont(fam, 10)
-    f.setHintingPreference(QFont.PreferNoHinting)
-    app.setFont(f)
+    apply_font(app)
     db = get_db()
-    theme.load_fonts()
     theme.set_mode(theme.resolve(db.get_setting("appearance.mode", theme.DEFAULT_MODE)))
     theme.set_accent(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
     apply_style(app)
