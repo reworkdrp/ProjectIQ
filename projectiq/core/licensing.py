@@ -47,6 +47,7 @@ PRO_FEATURES = {
     "versions_pro": "Unlimited version history and labels",
     "palette_ai": "AI palette mood and grading advice",
     "radial_ai": "AI actions in the radial toolbar",
+    "space_saver_pro": "Automatic cache cleanup and low-disk warnings",
 }
 
 

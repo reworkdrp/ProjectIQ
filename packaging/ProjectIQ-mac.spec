@@ -27,6 +27,7 @@ hiddenimports = [
     "projectiq.integrations.aftereffects.analyze_aep",
     "projectiq.integrations.unreal.analyze_uproject",
     "projectiq.integrations.resolve.live",
+    "projectiq.core.spacesaver",
     "projectiq.core.looks", "projectiq.core.looks_apply", "projectiq.core.livetask", "projectiq.core.helpers",
     "projectiq.core.localai",
     "projectiq.core.boost",

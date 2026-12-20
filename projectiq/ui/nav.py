@@ -7,6 +7,7 @@ NAV = [
     ("dashboard", "Command Centre", "dashboard"),
     ("analyse", "Analyse", "analyse"),
     ("fix", "Fix & Render", "fix"),
+    ("space", "Space Saver", "disk"),
     ("library", "Library", "library"),
 ]
 # (key, label, icon, licence feature, fully locked on Free?)

@@ -43,6 +43,7 @@ class MainWindow(QMainWindow):
         from .pages.fix import FixPage
         from .pages.enhance import EnhancePage
         from .pages.boost import BoostPage
+        from .pages.spacesaver import SpaceSaverPage
         from .pages.library import LibraryPage
         from .pages.insights import InsightsPage
         from .pages.settings import SettingsPage
@@ -62,7 +63,7 @@ class MainWindow(QMainWindow):
             "analyse": AnalysePage(),
             "activity": ActivityPage(),
             "fix": FixPage(), "renders": RenderQueuePage(), "pack": PackPage(),
-            "boost": BoostPage(), "palettes": PalettesPage(),
+            "boost": BoostPage(), "palettes": PalettesPage(), "space": SpaceSaverPage(),
             "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
             # Pro tabs
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
@@ -120,6 +121,8 @@ class MainWindow(QMainWindow):
         self.radial = None
         if not os.environ.get("PROJECTIQ_TEST"):
             self._setup_radial()
+            from .pages.spacesaver import Watcher
+            self._space_watch = Watcher(self)      # Pro: low-space warnings and the weekly automatic cleanup
         # purchases: pick up a payment finished while ProjectIQ was closed, renewals and cancellations
         self._store_timer = QTimer(self)
         self._store_timer.setInterval(3 * 3600 * 1000)
