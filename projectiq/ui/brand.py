@@ -102,7 +102,12 @@ def _draw(p: QPainter, rect: QRectF, color: str | QColor, bloom: bool) -> None:
     p.setPen(QPen(cg, _W, Qt.SolidLine, Qt.RoundCap))
     p.drawPath(ring)
 
-    # gloss: a faint highlight over the top of the strokes, eased away to nothing by the middle
+    # gloss: a faint highlight over the top of the strokes, eased away to nothing by the middle. Only on large
+    # renderings: below ~96 px it would be a sub-pixel line, which just looks fuzzy.
+    if rect.width() < 96:                         # rect is in device pixels: images here are drawn 1:1
+        _dot(p, light, mid, deep)
+        p.restore()
+        return
     gl = QLinearGradient(QPointF(0, _C - _R - _W / 2), QPointF(0, _C + 2))
     _eased_stops(gl, [QColor(255, 250, 240, 60), QColor(255, 250, 240, 0)], n=10)
     p.setPen(QPen(gl, _W * 0.30, Qt.SolidLine, Qt.RoundCap))
@@ -111,13 +116,17 @@ def _draw(p: QPainter, rect: QRectF, color: str | QColor, bloom: bool) -> None:
     p.drawPath(ring)
     p.restore()
 
-    # the dot: lit from the upper left
+    _dot(p, light, mid, deep)
+    p.restore()
+
+
+def _dot(p: QPainter, light: QColor, mid: QColor, deep: QColor) -> None:
+    """The dot: lit from the upper left."""
     rg = QRadialGradient(QPointF(_C - _DOT * 0.45, _C - _DOT * 0.5), _DOT * 1.6)
     _eased_stops(rg, [light, mid, deep], n=12)
     p.setPen(Qt.NoPen)
     p.setBrush(rg)
     p.drawEllipse(QPointF(_C, _C), _DOT, _DOT)
-    p.restore()
 
 
 def mark_image(size: int, color: str | QColor = BRAND, pad: float = 0.0, bloom: bool | None = None) -> QImage:
@@ -127,7 +136,7 @@ def mark_image(size: int, color: str | QColor = BRAND, pad: float = 0.0, bloom: 
     p.setRenderHint(QPainter.Antialiasing)
     o = size * pad
     rect = QRectF(o, o, size - 2 * o, size - 2 * o)
-    if (size >= 96 if bloom is None else bloom):
+    if bloom:                                     # off unless asked for: a halo on the strokes reads as blur
         _bloom(p, rect, color)
     _draw(p, rect, color, False)
     p.end()
@@ -161,8 +170,16 @@ def _bloom(p: QPainter, rect: QRectF, color) -> None:
     p.restore()
 
 
-def mark_pixmap(size: int, color: str | QColor = BRAND, dpr: float = 2.0) -> QPixmap:
-    pm = QPixmap.fromImage(mark_image(int(size * dpr), color, bloom=False))
+def screen_dpr() -> float:
+    from PySide6.QtGui import QGuiApplication
+    scr = QGuiApplication.primaryScreen()
+    return float(scr.devicePixelRatio()) if scr is not None else 1.0
+
+
+def mark_pixmap(size: int, color: str | QColor = BRAND, dpr: float | None = None) -> QPixmap:
+    """The mark drawn at exactly the screen's pixel scale (no resampling afterwards, so it stays sharp)."""
+    dpr = dpr or screen_dpr()
+    pm = QPixmap.fromImage(mark_image(int(round(size * dpr)), color))
     pm.setDevicePixelRatio(dpr)
     return pm
 
@@ -201,8 +218,6 @@ def icon_tile(size: int, color: str | QColor = BRAND, tile: str = TILE) -> QImag
         p.drawRoundedRect(sq.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
     pad = size * (0.14 if size <= 32 else 0.19)
     mr = QRectF(pad, pad, size - 2 * pad, size - 2 * pad)
-    if size >= 96:
-        _bloom(p, mr, color)
     _draw(p, mr, color, False)
     p.end()
     return img
@@ -235,7 +250,7 @@ def splash_image(w: int = 1280, h: int = 720, color: str | QColor = BRAND, font:
     # mark
     m = int(h * 0.30)
     mx, my = int(w * 0.135), int(h * 0.5 - m / 2 - h * 0.04)
-    p.drawImage(QRectF(mx, my, m, m), mark_image(m * 2, color, bloom=True))
+    p.drawImage(QRectF(mx, my, m, m), mark_image(m, color))         # 1:1 pixels: sharp
     # wordmark
     tx = mx + m + int(w * 0.045)
     f = QFont(font)

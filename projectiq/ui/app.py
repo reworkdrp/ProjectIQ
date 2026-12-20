@@ -18,6 +18,22 @@ from ..core.paths import data_dir, resource_root
 from . import icons, theme
 
 
+def _splash_pixmap(fallback) -> QPixmap:
+    """The splash, drawn now at exactly this screen's pixel scale (sharp at 100 %, 125 %, 150 %, 200 %…);
+    the bundled picture if drawing fails."""
+    try:
+        from .brand import screen_dpr, splash_image
+        dpr = screen_dpr()
+        pm = QPixmap.fromImage(splash_image(int(round(640 * dpr)), int(round(360 * dpr))))
+        pm.setDevicePixelRatio(dpr)
+        return pm
+    except Exception:
+        pm = QPixmap(str(fallback))
+        if pm.width() >= 1280:
+            pm.setDevicePixelRatio(pm.width() / 640)
+        return pm
+
+
 def apply_font(app) -> None:
     """Cormorant Garamond (bundled) for all text; falls back to the system face if it can't be loaded."""
     theme.load_fonts()
@@ -257,10 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     background = "--background" in argv and not smoke
     splash = None
     sp = resource_root() / "assets" / "splash.png"
-    if sp.exists() and not background and "--no-splash" not in argv:
-        spm = QPixmap(str(sp))
-        if spm.width() >= 1280:
-            spm.setDevicePixelRatio(spm.width() / 640)       # drawn at 2×: shown at 640×360, sharp on HiDPI
+    if not background and "--no-splash" not in argv:
+        spm = _splash_pixmap(sp)
         splash = QSplashScreen(spm)
         splash.show()
         app.processEvents()
