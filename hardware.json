@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "hardware": {
+    "os": "Darwin 24.6.0",
+    "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+    "cpu_cores": 4,
+    "cpu_threads": 4,
+    "ram_gb": 14.0,
+    "ram_available_gb": 9.4,
+    "gpus": [
+      {
+        "name": "Apple Paravirtualized Graphics Device",
+        "vram_gb": 10.5,
+        "vendor": "Apple",
+        "driver": "",
+        "cuda": false,
+        "metal": true,
+        "unified": true,
+        "cores": null
+      }
+    ],
+    "storage": [
+      {
+        "mount": "/",
+        "fs": "apfs",
+        "total_gb": 324.7,
+        "free_gb": 101.3,
+        "media_type": "HDD",
+        "bus": "SATA",
+        "name": "Macintosh HD",
+        "location": "Internal"
+      }
+    ],
+    "cpu_perf_cores": 4,
+    "cpu_eff_cores": 0,
+    "fingerprint": "ba9e2b5b26c9e8a5"
+  }
+}
