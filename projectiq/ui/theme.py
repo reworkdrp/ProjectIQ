@@ -5,6 +5,7 @@ import sys
 
 # Vibrant palettes: (primary, secondary, tertiary, rim). Used for accents, gradients and the glass tints.
 GRADIENTS = {
+    "Gold": ("#E9A84F", "#F6C97F", "#C77A2E", "#FFD999"),
     "Volt": ("#C8F23A", "#4FE3C1", "#3A8DFF", "#E8FF8A"),
     "Aurora": ("#7C5CFF", "#FF4FD8", "#FF9A3D", "#3FC8FF"),
     "Lagoon": ("#2F7BFF", "#16C2E0", "#2FE0A8", "#9A7BFF"),
@@ -12,7 +13,7 @@ GRADIENTS = {
     "Orchid": ("#A24BFF", "#FF5CAA", "#6B7CFF", "#43D9F2"),
     "Citrus": ("#1FC97B", "#A6D81F", "#FFA23D", "#2DB7F2"),
 }
-DEFAULT_ACCENT = "Volt"
+DEFAULT_ACCENT = "Gold"
 DEFAULT_MODE = "dark"
 ACCENTS = {k: v[0] for k, v in GRADIENTS.items()}
 
@@ -39,7 +40,7 @@ MODES = {
               "surface3": "#1E2225", "border": "#1C2022", "border2": "#2A3033", "text": "#EEF1EA",
               "text2": "#A3A9A1", "text3": "#646B66", "critical": "#FF5A68", "warning": "#FFB547",
               "info": "#5AB8FF", "good": "#9BE15D", "high": "#FF8A5B"},
-        "M": {"glass": "rgba(11,13,14,0.90)", "glass_hover": "rgba(17,20,21,0.93)",
+        "M": {"glass": "rgba(10,9,8,0.58)", "glass_hover": "rgba(18,16,14,0.66)",
               "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.07)",
               "edge": "rgba(255,255,255,0.085)", "edge_top": "rgba(255,255,255,0.14)",
               "sidebar": "rgba(6,7,8,0.70)", "hover": "rgba(255,255,255,0.05)",
@@ -123,17 +124,32 @@ FONT = "Segoe UI Variable Text" if sys.platform == "win32" else ".AppleSystemUIF
 FONT_FALLBACK = "Segoe UI"
 MONO = "Cascadia Mono" if sys.platform == "win32" else "SF Mono" if sys.platform == "darwin" else "JetBrains Mono"
 MONO_STACK = f'"{MONO}", "Cascadia Code", Consolas, Menlo, "JetBrains Mono", monospace'
-SERIF = "Georgia"          # the italic accent word in page titles ("Render *Boost*"); on every Windows and Mac
+SERIF = "Georgia"          # fallback for the display face
+DISPLAY = "Cormorant Garamond"   # bundled (OFL): page titles, set light and large
+
+
+def load_fonts() -> None:
+    """Register the bundled display faces (call once, after QApplication exists)."""
+    global DISPLAY
+    from pathlib import Path
+    from PySide6.QtGui import QFontDatabase
+    fams = []
+    for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
+        i = QFontDatabase.addApplicationFont(str(f))
+        if i >= 0:
+            fams += QFontDatabase.applicationFontFamilies(i)
+    if fams:
+        DISPLAY = fams[0]
 
 
 def title_html(text: str) -> str:
-    """A page title in the house style: sans, with the last word in an italic serif."""
+    """A page title in the house style: a light, large display serif; the last word in its italic."""
     import html
     words = text.split(" ")
     head, last = " ".join(words[:-1]), words[-1]
-    return (html.escape(head) + (" " if head else "") +
-            f'<span style="font-family:{SERIF}, \'Times New Roman\', serif; font-style:italic; '
-            f'font-weight:400;">{html.escape(last)}</span>')
+    face = f"font-family:'{DISPLAY}', {SERIF}, serif; font-weight:300;"
+    return (f'<span style="{face}">' + html.escape(head) + (" " if head else "") +
+            f'<span style="font-style:italic;">{html.escape(last)}</span></span>')
 
 
 def on(color: str) -> str:
@@ -216,11 +232,11 @@ QLabel#SectionLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_
     padding: 0 12px; }}
 QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-spacing: 1px; padding: 2px 7px;
     border-radius: 9px; background: {a}; }}
-QLabel#Eyebrow {{ font-family: {MONO_STACK}; font-size: 11px; color: {C['text2']}; padding: 4px 11px;
-    border: 1px solid {rgba(a, 0.55)}; border-radius: 6px; background: {m['input']}; }}
+QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['text2']}; letter-spacing: 3.2px; padding: 0; }}
 
 /* ---------- typography ---------- */
 QLabel#H1 {{ font-size: 25px; font-weight: 600; letter-spacing: -0.5px; }}
+QLabel#PageTitle {{ font-size: 44px; font-weight: 300; letter-spacing: 0.2px; }}
 QLabel#Display {{ font-size: 38px; font-weight: 600; letter-spacing: -1.2px; }}
 QLabel#H2 {{ font-size: 15px; font-weight: 600; }}
 QLabel#H3 {{ font-size: 13px; font-weight: 600; }}

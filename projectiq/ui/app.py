@@ -236,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
     db = get_db()
+    theme.load_fonts()
     theme.set_mode(theme.resolve(db.get_setting("appearance.mode", theme.DEFAULT_MODE)))
     theme.set_accent(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
     apply_style(app)

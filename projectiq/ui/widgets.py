@@ -155,6 +155,8 @@ def clear_layout(layout):
 
 
 class Card(QFrame):
+    """A glass panel: the stage behind it shows through, blurred (frosted), under a dark tint."""
+
     def __init__(self, parent=None, padding: int = 18, spacing: int = 12, hover: bool = False):
         super().__init__(parent)
         self.setObjectName("Card")
@@ -168,6 +170,38 @@ class Card(QFrame):
         for w in ws:
             _add(self.lay, w)
         return self
+
+    def paintEvent(self, e):
+        bd = _stage(self)
+        if bd is not None and bd.frost is not None:
+            from PySide6.QtCore import QPoint
+            from PySide6.QtGui import QPainterPath
+            fs = bd.frost_scale
+            tl = self.mapTo(bd, QPoint(0, 0))
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
+            p.setClipPath(path)
+            p.setOpacity(0.75)
+            p.drawImage(QRectF(self.rect()), bd.frost, QRectF(tl.x() / fs, tl.y() / fs, self.width() / fs,
+                                                              self.height() / fs))
+            p.setOpacity(1.0)
+            p.fillRect(self.rect(), QColor(0, 0, 0, 105))        # keep text readable over bright light
+            p.end()
+        super().paintEvent(e)
+
+
+def _stage(w: QWidget):
+    """The window's cinematic backdrop, if this widget is in a window that has one (and it's dark)."""
+    from .theme import MODE
+    if MODE != "dark":
+        return None
+    win = w.window()
+    cw = getattr(win, "centralWidget", None)
+    bd = cw() if callable(cw) else None
+    return bd if bd is not None and hasattr(bd, "frost_scale") else None
 
 
 class ClickCard(Card):
@@ -774,7 +808,7 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     hl = QHBoxLayout(head)
     hl.setContentsMargins(36, 26, 36, 18)
     from .theme import title_html
-    t = label(title_html(title), "H1")
+    t = label(title_html(title), "PageTitle")
     t.setTextFormat(Qt.RichText)
     t.setAccessibleName(title)
     t.setProperty("plain", title)
@@ -782,7 +816,7 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     if pro:
         title_row.addWidget(pro_tag(), 0, Qt.AlignVCenter)
     title_row.addStretch(1)
-    eyebrow = label("■  projectiq / " + title.lower(), "Eyebrow")
+    eyebrow = label("PROJECTIQ  ·  " + title.upper(), "Eyebrow")
     eyebrow.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
     col = vbox(eyebrow, title_row, label(subtitle, "Muted"), spacing=6)
     if switch is not None:

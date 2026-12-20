@@ -28,8 +28,8 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(app_icon)
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
-        from .flow import FlowBackdrop
-        root = FlowBackdrop()
+        from .cinema import CinemaBackdrop
+        root = CinemaBackdrop()
         self.setCentralWidget(root)
         lay = QHBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)

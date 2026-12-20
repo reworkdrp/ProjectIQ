@@ -8,6 +8,8 @@ PKG = os.path.join(ROOT, "projectiq")
 
 datas = [
     (os.path.join(PKG, "assets"), "projectiq/assets"),
+    (os.path.join(PKG, "ui", "assets"), "projectiq/ui/assets"),
+    (os.path.join(PKG, "ui", "fonts"), "projectiq/ui/fonts"),
     (os.path.join(PKG, "integrations", "blender"), "projectiq/integrations/blender"),
     (os.path.join(PKG, "integrations", "resolve"), "projectiq/integrations/resolve"),
     (os.path.join(PKG, "integrations", "aftereffects"), "projectiq/integrations/aftereffects"),

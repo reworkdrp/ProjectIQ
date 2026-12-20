@@ -40,6 +40,7 @@ def _project_files_exist(request, monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_validation: run the real project-file checks")
     config.addinivalue_line("markers", "real_arch: use the computer's real processor type (no Apple Silicon stand-in)")
+    config.addinivalue_line("markers", "real_ai_setup: run the real local-AI setup steps")
 
 
 @pytest.fixture(autouse=True)

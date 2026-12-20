@@ -255,7 +255,7 @@ class ProductionsPage(QWidget):
                                                   "After Effects comp, Unreal project and Resolve edit in it, reads "
                                                   "each shot's frames and output, and shows what's rendered and "
                                                   "what's out of date. Nothing in your files is changed.",
-                                                  "Muted", wrap=True), spacing=4), None, spacing=14))
+                                                  "Muted", wrap=True), spacing=4), spacing=14))
         self.header.lay.addLayout(hbox(button("Choose film folder…", "Primary", "folder",
                                               on_click=self.new_production), None))
 
