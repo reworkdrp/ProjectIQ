@@ -1,0 +1,2 @@
+ProjectIQ.dmg built and tested by run 50625658790 from commit c9c7ac5aebd5906c508d0934416b5ff11c40837c
+SHA256: bb307733d53358dbb92173b602c8138af90f42da8fa648dd899f60b53d3c7107

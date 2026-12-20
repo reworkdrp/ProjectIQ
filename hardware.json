@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "hardware": {
+    "os": "Darwin 25.6.0",
+    "cpu": "Apple M1 (Virtual)",
+    "cpu_cores": 3,
+    "cpu_threads": 3,
+    "ram_gb": 7.0,
+    "ram_available_gb": 3.0,
+    "gpus": [
+      {
+        "name": "Apple M1 GPU",
+        "vram_gb": 5.2,
+        "vendor": "Apple",
+        "driver": "",
+        "cuda": false,
+        "metal": true,
+        "unified": true,
+        "cores": null
+      }
+    ],
+    "storage": [
+      {
+        "mount": "/",
+        "fs": "apfs",
+        "total_gb": 319.5,
+        "free_gb": 93.0,
+        "media_type": "SSD",
+        "bus": "Unknown",
+        "name": "Macintosh HD",
+        "location": "Internal"
+      }
+    ],
+    "cpu_perf_cores": 3,
+    "cpu_eff_cores": 0,
+    "fingerprint": "39cbeaea1dd07d56"
+  }
+}
