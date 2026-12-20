@@ -26,6 +26,7 @@ hiddenimports = [
     "projectiq.core.localai",
     "projectiq.core.boost",
     "projectiq.core.productions",
+    "projectiq.ui.flow",
     "OpenEXR",
     "projectiq.ui.dialogs",
     "PySide6.QtSvg",

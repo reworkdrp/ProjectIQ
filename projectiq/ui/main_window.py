@@ -28,8 +28,8 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(app_icon)
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
-        from .liquid import AuroraBackdrop
-        root = AuroraBackdrop()
+        from .flow import FlowBackdrop
+        root = FlowBackdrop()
         self.setCentralWidget(root)
         lay = QHBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -361,6 +361,7 @@ class MainWindow(QMainWindow):
             return
         btn = self.nav_buttons[NAV_PARENT.get(key, key)]
         btn.setChecked(True)
+        self.centralWidget().set_scene(key)           # each part of the app has its own moving light
         self._move_indicator(btn, animate)
         from .perf import hub
         if key == "dashboard":
@@ -497,6 +498,7 @@ class MainWindow(QMainWindow):
         from .liquid import LiquidHero
         for hero in self.findChildren(LiquidHero):
             hero.set_animated(bool(fx) and bool(db.get_setting("appearance.animations", True)))
+        self.centralWidget().set_animated(bool(db.get_setting("appearance.animations", True)))
         self.centralWidget().invalidate()
 
     def _notify(self, title: str, body: str):
