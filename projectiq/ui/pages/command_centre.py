@@ -78,10 +78,10 @@ class CommandCentrePage(QWidget):
         # a Mac's GPU shares the computer's memory (unified memory), so the fourth gauge is the GPU's share of it;
         # on Windows it's the graphics card's own VRAM
         self.mac = IS_MAC
-        self.cpu = MetricCard("CPU", "cpu", "#F5A524", 100)
-        self.ram = MetricCard("Unified memory" if self.mac else "Memory", "memory", "#8B6CFF")
-        self.gpu = MetricCard("GPU", "gpu", "#2EC4B6", 100)
-        self.vram = MetricCard("GPU memory in use" if self.mac else "VRAM", "layers", "#E255C9")
+        self.cpu = MetricCard("CPU", "cpu", C["accent"], 100)
+        self.ram = MetricCard("Unified memory" if self.mac else "Memory", "memory", C["accent2"])
+        self.gpu = MetricCard("GPU", "gpu", C["accent3"], 100)
+        self.vram = MetricCard("GPU memory in use" if self.mac else "VRAM", "layers", C["rim"])
         self._gpu_label = ""
         for i, c in enumerate((self.cpu, self.ram, self.gpu, self.vram)):
             g.addWidget(c, 0, i)

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLab
                                QVBoxLayout, QWidget, QScrollArea, QGridLayout, QLayout)
 
 from . import icons
-from .theme import C, SEV_COLORS, health_color, rgba
+from .theme import C, SEV_COLORS, health_color, on, rgba
 
 
 # ============================================================ background work
@@ -126,7 +126,7 @@ def button(text: str, obj: str | None = None, icon_name: str | None = None, colo
     if obj:
         b.setObjectName(obj)
     if icon_name:
-        b.setIcon(icons.icon(icon_name, color or ("#FFFFFF" if obj == "Primary" else C["text2"])))
+        b.setIcon(icons.icon(icon_name, color or (on(C["accent"]) if obj == "Primary" else C["text2"])))
         b.setIconSize(icons.qsize(16))
     if on_click:
         b.clicked.connect(on_click)
@@ -772,12 +772,19 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     ol.setSpacing(0)
     head = QWidget()
     hl = QHBoxLayout(head)
-    hl.setContentsMargins(36, 28, 36, 18)
-    title_row = hbox(label(title, "H1"), spacing=10)
+    hl.setContentsMargins(36, 26, 36, 18)
+    from .theme import title_html
+    t = label(title_html(title), "H1")
+    t.setTextFormat(Qt.RichText)
+    t.setAccessibleName(title)
+    t.setProperty("plain", title)
+    title_row = hbox(t, spacing=10)
     if pro:
         title_row.addWidget(pro_tag(), 0, Qt.AlignVCenter)
     title_row.addStretch(1)
-    col = vbox(title_row, label(subtitle, "Muted"), spacing=4)
+    eyebrow = label("■  projectiq / " + title.lower(), "Eyebrow")
+    eyebrow.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+    col = vbox(eyebrow, title_row, label(subtitle, "Muted"), spacing=6)
     if switch is not None:
         col.addSpacing(8)
         col.addWidget(switch, 0, Qt.AlignLeft)

@@ -20,7 +20,7 @@ from . import icons, theme
 
 def apply_style(app: QApplication) -> None:
     check = data_dir() / "ui-check.svg"
-    check.write_text(icons.svg("check", "#FFFFFF", 3), encoding="utf-8")
+    check.write_text(icons.svg("check", theme.on(theme.C["accent"]), 3), encoding="utf-8")
     css = theme.stylesheet().replace(":/check.svg", check.as_posix())
     app.setStyleSheet(css)
 

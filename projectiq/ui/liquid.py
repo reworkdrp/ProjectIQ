@@ -18,13 +18,14 @@ from PySide6.QtWidgets import QWidget
 
 # vibrant brand ramp: violet → magenta → orange, with a cyan rim
 PALETTES = {
+    "Volt": ("#C8F23A", "#4FE3C1", "#3A8DFF", "#E8FF8A"),
     "Aurora": ("#7B5CFF", "#FF4FD8", "#FF9A3D", "#3FE0FF"),
     "Lagoon": ("#2F7BFF", "#22D3EE", "#34F5B5", "#B794FF"),
     "Ember": ("#FF3D6E", "#FF8A3D", "#FFD23D", "#FF6BD6"),
     "Orchid": ("#B44BFF", "#FF5CAA", "#7B8CFF", "#5CF2FF"),
     "Citrus": ("#2FE08B", "#C6F432", "#FFB23D", "#3DC9FF"),
 }
-DEFAULT_PALETTE = "Aurora"
+DEFAULT_PALETTE = "Volt"
 
 
 def _rgb(hex_: str) -> np.ndarray:
@@ -509,10 +510,100 @@ class LiquidHero(QWidget):
         p.end()
 
 
-def backdrop_image(w: int, h: int, scale: float = 0.45, glass: bool = False) -> QImage:
-    """Pale (or dark) base with soft colour washes and a few large liquid-glass shapes refracting them."""
+def _streaks(img: QImage, sw: int, sh: int, cols: list[str], strength: float, seed: int = 7) -> None:
+    """Hundreds of thin light filaments sweeping in from the top right, bending through one bright knot and
+    streaming away to the bottom — drawn additively, with a soft glow pass under them and a little dust."""
+    from PySide6.QtGui import QPainterPath, QPen, QRadialGradient
+    rnd = random.Random(seed)
+    tip = QPointF(sw * 0.74, sh * 0.74)
+    layer = QImage(sw, sh, QImage.Format_ARGB32_Premultiplied)
+    layer.fill(Qt.transparent)
+    p = QPainter(layer)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setCompositionMode(QPainter.CompositionMode_Plus)
+    n = 170
+    for i in range(n):
+        t = i / (n - 1)
+        spread = (t - 0.5)
+        k = rnd.random()
+        col = QColor(cols[0] if k < 0.62 else cols[1] if k < 0.84 else cols[2])
+        bend = QPointF(tip.x() + spread * sw * 0.035 + rnd.gauss(0, sw * 0.005),
+                       tip.y() + spread * sh * 0.08 + rnd.gauss(0, sh * 0.005))
+        start = QPointF(sw * (1.03 + 0.06 * spread) + rnd.gauss(0, sw * 0.015),
+                        sh * (-0.04 + 0.50 * (t ** 1.3)) + rnd.gauss(0, sh * 0.02))
+        end = QPointF(sw * (0.90 + 0.20 * t) + rnd.gauss(0, sw * 0.015), sh * 1.06)
+        path = QPainterPath(start)
+        path.cubicTo(QPointF(sw * (0.90 + 0.08 * spread), sh * (0.14 + 0.32 * t)),
+                     QPointF(bend.x() - sw * 0.07, bend.y() - sh * (0.28 - 0.10 * t)), bend)
+        path.cubicTo(QPointF(bend.x() - sw * 0.03, bend.y() + sh * (0.08 + 0.06 * t)),
+                     QPointF(sw * (0.84 + 0.12 * t), sh * (0.96 + 0.02 * spread)), end)
+        col.setAlphaF(min(1.0, strength * (0.07 + 0.28 * rnd.random() ** 2)))
+        p.setPen(QPen(col, 0.5 + 1.1 * rnd.random() ** 3))
+        p.drawPath(path)
+    p.end()
+    # glow: the same light, blurred (down- and up-scaled) and added underneath
+    small = layer.scaled(max(1, sw // 10), max(1, sh // 10), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    glow = small.scaled(sw, sh, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setCompositionMode(QPainter.CompositionMode_Plus)
+    p.setOpacity(0.8)
+    p.drawImage(0, 0, glow)
+    p.setOpacity(1.0)
+    p.drawImage(0, 0, layer)
+    knot = QRadialGradient(tip, max(sw, sh) * 0.09)
+    c0 = QColor(cols[3])
+    c0 = QColor(cols[0])
+    c0.setAlphaF(0.22 * strength)
+    c1 = QColor(cols[0])
+    c1.setAlphaF(0.0)
+    knot.setColorAt(0, c0)
+    knot.setColorAt(1, c1)
+    p.fillRect(QRectF(0, 0, sw, sh), knot)
+    for _ in range(260):                                     # dust drifting around the light
+        a = rnd.random() * math.tau
+        r = abs(rnd.gauss(0, 0.16)) * max(sw, sh)
+        x, y = tip.x() + math.cos(a) * r * 1.2, tip.y() + math.sin(a) * r * 0.8
+        d = QColor(cols[0] if rnd.random() < 0.7 else cols[1])
+        d.setAlphaF(min(1.0, strength * rnd.random() * 0.5))
+        p.setPen(Qt.NoPen)
+        p.setBrush(d)
+        s_ = 0.4 + rnd.random() * 1.2
+        p.drawEllipse(QPointF(x, y), s_, s_)
+    p.end()
+
+
+def backdrop_image(w: int, h: int, scale: float | None = None, glass: bool = False) -> QImage:
+    """Dark: near-black with a faint dot grid and a sweep of glowing light filaments. Light: a pale base with a
+    soft accent wash."""
     from PySide6.QtGui import QLinearGradient, QRadialGradient
     from .theme import C, M, MODE
+    if MODE == "dark":
+        sc = scale or 0.6                      # finer than the light wash: the filaments are thin lines
+        sw, sh = max(8, int(w * sc)), max(8, int(h * sc))
+        img = QImage(sw, sh, QImage.Format_ARGB32_Premultiplied)
+        img.fill(QColor(C["bg"]))
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        dot = QColor(255, 255, 255, 14)
+        p.setPen(Qt.NoPen)
+        p.setBrush(dot)
+        step = 17
+        for yy in range(step // 2, sh, step):
+            for xx in range(step // 2, sw, step):
+                p.drawEllipse(QPointF(xx, yy), 0.55, 0.55)
+        p.end()
+        _streaks(img, sw, sh, [C["accent"], C["accent2"], C["accent3"], C["rim"]], 0.85)
+        p = QPainter(img)                                        # keep the left (sidebar, titles) calm
+        fade = QLinearGradient(0, 0, sw * 0.55, 0)
+        fade.setColorAt(0, QColor(C["bg"]))
+        c = QColor(C["bg"])
+        c.setAlphaF(0.0)
+        fade.setColorAt(1, c)
+        p.fillRect(QRectF(0, 0, sw * 0.55, sh), fade)
+        p.end()
+        return img
+    scale = scale or 0.45
     sw, sh = max(8, int(w * scale)), max(8, int(h * scale))
     img = QImage(sw, sh, QImage.Format_ARGB32_Premultiplied)
     p = QPainter(img)

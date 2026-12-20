@@ -163,7 +163,7 @@ class SettingsPage(QWidget):
             grad = (f"qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {theme.rgba(cols[0], 0.9)},"
                     f"stop:0.55 {theme.rgba(cols[1], 0.9)},stop:1 {theme.rgba(cols[2], 0.9)})")
             b.setStyleSheet(f"QPushButton{{border:{('2px solid ' + C['text']) if name == cur else '1px solid rgba(255,255,255,0.35)'};"
-                            f"border-radius:14px;padding:9px 18px;background:{grad};color:#FFFFFF;font-weight:600;}}")
+                            f"border-radius:14px;padding:9px 18px;background:{grad};color:{theme.on(cols[0])};font-weight:600;}}")
             b.clicked.connect(lambda _=False, n=name: self._set_accent(n))
             row.addWidget(b)
         row.addStretch(1)

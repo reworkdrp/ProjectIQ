@@ -5,13 +5,14 @@ import sys
 
 # Vibrant palettes: (primary, secondary, tertiary, rim). Used for accents, gradients and the glass tints.
 GRADIENTS = {
+    "Volt": ("#C8F23A", "#4FE3C1", "#3A8DFF", "#E8FF8A"),
     "Aurora": ("#7C5CFF", "#FF4FD8", "#FF9A3D", "#3FC8FF"),
     "Lagoon": ("#2F7BFF", "#16C2E0", "#2FE0A8", "#9A7BFF"),
     "Ember": ("#FF4D6D", "#FF8A3D", "#FFC93D", "#FF6BD6"),
     "Orchid": ("#A24BFF", "#FF5CAA", "#6B7CFF", "#43D9F2"),
     "Citrus": ("#1FC97B", "#A6D81F", "#FFA23D", "#2DB7F2"),
 }
-DEFAULT_ACCENT = "Aurora"
+DEFAULT_ACCENT = "Volt"
 DEFAULT_MODE = "dark"
 ACCENTS = {k: v[0] for k, v in GRADIENTS.items()}
 
@@ -33,19 +34,20 @@ MODES = {
               "glow": 0.30},
     },
     "dark": {
-        "C": {"bg": "#131316", "bg2": "#0E0E11", "sidebar": "#17171B", "surface": "#1D1D22", "surface2": "#24242A",
-              "surface3": "#2C2C33", "border": "#2A2A31", "border2": "#36363F", "text": "#F2F1F6",
-              "text2": "#ADACB9", "text3": "#767582", "critical": "#FF5A68", "warning": "#FFB547",
-              "info": "#4FB4FF", "good": "#3DDC97", "high": "#FF8A5B"},
-        "M": {"glass": "rgba(255,255,255,0.03)", "glass_hover": "rgba(255,255,255,0.05)",
-              "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.065)",
-              "edge": "rgba(255,255,255,0.075)", "edge_top": "rgba(255,255,255,0.11)",
-              "sidebar": "rgba(255,255,255,0.025)", "hover": "rgba(255,255,255,0.05)",
-              "btn": "rgba(255,255,255,0.055)", "btn_hover": "rgba(255,255,255,0.09)", "btn_press": "rgba(255,255,255,0.035)",
-              "btn_edge": "rgba(255,255,255,0.10)", "input": "rgba(8,8,11,0.55)", "track": "rgba(255,255,255,0.07)",
+        # near-black, with panels of smoked glass over light streaks; text slightly warm
+        "C": {"bg": "#060708", "bg2": "#020303", "sidebar": "#08090A", "surface": "#0F1112", "surface2": "#15181A",
+              "surface3": "#1E2225", "border": "#1C2022", "border2": "#2A3033", "text": "#EEF1EA",
+              "text2": "#A3A9A1", "text3": "#646B66", "critical": "#FF5A68", "warning": "#FFB547",
+              "info": "#5AB8FF", "good": "#9BE15D", "high": "#FF8A5B"},
+        "M": {"glass": "rgba(11,13,14,0.90)", "glass_hover": "rgba(17,20,21,0.93)",
+              "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.07)",
+              "edge": "rgba(255,255,255,0.085)", "edge_top": "rgba(255,255,255,0.14)",
+              "sidebar": "rgba(6,7,8,0.70)", "hover": "rgba(255,255,255,0.05)",
+              "btn": "rgba(18,21,22,0.85)", "btn_hover": "rgba(32,36,38,0.92)", "btn_press": "rgba(12,14,15,0.9)",
+              "btn_edge": "rgba(255,255,255,0.13)", "input": "rgba(4,5,6,0.70)", "track": "rgba(255,255,255,0.07)",
               "scroll": "rgba(255,255,255,0.12)", "scroll_hover": "rgba(255,255,255,0.22)", "line": "rgba(255,255,255,0.05)",
-              "popup": "#24242A", "shadow": 0.30, "ring_track": (255, 255, 255, 16), "ring_shadow": (0, 0, 0, 70),
-              "glow": 0.22},
+              "popup": "#111315", "shadow": 0.45, "ring_track": (255, 255, 255, 16), "ring_shadow": (0, 0, 0, 90),
+              "glow": 0.30},
     },
 }
 
@@ -108,6 +110,8 @@ def set_mode(name: str | None) -> None:
     SEV_COLORS.update({"critical": C["critical"], "warning": C["warning"], "info": C["info"], "good": C["good"]})
     LEVEL_COLORS.update({"critical": C["critical"], "high": C["high"], "medium": C["warning"], "low": C["info"],
                          "info": C["text3"]})
+    if "set_accent" in globals():                      # the accent's depth depends on light / dark
+        set_accent(_ACCENT[0])
 
 
 C.update({"accent": GRADIENTS[DEFAULT_ACCENT][0], "accent2": GRADIENTS[DEFAULT_ACCENT][1],
@@ -117,7 +121,26 @@ set_mode(DEFAULT_MODE)
 FONT = "Segoe UI Variable Text" if sys.platform == "win32" else ".AppleSystemUIFont" if sys.platform == "darwin" \
     else "Inter"
 FONT_FALLBACK = "Segoe UI"
-MONO = "Cascadia Mono" if sys.platform == "win32" else "JetBrains Mono"
+MONO = "Cascadia Mono" if sys.platform == "win32" else "SF Mono" if sys.platform == "darwin" else "JetBrains Mono"
+MONO_STACK = f'"{MONO}", "Cascadia Code", Consolas, Menlo, "JetBrains Mono", monospace'
+SERIF = "Georgia"          # the italic accent word in page titles ("Render *Boost*"); on every Windows and Mac
+
+
+def title_html(text: str) -> str:
+    """A page title in the house style: sans, with the last word in an italic serif."""
+    import html
+    words = text.split(" ")
+    head, last = " ".join(words[:-1]), words[-1]
+    return (html.escape(head) + (" " if head else "") +
+            f'<span style="font-family:{SERIF}, \'Times New Roman\', serif; font-style:italic; '
+            f'font-weight:400;">{html.escape(last)}</span>')
+
+
+def on(color: str) -> str:
+    """Readable text on a solid colour: near-black on bright accents (lime), white on deep ones."""
+    h = color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    return "#07080A" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 else "#FFFFFF"
 
 
 def accent_name(name: str | None) -> str:
@@ -125,9 +148,20 @@ def accent_name(name: str | None) -> str:
     return name if name in GRADIENTS else DEFAULT_ACCENT
 
 
+def _deepen(hex_color: str, f: float) -> str:
+    h = hex_color.lstrip("#")
+    return "#" + "".join(f"{int(int(h[i:i + 2], 16) * f):02X}" for i in (0, 2, 4))
+
+
+_ACCENT = [DEFAULT_ACCENT]
+
+
 def set_accent(name: str) -> None:
+    _ACCENT[0] = accent_name(name)
     g = GRADIENTS[accent_name(name)]
     C["accent"], C["accent2"], C["accent3"], C["rim"] = g[0], g[1], g[2], g[3]
+    if MODE == "light" and on(g[0]) != "#FFFFFF":        # a bright accent (lime) needs more depth on white
+        C["accent"], C["rim"] = _deepen(g[0], 0.62), _deepen(g[0], 0.72)
     try:
         from . import liquid
         liquid.set_palette(accent_name(name))
@@ -159,7 +193,7 @@ def stylesheet() -> str:
     a = C["accent"]
     b = C["accent2"]
     m = M
-    on_accent = "#FFFFFF"
+    on_accent = on(a)
     return f"""
 * {{ font-family: "{FONT}", "{FONT_FALLBACK}", "Segoe UI", sans-serif; color: {C['text']}; outline: 0; }}
 QMainWindow, QWidget#Root {{ background: {C['bg']}; }}
@@ -169,34 +203,36 @@ QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['
 
 /* ---------- sidebar: floating glass ---------- */
 QFrame#Sidebar {{ background: {m['sidebar']}; border-right: 1px solid {m['edge']}; }}
-QLabel#Brand {{ font-size: 15px; font-weight: 600; letter-spacing: 3.2px; }}
-QLabel#BrandSub {{ color: {C['text3']}; font-size: 9px; font-weight: 600; letter-spacing: 1.8px; }}
+QLabel#Brand {{ font-size: 16px; font-weight: 600; letter-spacing: 0.2px; }}
+QLabel#BrandSub {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.3px; }}
 QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
 QPushButton#NavButton:hover {{ background: {m['hover']}; color: {C['text']}; }}
 QPushButton#NavButton:checked {{ color: {C['text']}; font-weight: 600; background: transparent; }}
 QPushButton#NavButton:checked:hover {{ background: transparent; }}
-QPushButton#NavButton[static="true"]:checked {{ color: {C['text']}; font-weight: 600; border: 1px solid {m['edge']};
-    border-top-color: {m['edge_top']};
-    background: {rgba(a, 0.14)}; }}
-QLabel#SectionLabel {{ color: {C['text3']}; font-size: 10px; font-weight: 700; letter-spacing: 1.8px;
+QPushButton#NavButton[static="true"]:checked {{ color: {C['text']}; font-weight: 600; border: 1px solid {rgba(a, 0.35)};
+    background: {rgba(a, 0.08)}; }}
+QLabel#SectionLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.6px;
     padding: 0 12px; }}
 QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-spacing: 1px; padding: 2px 7px;
-    border-radius: 5px; background: {a}; }}
+    border-radius: 9px; background: {a}; }}
+QLabel#Eyebrow {{ font-family: {MONO_STACK}; font-size: 11px; color: {C['text2']}; padding: 4px 11px;
+    border: 1px solid {rgba(a, 0.55)}; border-radius: 6px; background: {m['input']}; }}
 
 /* ---------- typography ---------- */
-QLabel#H1 {{ font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }}
+QLabel#H1 {{ font-size: 25px; font-weight: 600; letter-spacing: -0.5px; }}
+QLabel#Display {{ font-size: 38px; font-weight: 600; letter-spacing: -1.2px; }}
 QLabel#H2 {{ font-size: 15px; font-weight: 600; }}
 QLabel#H3 {{ font-size: 13px; font-weight: 600; }}
 QLabel#Muted {{ color: {C['text2']}; }}
 QLabel#Faint {{ color: {C['text3']}; font-size: 12px; }}
-QLabel#Mono {{ font-family: "{MONO}", Consolas, monospace; color: {C['text2']}; font-size: 12px; }}
-QLabel#StatValue {{ font-size: 24px; font-weight: 600; letter-spacing: -0.4px; }}
-QLabel#StatLabel {{ color: {C['text3']}; font-size: 10px; font-weight: 700; letter-spacing: 1.4px; }}
+QLabel#Mono {{ font-family: {MONO_STACK}; color: {C['text2']}; font-size: 12px; }}
+QLabel#StatValue {{ font-size: 26px; font-weight: 600; letter-spacing: -0.6px; }}
+QLabel#StatLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.8px; }}
 
 /* ---------- surfaces: liquid glass ---------- */
 QFrame#Card {{ background: {m['glass']}; border: 1px solid {m['edge']}; border-top-color: {m['edge_top']};
-    border-radius: 12px; }}
+    border-radius: 16px; }}
 QFrame#Card[hover="true"]:hover {{ background: {m['glass_hover']}; }}
 QFrame#Inset {{ background: {m['inset']}; border: 1px solid {m['inset_edge']}; border-top-color: {m['edge_top']};
     border-radius: 9px; }}
@@ -206,19 +242,20 @@ QFrame#DropZone[active="true"] {{ border-color: {a}; background: {rgba(a, 0.10)}
 
 /* ---------- buttons: glass capsules ---------- */
 QPushButton {{ background: {m['btn']}; border: 1px solid {m['btn_edge']}; border-top-color: {m['edge_top']};
-    border-radius: 8px; padding: 7px 14px; font-weight: 500; }}
+    border-radius: 16px; padding: 7px 16px; font-weight: 500; }}
 QPushButton:hover {{ background: {m['btn_hover']}; }}
 QPushButton:pressed {{ background: {m['btn_press']}; }}
 QPushButton:disabled {{ color: {C['text3']}; background: {m['inset']}; border-color: {m['inset_edge']}; }}
-QPushButton#Primary {{ background: {a}; border: 1px solid {a}; color: {on_accent}; font-weight: 600; }}
-QPushButton#Primary:hover {{ background: {rgba(a, 0.86)}; }}
-QPushButton#Primary:pressed {{ background: {rgba(a, 0.72)}; }}
-QPushButton#Primary:disabled {{ background: {rgba(a, 0.32)}; border-color: transparent; color: rgba(255,255,255,0.7); }}
+QPushButton#Primary {{ background: {a}; border: 1px solid {a}; color: {on_accent}; font-weight: 600;
+    border-radius: 16px; padding: 7px 18px; }}
+QPushButton#Primary:hover {{ background: {C['rim']}; border-color: {C['rim']}; }}
+QPushButton#Primary:pressed {{ background: {rgba(a, 0.78)}; }}
+QPushButton#Primary:disabled {{ background: {rgba(a, 0.30)}; border-color: transparent; color: {rgba(on_accent, 0.6)}; }}
 QPushButton#PlusAdd {{ background: transparent; border: 1px solid {C['accent']}; border-radius: 8px; padding: 0; }}
 QPushButton#PlusAdd:hover {{ background: {m['hover']}; }}
 QPushButton#Ghost {{ background: transparent; border: 1px solid transparent; color: {C['text2']}; }}
 QPushButton#Ghost:hover {{ background: {m['hover']}; color: {C['text']}; }}
-QPushButton#Chip {{ background: {m['inset']}; border: 1px solid {m['btn_edge']}; border-radius: 8px;
+QPushButton#Chip {{ background: {m['inset']}; border: 1px solid {m['btn_edge']}; border-radius: 13px;
     padding: 4px 12px; color: {C['text2']}; font-size: 12px; }}
 QPushButton#Chip:hover {{ color: {C['text']}; background: {m['btn_hover']}; }}
 QPushButton#Chip:checked {{ background: {rgba(a, 0.18)}; border-color: {rgba(a, 0.7)}; color: {C['text']}; }}
@@ -229,7 +266,7 @@ QPushButton#ListItem:checked {{ background: {rgba(a, 0.16)}; color: {C['text']};
 
 /* ---------- inputs ---------- */
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{ background: {m['input']};
-    border: 1px solid {m['btn_edge']}; border-radius: 8px; padding: 7px 11px;
+    border: 1px solid {m['btn_edge']}; border-radius: 10px; padding: 7px 11px;
     selection-background-color: {rgba(a, 0.35)}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {rgba(a, 0.85)}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
@@ -265,7 +302,8 @@ QTableWidget, QTreeWidget, QListWidget, QListView {{ background: transparent; bo
     alternate-background-color: {m['inset']}; }}
 QTableWidget::item, QTreeWidget::item {{ padding: 6px 4px; border-bottom: 1px solid {m['line']}; }}
 QHeaderView::section {{ background: transparent; color: {C['text3']}; border: none;
-    border-bottom: 1px solid {m['edge']}; padding: 7px 4px; font-size: 10px; font-weight: 700; letter-spacing: 1px; }}
+    border-bottom: 1px solid {m['edge']}; padding: 7px 4px; font-size: 10px; font-family: {MONO_STACK};
+    letter-spacing: 0.6px; }}
 QListView::item:selected {{ background: {rgba(a, 0.16)}; border-radius: 10px; }}
 QTabWidget::pane {{ border: none; }}
 QTabBar::tab {{ background: transparent; color: {C['text2']}; padding: 8px 14px; border: none;
