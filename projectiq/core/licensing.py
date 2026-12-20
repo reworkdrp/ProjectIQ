@@ -26,7 +26,7 @@ PUBLIC_KEY_B64 = "Cdn9CyGwmmK+N2+N3cgGRIDGOTwb3P3IR4xDy5+3Lko="
 TRIAL_DAYS = 7
 PRICES = [  # shown in the app; the real charge is whatever the store's products are set to
     ("monthly", "Monthly", "$15", "per month", "AI included"),
-    ("yearly", "Yearly", "$144", "per year", "Save 20%"),
+    ("yearly", "Yearly", "$130", "per year", "Save 27%"),
 ]
 PRO_FEATURES = {
     # 1. AI Analysis (includes AI Scene Doctor and professional reports)

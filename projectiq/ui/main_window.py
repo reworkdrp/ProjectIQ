@@ -332,7 +332,7 @@ class MainWindow(QMainWindow):
                                  "free": "Free plan"}[plan])
         self.plan_sub.setText({"owner": "Everything unlocked", "pro": "All features unlocked",
                                "trial": f"{lic.trial_days_left()} days left",
-                               "free": "Get Pro · from $12/mo"}[plan])
+                               "free": "Get Pro · from $10.83/mo"}[plan])
 
     # ------------------------------------------------------------------ navigation
     def _go_analyse(self, *_):
