@@ -183,5 +183,7 @@ def test_page_shows_the_film(fresh_db, tmp_path):
     cards = page.findChildren(ShotCard)
     assert len(cards) == 3
     text = " ".join(l.text() for l in page.findChildren(QLabel))
-    assert "My Film" in text and "0/10 frames" in text and "Production Control" in text
+    assert "My Film" in text and "frames ready" in text and "Film tools" in text
+    assert "need rendering" in text and "NEEDS RENDERING" in text           # grouped by what each shot needs
+    assert "Not rendered yet" in text                                        # plain-language status per shot
     page.close()
