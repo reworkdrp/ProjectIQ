@@ -1,7 +1,8 @@
 """All text is set in the bundled Cormorant Garamond, every weight loads as one family, numbers are lining."""
 from pathlib import Path
 
-from fontTools.ttLib import TTFont
+import pytest
+
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication
 
@@ -11,6 +12,7 @@ FONTS = Path(theme.__file__).parent / "fonts"
 
 
 def test_bundled_family_and_weights():
+    TTFont = pytest.importorskip("fontTools.ttLib").TTFont     # build machines don't have fontTools
     files = sorted(FONTS.glob("*.ttf"))
     assert len(files) == 9 and (FONTS / "OFL-Cormorant.txt").exists()
     weights = set()
