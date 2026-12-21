@@ -122,10 +122,15 @@ jobs:
           & $env:BLENDER_EXE -b --factory-startup --python tests\make_test_scene.py -- "$env:RUNNER_TEMP\heavy_scene.blend"
           if (!(Test-Path "$env:RUNNER_TEMP\heavy_scene.blend")) { throw "test scene not created" }
 
-      - name: Pro features are locked on a fresh install (nothing runs without a plan)
+      - name: Early access unlocks everything; with it off, Pro is locked on a fresh install
         shell: pwsh
         run: |
           $exe = "$env:ProgramFiles\ProjectIQ\ProjectIQ.exe"
+          $early = "$env:RUNNER_TEMP\early.json"
+          Start-Process $exe -ArgumentList '--plan-cli','--out',$early -Wait | Out-Null
+          Get-Content $early
+          if ((Get-Content $early | ConvertFrom-Json).plan -ne "early") { throw "early access is not on in the installed app" }
+          $env:PROJECTIQ_EARLY_ACCESS = "0"          # the rest checks the Free/Pro split kept for later
           $out = "$env:RUNNER_TEMP\plan.json"
           Start-Process $exe -ArgumentList '--plan-cli','--out',$out -Wait | Out-Null
           Get-Content $out
