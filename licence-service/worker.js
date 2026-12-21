@@ -16,7 +16,7 @@
 //   DODO_WEBHOOK_SECRET   secret  Dodo Payments → Developer → Webhooks (starts with whsec_)
 //   DODO_API_BASE         text    https://live.dodopayments.com   (https://test.dodopayments.com while testing)
 //   PRODUCT_MONTHLY       text    Dodo product id of the $15/month subscription
-//   PRODUCT_YEARLY        text    Dodo product id of the $144/year subscription
+//   PRODUCT_YEARLY        text    Dodo product id of the $130/year subscription
 //   PRODUCT_LIFETIME      text    (optional, legacy) one-time product — not sold any more
 //   ANTHROPIC_API_KEY     secret  your Claude key (console.anthropic.com) — powers ProjectIQ's AI for everyone
 //   OPENAI_API_KEY        secret  (optional) OpenAI key — only for image creation in the Assistant
