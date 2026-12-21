@@ -7,7 +7,18 @@ import os
 import sys
 import time
 
-_cache = {"resolve": None, "at": 0.0, "failed_at": 0.0}
+_cache = {"resolve": None, "at": 0.0, "failed_at": 0.0, "mod": None}
+_load_lock = __import__("threading").Lock()
+
+# Background checks ("what is Resolve doing?") never load Resolve's scripting library inside ProjectIQ: that
+# library can crash the whole process (an access violation, seen with Resolve open). They run it in a short-lived
+# helper process instead (ProjectIQ.exe --resolve-task-cli), so a crash there costs one answer, not the app.
+HELPER_ENV = "PROJECTIQ_RESOLVE_HELPER"
+HELPER_EVERY = 15.0          # ask at most this often
+HELPER_TIMEOUT = 12.0
+HELPER_BACKOFF = 300.0       # after the helper crashes or hangs, leave Resolve alone for 5 minutes
+_helper = {"at": 0.0, "value": (None, None), "backoff_until": 0.0}
+_helper_lock = __import__("threading").Lock()
 
 
 def _lib_candidates() -> list[str]:
@@ -43,6 +54,15 @@ def _load_fusionscript():
     old `imp` module, which no longer exists in Python 3.12 — so the library is loaded directly instead."""
     import importlib.machinery
     import importlib.util
+    with _load_lock:                        # never two loads at once (that is what crashed)
+        if _cache["mod"] is not None:
+            return _cache["mod"]
+        mod = _load_fusionscript_once(importlib)
+        _cache["mod"] = mod
+        return mod
+
+
+def _load_fusionscript_once(importlib):
     for lib in _lib_candidates():
         if not os.path.exists(lib):
             continue
@@ -75,7 +95,7 @@ def why_not_connected() -> str:
     """A clear reason when ProjectIQ can't talk to Resolve."""
     if not resolve_running():
         return "DaVinci Resolve isn't open."
-    if _load_fusionscript() is None:
+    if not any(os.path.exists(lib) for lib in _lib_candidates()):
         return ("DaVinci Resolve's scripting library wasn't found — reinstall Resolve or set its location in "
                 "Settings › Apps.")
     return ("DaVinci Resolve is open but doesn't accept outside connections (that needs Resolve Studio with "
@@ -122,8 +142,58 @@ PAGE_TASKS = {"media": "Media", "cut": "Cut", "edit": "Edit", "fusion": "Fusion"
               "fairlight": "Fairlight", "deliver": "Deliver"}
 
 
+def _self_command() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    from pathlib import Path
+    return [sys.executable, str(Path(__file__).resolve().parents[3] / "main.py")]
+
+
 def current_task() -> tuple[str | None, str | None]:
-    """(task, detail) — the Resolve page in use, or Rendering while a render is running."""
+    """(task, detail) — the Resolve page in use, or Rendering while a render is running. Asked through the helper
+    process (see HELPER_ENV); inside the helper itself it talks to Resolve directly."""
+    if os.environ.get(HELPER_ENV) == "1":
+        return _current_task_here()
+    if not resolve_running():
+        return None, None
+    now = time.time()
+    if now < _helper["backoff_until"] or now - _helper["at"] < HELPER_EVERY:
+        return _helper["value"]
+    if not _helper_lock.acquire(blocking=False):      # another thread is already asking
+        return _helper["value"]
+    try:
+        import json
+        import subprocess
+        import tempfile
+        fd, out = tempfile.mkstemp(prefix="piq_resolve_", suffix=".json")
+        os.close(fd)
+        env = dict(os.environ, **{HELPER_ENV: "1"})
+        flags = 0x08000000 if sys.platform == "win32" else 0          # CREATE_NO_WINDOW
+        value, ok = (None, None), False
+        try:
+            p = subprocess.run(_self_command() + ["--resolve-task-cli", "--out", out], env=env,
+                               timeout=HELPER_TIMEOUT, creationflags=flags,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if p.returncode == 0:
+                with open(out, encoding="utf-8") as f:
+                    d = json.load(f)
+                value, ok = (d.get("task"), d.get("detail")), bool(d.get("ok"))
+        except Exception:
+            ok = False
+        finally:
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+        _helper["at"], _helper["value"] = time.time(), value
+        if not ok:
+            _helper["backoff_until"] = time.time() + HELPER_BACKOFF
+        return value
+    finally:
+        _helper_lock.release()
+
+
+def _current_task_here() -> tuple[str | None, str | None]:
     r = connect()
     if r is None:
         return None, None

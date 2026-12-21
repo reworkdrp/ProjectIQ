@@ -37,6 +37,12 @@ def run(argv: list[str]) -> int:
             ok = get_license().start_trial()
             result = {"ok": ok, "plan": get_license().plan,
                       **({} if ok else {"error": "The free trial was already used on this PC."})}
+        elif "--resolve-task-cli" in argv:
+            import os as _os
+            from .integrations.resolve import live
+            _os.environ[live.HELPER_ENV] = "1"
+            task, detail = live.current_task()
+            result = {"ok": True, "task": task, "detail": detail}
         elif "--plan-cli" in argv:
             from .core.licensing import get_license
             result = {"ok": True, "plan": get_license().plan}
@@ -110,7 +116,8 @@ def run(argv: list[str]) -> int:
 
 def wants_cli(argv: list[str]) -> bool:
     return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--boost-cli", "--version-cli", "--hardware-cli",
-                                         "--activity-cli", "--activate-cli", "--start-trial-cli", "--plan-cli"))
+                                         "--activity-cli", "--activate-cli", "--start-trial-cli", "--plan-cli",
+                                         "--resolve-task-cli"))
 
 
 if __name__ == "__main__":
