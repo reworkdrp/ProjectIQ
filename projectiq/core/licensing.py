@@ -24,6 +24,9 @@ from .db import get_db
 
 PUBLIC_KEY_B64 = "Cdn9CyGwmmK+N2+N3cgGRIDGOTwb3P3IR4xDy5+3Lko="
 TRIAL_DAYS = 7
+# Early access: every Pro feature is free for everyone while ProjectIQ is new. Set to False (or run with
+# PROJECTIQ_EARLY_ACCESS=0) to bring back the Free/Pro split, trial and checkout, which are all kept intact.
+EARLY_ACCESS = os.environ.get("PROJECTIQ_EARLY_ACCESS", "1") != "0"
 PRICES = [  # shown in the app; the real charge is whatever the store's products are set to
     ("monthly", "Monthly", "$15", "per month", "AI included"),
     ("yearly", "Yearly", "$130", "per year", "Save 27%"),
@@ -186,12 +189,14 @@ class License:
     # ---------------------------------------------------------------- plan
     @property
     def plan(self) -> str:
-        """owner | pro | trial | free"""
+        """owner | pro | early | trial | free"""
         kd = self.key_data
         if kd:
             return "owner" if kd.get("plan") == "owner" else "pro"
         if self.store_data:
             return "pro"
+        if EARLY_ACCESS:
+            return "early"
         if self.trial_days_left() > 0:
             return "trial"
         return "free"
@@ -202,7 +207,7 @@ class License:
     def has(self, feature: str) -> bool:
         if feature not in PRO_FEATURES:
             return True
-        return self.plan in ("owner", "pro", "trial")
+        return self.plan in ("owner", "pro", "early", "trial")
 
     def describe(self) -> str:
         p = self.plan
@@ -214,6 +219,8 @@ class License:
             if d.get("plan") == "lifetime" or not d.get("renews"):
                 return f"ProjectIQ Pro{' · ' + kind if kind else ''}"
             return f"ProjectIQ Pro · {kind} · renews {time.strftime('%d %b %Y', time.localtime(d['renews']))}"
+        if p == "early":
+            return "Early access · every Pro feature is free for now"
         if p == "trial":
             n = self.trial_days_left()
             return f"Pro trial · {n} day{'s' if n != 1 else ''} left"

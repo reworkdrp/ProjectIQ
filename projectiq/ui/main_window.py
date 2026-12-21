@@ -311,7 +311,7 @@ class MainWindow(QMainWindow):
         run_bg(job, done, lambda m: None)
 
     def _plan_clicked(self):
-        if get_license().is_paid() or get_license().plan == "trial":
+        if get_license().is_paid() or get_license().plan in ("trial", "early"):
             self.go("settings")
             self.pages["settings"].show_section("account")
         else:
@@ -325,12 +325,13 @@ class MainWindow(QMainWindow):
             unlocked = lic.has(feature)
             partly_free = not self.pro_locked.get(feature, True)
             tag.setText("PRO" if unlocked or partly_free else "🔒 PRO")
-            tag.setToolTip("Included in your plan" if unlocked else
+            tag.setToolTip(("Free during early access" if plan == "early" else "Included in your plan") if unlocked else
                            "Basic version free · advanced features with ProjectIQ Pro" if partly_free else
                            "Unlock with ProjectIQ Pro")
         self.plan_title.setText({"owner": "Owner licence", "pro": "ProjectIQ Pro", "trial": "Pro trial",
-                                 "free": "Free plan"}[plan])
+                                 "early": "Early access", "free": "Free plan"}[plan])
         self.plan_sub.setText({"owner": "Everything unlocked", "pro": "All features unlocked",
+                               "early": "Every Pro feature, free for now",
                                "trial": f"{lic.trial_days_left()} days left",
                                "free": "Get Pro · from $10.83/mo"}[plan])
 

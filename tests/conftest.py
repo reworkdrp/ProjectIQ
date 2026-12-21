@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 os.environ["PROJECTIQ_TEST"] = "1"
+os.environ.setdefault("PROJECTIQ_EARLY_ACCESS", "0")   # tests check the Free/Pro split; early access has its own test
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # always a throwaway data folder: never touch the real %LOCALAPPDATA%\\ProjectIQ of the PC running the tests
 os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="piq_test_")

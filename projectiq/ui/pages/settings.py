@@ -707,7 +707,8 @@ class SettingsPage(QWidget):
         plan = lic.plan
         from ...core.licensing import PRICES, TRIAL_DAYS
         from ..paywall import PaywallDialog
-        names = {"owner": "Owner licence", "pro": "ProjectIQ Pro", "trial": "Pro trial", "free": "Free plan"}
+        names = {"owner": "Owner licence", "pro": "ProjectIQ Pro", "trial": "Pro trial", "early": "Early access",
+                 "free": "Free plan"}
         c2 = Card(padding=20)
         right = hbox(spacing=8)
         if plan in ("free", "trial"):
