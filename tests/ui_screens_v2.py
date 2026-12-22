@@ -68,15 +68,10 @@ for app_id, name, tasks in (("blender", "nebula_station.blend", {"Modelling": 52
         db.execute("INSERT INTO work_tasks(session_id, app, project_key, task, seconds, day) VALUES(?,?,?,?,?,?)",
                    (cur.lastrowid, app_id, f"{app_id}:{name}", t, sec, time.strftime("%Y-%m-%d")))
 
-from projectiq.core import renderqueue as RQ  # noqa: E402
 blend = tmp / "nebula_station.blend"
 blend.write_bytes(b"BLENDER-v402")
 aep = tmp / "promo.aep"
 aep.write_bytes(b"RIFX")
-RQ.add(str(blend), mode="frame", frame=1)
-RQ.add(str(aep), target="Main Comp", preset="Best Settings|Lossless")
-RQ.add(str(up), target="/Game/Cine/Intro", level="/Game/Maps/Main", preset="/Game/Cine/HQ")
-RQ.add("resolve://Wedding Edit", target="Edit v3", preset="YouTube - 1080p")
 
 from projectiq.core import nodelib, looks as LK, nodepreview  # noqa: E402
 for lk in LK.preset_looks()[1:3]:
@@ -140,7 +135,6 @@ def light():
 steps = [("01_command_centre", lambda: win.go("dashboard", False)),
          ("02_colour", colour),
          ("03_enhance_unreal", enhance_ue),
-         ("04_render_queue", lambda: win.go("renders", False)),
          ("05_activity", lambda: win.go("activity", False)),
          ("06_nodes", lambda: (win.go("nodes", False), win.pages["nodes"]._set_filter("all"))),
          ("07_settings_apps", lambda: (win.go("settings", False), win.pages["settings"].show_section("apps"))),

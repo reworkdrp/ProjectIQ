@@ -89,12 +89,6 @@ check("AI Analysis", lambda: ai.deep_analysis(report, {"hardware": {"gpus": [{"n
 check("Scene Doctor (reads the render)", lambda: ai.scene_critique(report, {"stats": {"mean": 0.2, "contrast": 0.1}},
                                                                      before))
 check("Scene Doctor compare", lambda: ai.scene_compare({"mean": 0.2}, {"mean": 0.35}, before, after))
-check("Assistant", lambda: ai.assistant_reply(
-    [{"role": "user", "content": "My Cycles render runs out of GPU memory. What should I do first?"}],
-    {"selected_project": ai.summarise_for_ai(report)}))
-check("Assistant (looks at an image)", lambda: ai.assistant_reply(
-    [{"role": "user", "content": "Describe the lighting and colours in this render in two sentences."}], None,
-    [after]))
 check("Performance advice (free)", lambda: ai.perf_advice(
     {"app": "blender", "minutes": 42, "cpu_avg": 91, "ram_peak_gb": 28.5, "ram_total_gb": 32,
      "vram_peak_gb": 7.8, "vram_total_gb": 8, "gpu_avg": 97}))

@@ -2,11 +2,12 @@
 never saved).
 
 blender -b --factory-startup --disable-autoexec <src.blend> --python apply_look.py -- <plan.json> <result.json>
-plan = {"looks": [{"name", "slope": [r,g,b], "offset": [...], "power": [...], "sat": s, "output": "C:/…/x.blend"}]}
+plan = {"looks": [{"name", "slope": [r,g,b], "offset": [...], "power": [...], "sat": s, "output": "C:/…/x.blend",
+                   "fit": {slope, offset, power} or none, "curves": {"tone": points or null, "toning": points or null}}]}
 
 The grade is added in the compositor, right before the output, so every render of the copy has the look:
-  image → (to display colours, exactly as the scene's view transform shows them) → ASC-CDL Color Balance →
-  saturation around Rec.709 luma → (back to linear) → output, with the view transform set to Standard.
+  image → (to display colours, exactly as the scene's view transform shows them) → footage fit → ASC-CDL Color
+  Balance → RGB Curves → saturation around Rec.709 luma → (back to linear) → output, with the view transform set to Standard.
 This matches ProjectIQ's preview. If the scene uses a view Look, exposure or gamma that can't be reproduced that way,
 the grade is applied to the linear image instead (close, not exact) and the result says so.
 """
@@ -113,6 +114,23 @@ def mix(node, blend, x, y):
     return n, ins["A_Color"], ins["B_Color"], outs["Result_Color"]
 
 
+def set_curves(n, points):
+    """Points per channel (R, G, B) with straight segments between them, so Blender's curve is exactly ours."""
+    m = n.mapping
+    m.use_clip = True
+    m.clip_min_x = m.clip_min_y = 0.0
+    m.clip_max_x = m.clip_max_y = 1.0
+    for ch in range(3):
+        c = m.curves[ch]
+        c.points[0].location = points[ch][0]
+        c.points[-1].location = points[ch][-1]
+        for x, y in points[ch][1:-1]:
+            c.points.new(x, y)
+        for p in c.points:
+            p.handle_type = "VECTOR"
+    m.update()
+
+
 def add_grade(scene, look):
     vs = scene.view_settings
     tree, inputs = compositor(scene)
@@ -149,11 +167,22 @@ def add_grade(scene, look):
         tree.links.new(cur, to_disp.inputs["Image"])
         cur = to_disp.outputs["Image"]
         x += 200
-    cb = node("CompositorNodeColorBalance", x, y)
-    set_cdl(cb, look["slope"], look["offset"], look["power"])
-    tree.links.new(cur, cb.inputs["Image"])
-    cur = cb.outputs["Image"]
-    x += 220
+    def curves(points):
+        cv = node("CompositorNodeCurveRGB", x, y)
+        set_curves(cv, points)
+        tree.links.new(cur, cv.inputs["Image"])
+        return cv.outputs["Image"]
+
+    for g in ([look["fit"]] if look.get("fit") else []) + [look]:
+        cb = node("CompositorNodeColorBalance", x, y)
+        set_cdl(cb, g["slope"], g["offset"], g["power"])
+        tree.links.new(cur, cb.inputs["Image"])
+        cur = cb.outputs["Image"]
+        x += 220
+    cv_points = look.get("curves") or {}
+    if cv_points.get("tone"):
+        cur = curves(cv_points["tone"])
+        x += 280
     if abs(look["sat"] - 1.0) > 1e-4:
         # saturation around luminance: grey + (colour − grey) × sat — exact in every Blender
         bw = node("CompositorNodeRGBToBW", x, y - 160)
@@ -169,6 +198,9 @@ def add_grade(scene, look):
         tree.links.new(bw.outputs[0], add[2])
         cur = add[3]
         x += 740
+    if cv_points.get("toning"):
+        cur = curves(cv_points["toning"])
+        x += 280
     if exact:
         back = node("CompositorNodeConvertColorSpace", x, y)
         back.from_color_space, back.to_color_space = "sRGB", lin

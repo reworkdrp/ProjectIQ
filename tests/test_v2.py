@@ -244,43 +244,6 @@ def test_apply_looks_dispatch_and_pro_gate(fresh_db, tmp_path, monkeypatch):
         LA.apply_looks("blender", "x.blend", [look])
 
 
-# ================================================================ render queue for every app
-def test_render_queue_commands_for_all_apps(fresh_db, tmp_path):
-    from projectiq.core import renderqueue as RQ
-    up = make_ue_project(tmp_path / "Shooter")
-    aep = tmp_path / "promo.aep"
-    aep.write_bytes(b"RIFX" + b"\x00" * 64)
-    j1 = RQ.add(str(aep), target="Main Comp", preset="Best Settings|Lossless", output_dir=str(tmp_path / "out"))
-    j2 = RQ.add(str(aep))
-    j3 = RQ.add(str(up), target="/Game/Cine/Intro", level="/Game/Maps/Main", preset="/Game/Cine/HQ")
-    with pytest.raises(ValueError):
-        RQ.add(str(up), target="/Game/Cine/Intro")                  # no map
-    j4 = RQ.add("resolve://Wedding", target="Edit v3", preset="YouTube 1080p")
-    jobs = {j["id"]: j for j in RQ.jobs()}
-    assert jobs[j1]["app"] == "aftereffects" and jobs[j3]["app"] == "unreal" and jobs[j4]["app"] == "resolve"
-    c = RQ.ae_command("aerender.exe", jobs[j1])
-    assert c[:5] == ["aerender.exe", "-project", str(aep), "-comp", "Main Comp"]
-    assert "-RStemplate" in c and "Lossless" in c and "-output" in c
-    assert "-comp" not in RQ.ae_command("aerender.exe", jobs[j2])          # whole Render Queue
-    u = RQ.ue_command("UnrealEditor-Cmd.exe", jobs[j3])
-    assert u[1] == str(up) and u[2] == "/Game/Maps/Main" and "-MoviePipelineConfig=/Game/Cine/HQ" in u
-    assert len(u) == len(set(u))
-    legacy = RQ.ue_command("UnrealEditor-Cmd.exe", {**jobs[j3], "preset": None})
-    assert any(a.startswith("-MovieSceneCaptureType=") for a in legacy)
-
-
-def test_render_progress_parsers():
-    from projectiq.core import renderqueue as RQ
-    p = RQ.AEProgress({"mode": "animation"})
-    for line in ("PROGRESS:  Frame Rate: 25.00 (comp)", "PROGRESS:  Duration: 0;00;02;00",
-                 "PROGRESS:  0;00;00;00 (1): 0 Seconds", "PROGRESS:  0;00;00;01 (2): 0 Seconds"):
-        p.feed(line)
-    assert p.total == 50 and p.done == 2
-    u = RQ.UEProgress({"mode": "animation"})
-    u.feed("LogMovieRenderPipeline: Display: Rendering Frame 12/240")
-    assert (u.done, u.total) == (12, 240)
-
-
 # ================================================================ project-file checks for AI
 @pytest.mark.real_validation
 def test_ai_only_runs_on_real_matching_project_files(tmp_path):
@@ -415,14 +378,17 @@ def test_themed_dialogs_return_qmessagebox_values():
 # ================================================================ pages build for every app
 def test_v2_pages_build(app, fresh_db, tmp_path, monkeypatch):
     from projectiq.ui.pages.colour import ColourPage
-    from projectiq.ui.pages.renders import RenderQueuePage, UEDialog, AEDialog
     from projectiq.ui.pages.scene import SceneEnhancePage
     page = ColourPage()
-    assert len(page.cards) == 10
+    assert len(page.cards) == 9 and len(page.presets) >= 35             # "For you" first; every look under All
     from PIL import Image
     img = tmp_path / "f.png"
     Image.new("RGB", (64, 36), (120, 90, 60)).save(img)
     page.add([str(img)])
+    end = time.time() + 10
+    while time.time() < end and (not page.frames or any(c.dirty for c in page.cards)):
+        app.processEvents()
+        time.sleep(0.01)
     assert page.cards[0].img.pixmap() is not None and not page.cards[0].img.pixmap().isNull()
     up = make_ue_project(tmp_path / "Shooter")
     page.set_project(str(up))
@@ -432,13 +398,6 @@ def test_v2_pages_build(app, fresh_db, tmp_path, monkeypatch):
     assert sc.other.isVisibleTo(sc) and not sc._blender_parts[0].isVisibleTo(sc)
     sc.path.setText(str(tmp_path / "x.blend"))
     assert not sc.other.isVisibleTo(sc)
-    d = UEDialog(None, str(up))
-    j = d.jobs()[0]
-    assert j["level"] == "/Game/Maps/Main" and j["target"] == "/Game/Cine/Intro"
-    aep = tmp_path / "a.aep"
-    aep.write_bytes(b"RIFX")
-    assert AEDialog(None, [str(aep)]).jobs()[0]["target"] is None
-    RenderQueuePage()
 
 
 # ================================================================ library previews (what each item does)

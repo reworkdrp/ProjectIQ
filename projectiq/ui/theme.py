@@ -323,6 +323,11 @@ QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {rgba(a,
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox QAbstractItemView {{ background: {m['popup']}; border: 1px solid {C['border2']};
     selection-background-color: {rgba(a, 0.18)}; selection-color: {C['text']}; padding: 4px; border-radius: 10px; }}
+QSlider {{ background: transparent; min-height: 20px; }}
+QSlider::groove:horizontal {{ height: 4px; border-radius: 2px; background: {C['border2']}; }}
+QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: {a};
+    border: none; }}
+QSlider::handle:horizontal:hover {{ background: {C['text']}; }}
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1px solid {C['border2']};
     background: {m['input']}; }}

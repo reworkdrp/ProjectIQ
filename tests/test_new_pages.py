@@ -1,5 +1,6 @@
 """v1.6 pages: Command Centre, Live, render queue, pack, scene enhance, palettes, presets, versions, colour, and the
 Resolve / After Effects inspectors inside a report."""
+import time
 import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication
@@ -82,6 +83,10 @@ def test_palettes_and_colour_pages(app, tmp_path):
         files.append(str(f))
     col = ColourPage()
     col.add(files)
+    end = time.time() + 10
+    while time.time() < end and not (col.res and len(col.frames) == 4):
+        QApplication.processEvents()
+        time.sleep(0.01)
     assert col.res["outliers"] == ["shot3.png"] and col.grid.count() == 4
 
 
@@ -106,18 +111,3 @@ def test_command_centre_and_live_fill(app):
     labels, bars = cc.apps._rows["blender"]
     assert labels[0].text().startswith("CPU") and bars[3].value() == 37      # 3 of 8 GB VRAM
     cc.hide()
-
-
-def test_render_queue_page_rows(app, tmp_path):
-    from projectiq.core import renderqueue as RQ
-    from projectiq.ui.pages.renders import RenderQueuePage
-    for j in RQ.jobs():
-        RQ.remove(j["id"])
-    f = tmp_path / "a.blend"
-    f.write_bytes(b"BLENDER")
-    RQ.add(str(f))
-    page = RenderQueuePage()
-    page.reload()
-    assert "1 render ready" in page.status.text()
-    for j in RQ.jobs():
-        RQ.remove(j["id"])

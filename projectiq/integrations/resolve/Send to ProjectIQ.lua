@@ -141,6 +141,27 @@ for i = 1, proj:GetTimelineCount() do
   out.timeline_detail[#out.timeline_detail + 1] = td
 end
 out.video_files = nfiles
+
+-- every file in the Media Pool (all bins) and the project itself as a .drp, so Pack & share can gather everything
+out.pool_files = arr()
+local pool_seen = {}
+local function walk(folder, depth)
+  if not folder or depth > 40 then return end
+  for _, c in ipairs(list(safe(function() return folder:GetClipList() end))) do
+    local fp = safe(function() return c:GetClipProperty("File Path") end)
+    if type(fp) == "table" then fp = fp["File Path"] end
+    if fp and fp ~= "" and not pool_seen[fp] then
+      pool_seen[fp] = true
+      out.pool_files[#out.pool_files + 1] = fp
+    end
+  end
+  for _, s in ipairs(list(safe(function() return folder:GetSubFolderList() end))) do walk(s, depth + 1) end
+end
+walk(safe(function() return proj:GetMediaPool():GetRootFolder() end), 0)
+local drp = OUT:gsub("%.json$", ".drp")
+os.remove(drp)
+safe(function() pm:SaveProject() end)
+if safe(function() return pm:ExportProject(proj:GetName(), drp, true) end) and exists(drp) then out.drp = drp end
 out.sent_at = os.time()
 
 local tmp = OUT .. ".part"

@@ -11,7 +11,7 @@ Every stage is built in layers, back to front, like a camera shot:
   depth       all layers shift with the mouse by their distance (near moves more than far): parallax
 
 Stages (colours): amber (Command Centre, which also has the 3D gyroscope), cyan (Analyse), ember (Fix &
-Render), jade (Library), violet (AI), white/indigo (Colour), steel (everything else).
+Share), jade (Library), violet (AI), white/indigo (Colour), steel (everything else).
 
 It runs at 20 frames a second only while ProjectIQ is the active window; hidden, minimised, behind another app or
 with animations off in Settings, it stops and shows a still.
@@ -39,9 +39,9 @@ HERO_STAGES = {"core"}      # where a 3D object appears (Command Centre); other 
 STAGE_OF = {
     "dashboard": "core", "insights": "core", "activity": "core",
     "analyse": "lens", "doctor": "lens", "versions": "lens",
-    "fix": "engine", "renders": "engine", "boost": "engine", "pack": "engine",
+    "fix": "engine", "pack": "engine",
     "library": "archive", "nodes": "archive",
-    "ai_analysis": "crystal", "assistant": "crystal", "optimizer": "crystal",
+    "ai_analysis": "crystal", "optimizer": "crystal",
     "colour": "prism", "palettes": "prism",
 }
 

@@ -50,7 +50,7 @@ def _summarise(effects: Counter, comps: list[dict], footage: list[str], expressi
         "compositions": comps, "comp_count": len(comps), "layer_count": layers,
         "effects": dict(effects.most_common(60)), "effect_instances": sum(effects.values()),
         "expensive_effects": sorted(expensive, key=lambda e: -e["cost"] * e["count"]),
-        "expressions": expressions, "footage": footage[:500], "footage_count": len(footage),
+        "expressions": expressions, "footage": footage[:5000], "footage_count": len(footage),
         "missing_footage": missing[:200],
     }
     out.update(extra)

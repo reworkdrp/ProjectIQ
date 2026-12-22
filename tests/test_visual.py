@@ -127,7 +127,6 @@ def test_pro_pages_unlocked_during_trial(app):
 def test_pro_pages_locked_on_free_plan(app):
     from projectiq.core.licensing import get_license
     from projectiq.ui.pages.ai_analysis import AIAnalysisPage
-    from projectiq.ui.pages.assistant import AssistantPage
     from projectiq.ui.pages.enhance import EnhancePage
     from projectiq.ui.pages.fix import FixPage
     from projectiq.ui.widgets import ProLockedCard
@@ -139,12 +138,9 @@ def test_pro_pages_locked_on_free_plan(app):
         opt.load(a)
         assert opt.findChildren(ProLockedCard)
         opt.run()                                               # no-op when locked
-        for page in (AIAnalysisPage(), AssistantPage()):
-            if hasattr(page, "load") and isinstance(page, AIAnalysisPage):
-                page.load(a)
-            else:
-                page.on_show()
-            assert page.findChildren(ProLockedCard), type(page).__name__
+        page = AIAnalysisPage()
+        page.load(a)
+        assert page.findChildren(ProLockedCard)
         # Scene Doctor: the measured check stays free, the AI critique / comparison buttons are Pro
         doc = EnhancePage("doctor")
         doc.load(a)
@@ -175,9 +171,9 @@ def test_main_window_has_pro_tabs_and_effects(app):
         assert key in w.pages and key in w.nav_buttons
         w.go(key, animate=False)
         assert w.stack.currentWidget() is w.pages[key]
-    assert [k for k, *_ in PRO_NAV] == ["ai_analysis", "optimizer", "assistant", "colour"]   # 4 Pro tabs
-    assert set(w.pro_tags) == {"ai_analysis", "smart_optimizer", "assistant", "colour_assistant"}
-    for gone in ("compare", "insights_pro", "library_pro"):
+    assert [k for k, *_ in PRO_NAV] == ["ai_analysis", "optimizer", "colour"]   # 3 Pro tabs
+    assert set(w.pro_tags) == {"ai_analysis", "smart_optimizer", "colour_assistant"}
+    for gone in ("compare", "insights_pro", "library_pro", "assistant", "renders", "boost", "productions"):
         assert gone not in w.pages and gone not in w.nav_buttons
     # Scene Doctor lives inside AI Analysis: its switch keeps AI Analysis highlighted
     w.go("doctor", animate=False)
@@ -206,7 +202,6 @@ def test_five_free_tabs_and_every_feature_inside_them(app):
     try:
         w._update_plan()
         assert w.pro_tags["smart_optimizer"].text() == "🔒 PRO"
-        assert w.pro_tags["assistant"].text() == "🔒 PRO"
         assert w.pro_tags["ai_analysis"].text() == "PRO"     # Scene Doctor's measured check is free
     finally:
         _set_plan("trial")

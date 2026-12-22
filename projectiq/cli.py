@@ -2,7 +2,6 @@
 
 ProjectIQ.exe --analyse-cli <project> --out <report.json> [--blender <blender.exe>]
 ProjectIQ.exe --optimise-cli <project> --out <result.json> [--blender <blender.exe>]
-ProjectIQ.exe --boost-cli <animation.blend> --out <result.json> [--blender <blender.exe>] [--frames-out <folder>]
 ProjectIQ.exe --version-cli --out <file>
 ProjectIQ.exe --hardware-cli --out <file>
 """
@@ -43,6 +42,16 @@ def run(argv: list[str]) -> int:
             _os.environ[live.HELPER_ENV] = "1"
             task, detail = live.current_task()
             result = {"ok": True, "task": task, "detail": detail}
+        elif "--resolve-op-cli" in argv:
+            import os as _os
+            from .integrations.resolve import live
+            _os.environ[live.HELPER_ENV] = "1"
+            with open(_arg(argv, "--args"), encoding="utf-8") as fh:
+                op_args = json.load(fh)
+            try:
+                result = {"ok": True, "value": live.run_op(_arg(argv, "--resolve-op-cli"), op_args)}
+            except live.NotConnected as exc:
+                result = {"ok": False, "not_connected": True, "error": str(exc)}
         elif "--plan-cli" in argv:
             from .core.licensing import get_license
             result = {"ok": True, "plan": get_license().plan}
@@ -91,16 +100,6 @@ def run(argv: list[str]) -> int:
                       "visual": res.get("visual"), "look_check": res.get("look_check"),
                       "fixes_applied": [f["kind"] for f in fixes], "seconds": seconds,
                       "before_png": res.get("before_png"), "after_png": res.get("after_png")}
-        elif "--boost-cli" in argv:
-            from .core import boost
-            blend = _arg(argv, "--boost-cli")
-            chk = boost.check(blend)
-            run_res = boost.run(blend, _arg(argv, "--frames-out"))
-            import os as _os
-            files = sorted(_os.listdir(run_res["out_dir"]))
-            result = {"ok": True, "check": {k: chk[k] for k in ("score", "level", "points", "keyframes", "frames",
-                                                                 "saving", "extra_pass", "preview")},
-                      "run": run_res, "files": files}
         else:
             result = {"ok": False, "error": "unknown command"}
     except Exception as exc:
@@ -115,9 +114,9 @@ def run(argv: list[str]) -> int:
 
 
 def wants_cli(argv: list[str]) -> bool:
-    return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--boost-cli", "--version-cli", "--hardware-cli",
+    return any(a in argv for a in ("--analyse-cli", "--optimise-cli", "--version-cli", "--hardware-cli",
                                          "--activity-cli", "--activate-cli", "--start-trial-cli", "--plan-cli",
-                                         "--resolve-task-cli"))
+                                         "--resolve-task-cli", "--resolve-op-cli"))
 
 
 if __name__ == "__main__":

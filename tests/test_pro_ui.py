@@ -60,33 +60,6 @@ def test_ai_analysis_flow(app, fresh_db, mocked_ai):
     assert "Reply number 1" in page2.ai_view.toPlainText() and page2.ai_btn.text() == "Run again"
 
 
-def test_assistant_flow(app, fresh_db, mocked_ai):
-    from projectiq.ui.pages.assistant import AssistantPage
-    rep = _report()
-    pid = fresh_db.upsert_project(rep["path"], "blender")
-    rid = fresh_db.save_report(pid, rep)
-    page = AssistantPage()
-    page.resize(1200, 900)
-    page.show()
-    page.on_show()
-    page.project.setCurrentIndex(page.project.findData(rid))
-    page._ask("Why is it slow?")
-    assert _wait(app, lambda: page.worker is None and len(page.messages) == 2)
-    assert page.messages[1]["content"].endswith("Reply number 1")
-    assert "selected_project" in mocked_ai[0]["messages"][0]["content"]
-    page._ask("And the textures?")
-    assert _wait(app, lambda: page.worker is None and len(page.messages) == 4)
-    assert [m["role"] for m in mocked_ai[1]["messages"]] == ["user", "assistant", "user"]
-    row = fresh_db.one("SELECT * FROM conversations")
-    assert row["title"] == "Why is it slow?" and len(json.loads(row["messages"])) == 4
-    page.new_chat()
-    assert page.conv_id is None and page.messages == []
-    page.open_conv(row["id"])
-    assert len(page.messages) == 4
-    texts = [l.text() for l in page.findChildren(QLabel)]
-    assert any("Reply number 2" in t for t in texts)
-
-
 def test_scene_doctor_compare_flow(app, fresh_db, mocked_ai, tmp_path, monkeypatch):
     from PIL import Image
     from projectiq.core.preview import image_stats
@@ -111,18 +84,3 @@ def test_scene_doctor_compare_flow(app, fresh_db, mocked_ai, tmp_path, monkeypat
     page.compare_with(res)
     labels = [l.text() for l in page.findChildren(QLabel)]
     assert "Before and after" in labels and "Brightness" in labels
-
-
-def test_assistant_sees_images_and_has_no_image_creation(app, fresh_db, mocked_ai, tmp_path):
-    from PIL import Image
-    from projectiq.ui.pages.assistant import AssistantPage
-    out = tmp_path / "render.png"
-    Image.new("RGB", (64, 64), (20, 120, 200)).save(out)
-    page = AssistantPage()
-    page.on_show()
-    assert not hasattr(page, "image_btn") and not hasattr(page, "create_image_clicked")   # image creation removed
-    page.attach(str(out))
-    page._ask("What colour is this?")
-    assert _wait(app, lambda: page.worker is None and len(page.messages) >= 2, 5)
-    assert mocked_ai[-1]["images"] == [str(out)]
-    assert page.attached == []                                       # attachments clear after sending

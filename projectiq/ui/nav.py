@@ -1,4 +1,4 @@
-"""Tabs and sub-pages: 5 free tabs and 4 Pro tabs. Every feature lives inside one of them; related pages are
+"""Tabs and sub-pages: 5 free tabs and 3 Pro tabs. Every feature lives inside one of them; related pages are
 reached with the switch under the page title, and the parent tab stays highlighted in the sidebar."""
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from __future__ import annotations
 NAV = [
     ("dashboard", "Command Centre", "dashboard"),
     ("analyse", "Analyse", "analyse"),
-    ("fix", "Fix & Render", "fix"),
+    ("fix", "Fix & Share", "fix"),
     ("space", "Space Saver", "disk"),
     ("library", "Library", "library"),
 ]
@@ -14,13 +14,12 @@ NAV = [
 PRO_NAV = [
     ("ai_analysis", "AI Analysis", "analyse", "ai_analysis", False),   # Scene Doctor's measured check is free
     ("optimizer", "Smart Optimizer", "bolt", "smart_optimizer", True),
-    ("assistant", "Assistant", "sparkle", "assistant", True),
     ("colour", "Colour Assistant", "palette", "colour_assistant", False),  # consistency check is free
 ]
 # sub-pages under each tab: (key, label)
 GROUPS = {
     "dashboard": [("dashboard", "Overview"), ("insights", "Insights"), ("activity", "Activity")],
-    "fix": [("fix", "Fix"), ("renders", "Render queue"), ("boost", "Render Boost"), ("pack", "Pack & share")],
+    "fix": [("fix", "Fix"), ("pack", "Pack & share")],
     "colour": [("colour", "Shot matching"), ("palettes", "Palettes")],
     "library": [("library", "Assets"), ("nodes", "Presets & Nodes"), ("versions", "Versions")],
     "ai_analysis": [("ai_analysis", "Project analysis"), ("doctor", "Scene Doctor")],

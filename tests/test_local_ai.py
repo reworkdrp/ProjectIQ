@@ -231,9 +231,9 @@ def test_free_ai_works_without_pro_and_pro_ai_needs_it(fresh_db, local_ai):
     _plan(fresh_db, "free")
     assert ai.perf_advice({"session": 1}).startswith("## Summary")           # free for everyone
     with pytest.raises(ProRequired):
-        ai.assistant_reply([{"role": "user", "content": "hi"}], None)
+        ai.scene_compare({}, {}, None, None)
     _plan(fresh_db, "trial")
-    assert ai.assistant_reply([{"role": "user", "content": "hi"}], None).startswith("## Summary")
+    assert ai.scene_compare({}, {}, None, None).startswith("## Summary")
 
 
 def test_run_ai_never_asks_for_a_key(app, fresh_db, monkeypatch):

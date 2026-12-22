@@ -103,7 +103,7 @@ def analyse_drp(path: str) -> dict:
         "optimized_media": low.count("optimizedmedia") + low.count("optimised") + count("OptimizedMedia"),
         "proxies": low.count("proxy") + count("Proxy"),
         "render_cache": low.count("rendercache") + low.count("smartcache") + count("RenderCache", "SmartCache"),
-        "media_files": media[:500], "video_files": len(video), "audio_files": len(audio),
+        "media_files": media[:5000], "video_files": len(video), "audio_files": len(audio),
         "missing_media": missing[:200],
         "resolutions": dict(resolutions.most_common(8)),
         "codecs": dict(codecs.most_common(10)),
@@ -119,8 +119,35 @@ def _safe(fn):
         return None
 
 
+def _pool_files(proj) -> list[str]:
+    """Every media file in the project's Media Pool, bins included (used by Pack & share)."""
+    files: dict = {}
+    try:
+        stack = [proj.GetMediaPool().GetRootFolder()]
+        while stack and len(files) < 20000:
+            f = stack.pop()
+            stack += list(f.GetSubFolderList() or [])
+            for c in f.GetClipList() or []:
+                p = _safe(lambda: c.GetClipProperty("File Path"))
+                if p:
+                    files[p] = True
+    except Exception:
+        pass
+    return list(files)
+
+
 def analyse_live() -> dict | None:
-    """Query a running Resolve via its scripting API (Resolve Studio / external scripting enabled)."""
+    """The project open in Resolve Studio (external scripting), or None. Asked through the helper process, so a
+    crash in Resolve's library can't take ProjectIQ down."""
+    from . import live
+    try:
+        return live.ask("analyse")
+    except RuntimeError:
+        return None
+
+
+def analyse_live_here() -> dict | None:
+    """Query a running Resolve via its scripting API (runs in the helper process)."""
     try:
         # Resolve's own DaVinciResolveScript.py uses the "imp" module, which Python 3.12+ no longer has, so the
         # scripting library is loaded directly (live.connect) on every Python version
@@ -198,6 +225,7 @@ def analyse_live() -> dict | None:
         out["missing_media"] = list(dict.fromkeys(out["missing_media"]))
         out["codecs"], out["resolutions"] = dict(codecs), dict(res)
         out["video_files"] = len(set(out["media_files"]))
+        out["pool_files"] = _pool_files(proj)
         return out
     except Exception:
         return None

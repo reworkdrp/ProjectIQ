@@ -140,17 +140,28 @@ def _take_resolve_sent(newer_than: float = 0.0) -> dict | None:
     return data if isinstance(data, dict) and data.get("file") else None
 
 
-def analyse_resolve_live(progress: Progress | None = None, cancel: threading.Event | None = None,
-                         wait: float = RESOLVE_WAIT) -> tuple[int, int, dict]:
+def resolve_project_data(progress: Progress | None = None, cancel: threading.Event | None = None,
+                         wait: float = RESOLVE_WAIT, need_drp: bool = False) -> dict:
     """The project open in Resolve. Resolve Studio with external scripting: read directly. Otherwise (the free
     DaVinci Resolve, or scripting set to None): the user runs Workspace › Scripts › Send to ProjectIQ inside
-    Resolve, which works in every edition, and ProjectIQ picks the project up from there."""
+    Resolve, which works in every edition, and ProjectIQ picks the project up from there. With need_drp the result
+    also has "drp": the project exported as a file (Pack & share)."""
     from ..integrations.resolve import analyze_drp
     p = progress or (lambda *_: None)
     p(10, "Connecting to DaVinci Resolve")
     data = _take_resolve_sent(time.time() - 600)          # sent from Resolve in the last 10 minutes
+    if data and need_drp and not data.get("drp"):
+        data = None                                        # sent with an older script: ask again
     if not data:
         data = analyze_drp.analyse_live()
+        if data and need_drp:
+            from ..integrations.resolve import live
+            try:
+                folder = resolve_sent_file().parent
+                folder.mkdir(parents=True, exist_ok=True)
+                data["drp"] = live.ask("export", {"folder": str(folder)})
+            except RuntimeError as exc:
+                raise RunError(str(exc)) from exc
     if not data:
         from .helpers import install_resolve
         try:
@@ -172,6 +183,16 @@ def analyse_resolve_live(progress: Progress | None = None, cancel: threading.Eve
                        "Send to ProjectIQ — it works in the free DaVinci Resolve and in Studio. (If it isn't in "
                        "that menu, restart Resolve once.) You can also export the project as .drp (File › Export "
                        "Project) and analyse that file.")
+    return data
+
+
+def analyse_resolve_live(progress: Progress | None = None, cancel: threading.Event | None = None,
+                         wait: float = RESOLVE_WAIT) -> tuple[int, int, dict]:
+    """Analyse the project open in Resolve (see resolve_project_data)."""
+    p = progress or (lambda *_: None)
+    data = resolve_project_data(progress, cancel, wait)
+    data.pop("pool_files", None)                           # only Pack & share needs these
+    data.pop("drp", None)
     hw, hw_id = hardware()
     findings, bottleneck, summary = rules_video.analyse_resolve(data, hw)
     report = build_report("resolve", f"resolve://{data['file']}", data, findings, hw, bottleneck, summary,

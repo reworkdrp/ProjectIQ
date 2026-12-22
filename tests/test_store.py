@@ -67,7 +67,7 @@ def test_new_install_is_free_and_trial_is_opt_in_once(fresh_db):
     assert lic.plan == "free" and not lic.has("ai_analysis") and lic.has("analysis")
     assert lic.can_start_trial() and lic.trial_days_left() == 0
     assert lic.start_trial()
-    assert lic.plan == "trial" and lic.trial_days_left() == 7 and lic.has("assistant")
+    assert lic.plan == "trial" and lic.trial_days_left() == 7 and lic.has("ai_analysis")
     assert not lic.start_trial()                       # once only
     fresh_db.set_setting("trial_started", time.time() - 8 * 86400)
     assert lic.plan == "free" and not lic.can_start_trial()
@@ -282,16 +282,15 @@ def _report(fresh_db):
 
 def test_free_plan_blocks_every_pro_action(app, fresh_db, free_plan, monkeypatch):
     from projectiq.core import ai, optimizer
-    real = {n: getattr(ai, n) for n in ("deep_analysis", "scene_critique", "assistant_reply")}
+    real = {n: getattr(ai, n) for n in ("deep_analysis", "scene_critique")}
     real_batch = optimizer.batch_optimise
     calls = []
-    for name in ("deep_analysis", "scene_critique", "scene_compare", "assistant_reply"):
+    for name in ("deep_analysis", "scene_critique", "scene_compare"):
         monkeypatch.setattr(ai, name, lambda *a, n=name, **k: calls.append(n))
     monkeypatch.setattr("projectiq.ui.pages.fix.optimise", lambda *a, **k: calls.append("optimise"))
     monkeypatch.setattr(optimizer, "batch_optimise", lambda *a, **k: calls.append("batch"))
     rid, rep = _report(fresh_db)
     from projectiq.ui.pages.ai_analysis import AIAnalysisPage
-    from projectiq.ui.pages.assistant import AssistantPage
     from projectiq.ui.pages.enhance import EnhancePage
     from projectiq.ui.pages.fix import FixPage
 
@@ -301,17 +300,12 @@ def test_free_plan_blocks_every_pro_action(app, fresh_db, free_plan, monkeypatch
     p.run_ai()
     assert len(free_plan) == 1 and free_plan[-1].windowTitle() == "ProjectIQ Pro"
 
-    a = AssistantPage()
-    a.on_show()
-    a._ask("why is my render slow?")
-    assert len(free_plan) == 2
-
     d = EnhancePage("doctor")
     d.load(rid)
     d.ai_from_card()
     d.compare_with({"stats": {}})
     d.ask_ai({"stats": {}, "visual": []})
-    assert len(free_plan) == 5
+    assert len(free_plan) == 4
 
     o = FixPage("optimizer")
     o.load(rid)
@@ -327,8 +321,7 @@ def test_free_plan_blocks_every_pro_action(app, fresh_db, free_plan, monkeypatch
         optimizer.optimise(1, rid, rep, [{"kind": "make_proxies"}])
     with pytest.raises(licensing.ProRequired):
         real_batch([])
-    for fn, args in ((real["deep_analysis"], (rep, {})), (real["scene_critique"], (rep, {}, None)),
-                     (real["assistant_reply"], ([{"role": "user", "content": "hi"}], None))):
+    for fn, args in ((real["deep_analysis"], (rep, {})), (real["scene_critique"], (rep, {}, None))):
         with pytest.raises(licensing.ProRequired):
             fn(*args)
 

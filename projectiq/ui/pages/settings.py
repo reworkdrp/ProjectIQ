@@ -676,7 +676,7 @@ class SettingsPage(QWidget):
                     self.show_section("ai")
             c.lay.addLayout(hbox(button("Download and set up", "Primary", "download", on_click=setup), None,
                                  spacing=8))
-        c.lay.addWidget(label("Free: performance advice and palette mood. Pro: Assistant, Colour Assistant, AI "
+        c.lay.addWidget(label("Free: performance advice and palette mood. Pro: Colour Assistant, AI "
                               "Analysis, Scene Doctor, AI Enhance and expression fixes.", "Faint", wrap=True))
         self.body.addWidget(c)
 
@@ -739,7 +739,7 @@ class SettingsPage(QWidget):
         c2.lay.addLayout(g)
         c2.lay.addWidget(label("Free is permanent and genuinely useful: analyse and inspect projects, watch live "
                                "performance, enhance scenes, keep presets and versions, queue renders and pack "
-                               "projects without paying. Pro adds AI Analysis, Smart Optimizer and the AI Assistant, "
+                               "projects without paying. Pro adds AI Analysis, Smart Optimizer and the Colour Assistant, "
                                "and makes every tool stronger. Changes always go into a copy; originals are never "
                                "overwritten.", "Faint", wrap=True))
         self.body.addWidget(c2)
@@ -844,13 +844,11 @@ FREE_VS_PRO = [
     ("Enhance", "Looks or 2 enhancements", "AI Enhance, any mix, variations"),
     ("Colour looks", "10 looks, previews & LUT export", "AI-designed looks written into project copies"),
     ("Presets & Nodes (Blender paste, Fusion, AE expressions)", "Yes", "Yes"),
-    ("Render queue (all four apps)", "Up to 3 waiting", "Unlimited, scheduled, auto shut-down"),
     ("Auto version backups", "Last 10 per project", "Unlimited + labels"),
     ("Pack & share", "Yes", "Yes"),
     ("Scene Doctor", "Measured check", "+ AI critique and before / after"),
     ("AI project analysis", "—", "Yes"),
     ("Smart Optimizer, proxies & batch optimising", "—", "Yes"),
-    ("AI Workflow Assistant (with image creation)", "—", "Yes"),
     ("AI expression fixes (After Effects)", "—", "Yes"),
 ]
 
@@ -869,9 +867,6 @@ PRO_GROUPS = [
                          "Batch-optimise many projects at once",
                          "Before-and-after renders to prove nothing changed",
                          "Always works on copies; never overwrites originals"], "optimizer"),
-    ("AI Workflow Assistant", ["Ask questions about your projects",
-                               "Troubleshooting for Blender, Resolve, After Effects and Unreal",
-                               "Create and edit images with /image"], "assistant"),
 ]
 
 

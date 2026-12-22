@@ -158,7 +158,6 @@ steps = [
     ("14_enhance_teaser", lambda: (win.go("enhance", False), win.pages["enhance"].load(first_blend))),
     ("15_settings_appearance", lambda: (win.go("settings", False), win.pages["settings"].show_section("appearance"))),
     ("16_ai_analysis", lambda: (win.go("ai_analysis", False), win.pages["ai_analysis"].load(first_blend))),
-    ("19_assistant", lambda: (win.go("assistant", False), win.pages["assistant"].on_show())),
     ("20_settings_account", lambda: (win.go("settings", False), win.pages["settings"].show_section("account"))),
     ("21_settings_ai", lambda: win.pages["settings"].show_section("ai")),
     ("22_activity", lambda: win.go("activity", False)),

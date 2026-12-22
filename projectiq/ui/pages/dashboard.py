@@ -65,8 +65,8 @@ class DashboardPage(QWidget):
         for title, sub, ic, color, fn in (
             ("Analyse a project", ".blend · .drp · .aep · .aepx", "analyse", C["accent"], self._analyse),
             ("Optimise", "Create a faster copy safely", "fix", C["good"], lambda: state.navigate.emit("fix")),
-            ("Render Boost", "Animations in about half the time", "bolt", C["warning"],
-             lambda: state.navigate.emit("boost")),
+            ("Free up space", "Clear the caches your apps leave", "disk", C["warning"],
+             lambda: state.navigate.emit("space")),
             ("Organise assets", "Index folders in place", "library", C["info"], lambda: state.navigate.emit("library")),
         ):
             c = ClickCard(padding=16, spacing=10)

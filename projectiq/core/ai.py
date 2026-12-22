@@ -66,15 +66,6 @@ DEEP_ANALYSIS = (
     "and are worth keeping.\n## What ProjectIQ can do for you\nWhich of these issues the Fix or Smart Optimizer "
     "workspaces can apply automatically to a safe copy.\nNever invent numbers that are not in the report; say "
     "'estimate' when you use estimates. Refer to settings by their exact names in the user's application version.")
-ASSISTANT = (
-    "You are the ProjectIQ Workflow Assistant: a friendly, expert technical director for Blender, DaVinci Resolve and "
-    "After Effects. Help with troubleshooting, workflow recommendations, performance and quality. When project "
-    "context is attached, ground your answer in it and cite the relevant findings. Give exact UI paths and settings. "
-    "If something depends on information you don't have, say what to check — or ask one short clarifying question "
-    "when the answer would genuinely differ. Be honest when something isn't possible. Where it helps, point to "
-    "ProjectIQ itself: Analyse (full inspection), Fix / Smart Optimizer (changes applied to a safe copy, look-checked), "
-    "Scene Doctor (render check), Library and Activity. Use concise Markdown: short paragraphs, numbered steps for "
-    "procedures, and the user's hardware when performance is involved.")
 GROUNDING = (" Ground rules: only state facts that are in the data you were given, and never claim something is "
              "missing just because a field is absent or empty. For Blender, 'camera_status' is the authority on "
              "cameras — if it says a camera exists, it exists. Only talk about the application named in 'app'.")
@@ -298,7 +289,7 @@ class RelayProvider(Provider):
         for img in images or []:
             mime, data = _image_b64(img)
             imgs.append({"media_type": mime, "data": data})
-        body = {"feature": getattr(_feature, "name", "") or "assistant", "system": system,
+        body = {"feature": getattr(_feature, "name", "") or "ai_analysis", "system": system,
                 "messages": [{"role": m["role"], "content": m["content"]} for m in messages],
                 "images": imgs, "max_tokens": max_tokens, **self._auth()}
         try:
@@ -559,185 +550,6 @@ def scene_compare(before: dict, after: dict, before_img: str, after_img: str) ->
                            max_tokens=1600)
 
 
-def assistant_reply(history: list[dict], context: dict | None, images: list[str] | None = None) -> str:
-    """history: alternating user/assistant messages ending with a user message. `images` (files the user attached
-    to this message) are sent with the last message so the model can see them."""
-    _need("assistant")
-    msgs = [dict(m) for m in history[-16:] if m.get("content")]
-    while msgs and msgs[0]["role"] != "user":       # conversations must start with the user
-        msgs.pop(0)
-    if not msgs or msgs[-1]["role"] != "user":
-        raise AIError("Type a question first.")
-    context = {**(workspace_context()), **(context or {})}
-    msgs[-1]["content"] = ("Context (JSON):\n" + fit(context, MAX_JSON // 2) + "\n\nQuestion:\n"
-                           + msgs[-1]["content"])
-    imgs = [i for i in (images or []) if i and Path(i).exists()][:3] or None
-    return provider().chat(ASSISTANT, [{"role": m["role"], "content": m["content"]} for m in msgs], images=imgs,
-                           max_tokens=1800)
-
-
-def workspace_context() -> dict:
-    """What the Assistant always knows: this PC's hardware and the user's analysed projects (names only)."""
-    db = get_db()
-    out: dict = {}
-    try:
-        row = db.one("SELECT data FROM hardware_profiles ORDER BY created_at DESC LIMIT 1")
-        if row:
-            hw = json.loads(row["data"])
-            out["hardware"] = {k: hw.get(k) for k in ("cpu", "cpu_cores", "cpu_threads", "ram_gb", "gpus", "os")}
-    except Exception:
-        pass
-    try:
-        out["analysed_projects"] = [{"name": r["name"], "app": r["app"], "health": r["last_health"]}
-                                    for r in db.recent_projects(12)]
-    except Exception:
-        pass
-    return out
-
-
-# ------------------------------------------------------------------ images (Assistant)
-IMAGE_MODEL = "gpt-image-2"
-IMAGE_FALLBACK_MODEL = "chatgpt-image-latest"
-IMAGE_SIZES = {"Square": "1024x1024", "Landscape": "1536x1024", "Portrait": "1024x1536"}
-_IMAGE_WORDS = ("image", "picture", "photo", "texture", "hdri", "concept", "logo", "illustration", "poster",
-                "thumbnail", "wallpaper", "render of", "artwork", "icon", "background", "mockup", "sketch", "drawing")
-
-
-def wants_image(text: str) -> bool:
-    """True when a message asks to create or edit an image ('/image …', 'generate an image of …', 'make a texture…')."""
-    t = (text or "").strip().lower()
-    if t.startswith("/image") or t.startswith("/img"):
-        return True
-    import re
-    return bool(re.match(r"^(please\s+)?(can you\s+)?(generate|create|make|draw|paint|design|render|produce|edit|"
-                         r"change|turn)\b", t)) and any(w in t for w in _IMAGE_WORDS)
-
-
-def clean_image_prompt(text: str) -> str:
-    t = (text or "").strip()
-    for p in ("/image", "/img"):
-        if t.lower().startswith(p):
-            t = t[len(p):].strip()
-    return t
-
-
-def image_key() -> str:
-    from .credentials import get_secret
-    return get_secret(get_db(), PROVIDERS["openai"]["key_setting"])
-
-
-def _multipart(fields: dict, files: list[tuple[str, str]]) -> tuple[bytes, str]:
-    import mimetypes as _m
-    import uuid as _u
-    boundary = "----ProjectIQ" + _u.uuid4().hex
-    out = bytearray()
-    for k, v in fields.items():
-        out += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
-    for name, path in files:
-        mime = _m.guess_type(path)[0] or "image/png"
-        data = Path(path).read_bytes()
-        if mime not in ("image/png", "image/jpeg", "image/webp"):
-            from PIL import Image
-            import io
-            buf = io.BytesIO()
-            Image.open(path).convert("RGBA").save(buf, "PNG")
-            data, mime = buf.getvalue(), "image/png"
-        out += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{Path(path).name}\""
-                f"\r\nContent-Type: {mime}\r\n\r\n").encode() + data + b"\r\n"
-    out += f"--{boundary}--\r\n".encode()
-    return bytes(out), f"multipart/form-data; boundary={boundary}"
-
-
-def _image_request(url: str, key: str, body: dict | None = None, files: list | None = None, timeout: int = 240) -> dict:
-    import time as _t
-    for attempt in range(3):
-        try:
-            if files:
-                data, ctype = _multipart({k: str(v) for k, v in body.items()}, files)
-                req = urllib.request.Request(url, data=data, method="POST",
-                                             headers={"authorization": f"Bearer {key}", "content-type": ctype})
-                try:
-                    with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as resp:
-                        return json.loads(resp.read())
-                except urllib.error.HTTPError as e:
-                    detail = e.read().decode(errors="ignore")
-                    if e.code in RETRY_CODES:
-                        raise _Retryable(f"The image service is busy ({e.code}). Try again shortly.") from e
-                    if e.code in (401, 403):
-                        raise AIError("OpenAI rejected the API key. Check it in Settings › AI.") from e
-                    raise AIError(f"The image service returned an error ({e.code}): {detail[:300]}") from e
-                except TimeoutError as e:
-                    raise _Retryable("The image service took too long. Try again.") from e
-            return _post_once(url, {"authorization": f"Bearer {key}"}, body, timeout)
-        except _Retryable as e:
-            if attempt == 2:
-                raise AIError(str(e)) from e
-            _t.sleep(2.0 * (attempt + 1) ** 2)
-    raise AIError("The image service didn't answer.")
-
-
-def generate_image(prompt: str, size: str = "1024x1024", reference: str | None = None,
-                   quality: str = "auto") -> dict:
-    """Create an image (or edit `reference`) with OpenAI's image model. Returns {"path", "prompt", "model"}.
-    Image creation needs an OpenAI key even when Claude answers the chat (Claude doesn't create images)."""
-    _need("assistant")
-    prompt = clean_image_prompt(prompt)
-    if not prompt:
-        raise AIError("Describe the image you want, e.g. “/image a seamless 4K moss texture”.")
-    key = image_key()
-    model = get_db().get_setting("ai.image_model") or IMAGE_MODEL
-    body = {"model": model, "prompt": prompt, "size": size, "quality": quality, "n": 1}
-    relay = RelayProvider()
-    if not key and relay.available():
-        from . import store
-        req = {"prompt": prompt, "size": size, "quality": quality, "model": model, **relay._auth()}
-        if reference:
-            mime, data = _image_b64(reference)
-            req["reference"] = {"media_type": mime, "data": data}
-        try:
-            res = store._call("/ai/image", body=req, timeout=240)
-        except store.StoreError as e:
-            raise AIError(str(e)) from e
-        return _save_image({"b64_json": res.get("b64"), "url": res.get("url"),
-                            "revised_prompt": res.get("prompt")}, prompt, model)
-    if not key:
-        raise AIError(not_connected_text())
-    try:
-        if reference:
-            j = _image_request("https://api.openai.com/v1/images/edits", key, body, files=[("image[]", reference)])
-        else:
-            j = _image_request("https://api.openai.com/v1/images/generations", key, body)
-    except AIError as e:
-        if "model" in str(e).lower() and model != IMAGE_FALLBACK_MODEL:
-            body["model"] = model = IMAGE_FALLBACK_MODEL
-            j = (_image_request("https://api.openai.com/v1/images/edits", key, body, files=[("image[]", reference)])
-                 if reference else _image_request("https://api.openai.com/v1/images/generations", key, body))
-        else:
-            raise
-    try:
-        item = j["data"][0]
-    except (KeyError, IndexError, TypeError):
-        raise AIError("The image service returned no image.")
-    return _save_image(item, prompt, model)
-
-
-def _save_image(item: dict, prompt: str, model: str) -> dict:
-    from .paths import data_dir
-    import re as _re
-    folder = data_dir() / "generated"
-    folder.mkdir(parents=True, exist_ok=True)
-    slug = _re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "image"
-    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}.png"
-    if item.get("b64_json"):
-        path.write_bytes(base64.b64decode(item["b64_json"]))
-    elif item.get("url"):
-        with urllib.request.urlopen(item["url"], timeout=120, context=_ctx()) as r:
-            path.write_bytes(r.read())
-    else:
-        raise AIError("The image service returned no image.")
-    return {"path": str(path), "prompt": item.get("revised_prompt") or prompt, "model": model}
-
-
 # ---------------------------------------------------------------- v1.6 Pro helpers
 PERF_ADVICE = """You are a technical director who tunes workstations for Blender, DaVinci Resolve and After Effects.
 You get a recorded session: peak and average CPU %, system RAM, GPU % and VRAM, the PC's totals and GPU name, and
@@ -764,11 +576,21 @@ give: complementary accent colours (hex), a grading direction for Resolve (wheel
 colours for Blender (key / fill / rim hex and rough Kelvin). Markdown, short, no preamble."""
 
 
+def _hardware() -> dict:
+    """This PC, as last measured by ProjectIQ."""
+    try:
+        row = get_db().one("SELECT data FROM hardware_profiles ORDER BY created_at DESC LIMIT 1")
+        hw = json.loads(row["data"]) if row else {}
+        return {k: hw.get(k) for k in ("cpu", "cpu_cores", "cpu_threads", "ram_gb", "gpus", "os")}
+    except Exception:                                      # noqa: BLE001
+        return {}
+
+
 def perf_advice(recording: dict) -> str:
     _need("perf_advice")
     payload = {"session": {k: recording.get(k) for k in ("name", "seconds", "peaks", "avg", "ram_total",
                                                          "vram_total", "gpu_name")},
-               "workspace": workspace_context()}
+               "hardware": _hardware()}
     return provider().chat(PERF_ADVICE, [{"role": "user", "content": "Session (JSON):\n" + fit(payload)}],
                            max_tokens=1400)
 

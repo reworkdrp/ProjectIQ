@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from projectiq.core import licensing, packshare, renderqueue as RQ, scene_enhance as SE, versions as V
+from projectiq.core import licensing, packshare, scene_enhance as SE, versions as V
 
 
 @pytest.fixture
@@ -36,32 +36,6 @@ def test_snapshot_restore_and_prune(tmp_path, monkeypatch, free):
     assert any(open(v["file"], "rb").read() == current for v in V.list_versions(str(proj)))
     with pytest.raises(licensing.ProRequired):
         V.set_label(vs[0]["file"], "final")
-
-
-def test_render_queue_free_limit_and_commands(tmp_path, free):
-    for j in RQ.jobs():
-        RQ.remove(j["id"])
-    f = tmp_path / "a.blend"
-    f.write_bytes(b"BLENDER")
-    ids = [RQ.add(str(f)) for _ in range(RQ.FREE_QUEUE)]
-    with pytest.raises(licensing.ProRequired):
-        RQ.add(str(f))
-    RQ.move(ids[2], -2)
-    assert [j["id"] for j in RQ.waiting()][0] == ids[2]
-    cmd = RQ.build_command("blender", {**RQ.get(ids[0]), "frame_start": 10, "frame_end": 20,
-                                       "output_dir": str(tmp_path / "out"), "format": "PNG"})
-    assert cmd.index("-o") < cmd.index("-a") and cmd.index("-s") < cmd.index("-a") and cmd[-1] == "-a"
-    assert "--disable-autoexec" in cmd and "-F" in cmd
-    single = RQ.build_command("blender", {**RQ.get(ids[0]), "mode": "frame", "frame": 7})
-    assert single[-2:] == ["-f", "7"]
-    p = RQ.Progress({"mode": "animation"})
-    p.feed("PIQ_RANGE 1 10 1")
-    p.feed("Fra:1 Mem:12M")
-    p.feed("Saved: '/tmp/a_0001.png'")
-    p.feed("Append frame 2")
-    assert (p.done, p.total, p.last_output) == (2, 10, "/tmp/a_0001.png")
-    for i in ids:
-        RQ.remove(i)
 
 
 def test_pack_aftereffects(tmp_path):

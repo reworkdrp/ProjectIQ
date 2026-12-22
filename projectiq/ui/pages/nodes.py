@@ -537,7 +537,7 @@ class NodesPage(QWidget):
 
     def describe(self, card):
         from ..paywall import require_pro
-        if not require_pro("assistant", self):
+        if not require_pro("ai_analysis", self):
             return
         from ...core import nodepreview
         from ..ai_ui import run_ai

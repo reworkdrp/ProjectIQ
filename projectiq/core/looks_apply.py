@@ -2,6 +2,7 @@
 
   Blender        <name> - <look>.blend next to the original (compositor grade, exact match to the preview)
   DaVinci Resolve a new timeline "<timeline> - <look>" in the open project with the look's LUT on every clip
+                 (Studio); in the free version the look goes into Resolve's LUT browser
   After Effects  <name> - <look>.aep with a "ProjectIQ look" adjustment layer (Lumetri Color) on the main comps,
                  plus the exact .cube LUT
   Unreal         a copy of the level "<Map>_<Look>" with an unbound post-process volume using the look's LUT
@@ -28,7 +29,7 @@ _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
 def _safe(name: str) -> str:
-    return re.sub(r"[^\w .-]+", " ", name or "Look", flags=re.UNICODE).strip() or "Look"
+    return " ".join(re.sub(r"[^\w .-]+", " ", name or "Look", flags=re.UNICODE).split()) or "Look"
 
 
 def output_folder(src: str) -> Path:
@@ -58,7 +59,7 @@ def blender_copies(src: str, chosen: list[dict], cancel=None) -> list[dict]:
         while out.exists():
             out = folder / f"{Path(src).stem} - {_safe(lk['name'])} {i}.blend"
             i += 1
-        plan.append({**lk, "output": str(out)})
+        plan.append({**lk, "curves": L.curve_points(lk), "output": str(out)})
     with tempfile.TemporaryDirectory(prefix="piq_look_") as td:
         pf = os.path.join(td, "plan.json")
         Path(pf).write_text(json.dumps({"looks": plan}), encoding="utf-8")
@@ -82,11 +83,41 @@ def blender_copies(src: str, chosen: list[dict], cancel=None) -> list[dict]:
 
 # ------------------------------------------------------------------ DaVinci Resolve
 def resolve_timelines(chosen: list[dict]) -> list[dict]:
+    """A graded timeline per look (Resolve Studio with external scripting). In the free DaVinci Resolve no program
+    can reach in from outside, so the looks go into Resolve's own LUT browser instead, ready to drop on clips."""
+    from ..integrations.resolve import live
+    try:
+        return live.ask("looks", {"chosen": chosen}, timeout=900)
+    except live.NotConnected:
+        return resolve_luts_only(chosen)
+
+
+def resolve_luts_only(chosen: list[dict]) -> list[dict]:
+    from .nodelib import resolve_lut_dir
+    folder = output_folder("resolve://")
+    out = []
+    for lk in chosen:
+        luts = export_luts(lk, str(folder))
+        where = "in the ProjectIQ Looks folder in your Documents: drag it onto a clip's node on the Color page"
+        try:
+            d = resolve_lut_dir() / "ProjectIQ"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / Path(luts["cube"]).name).write_bytes(Path(luts["cube"]).read_bytes())
+            where = ("on Resolve's Color page under LUTs › ProjectIQ (right-click the LUT list › Refresh). For the whole "
+                     "film: select all clips, right-click one › LUT › ProjectIQ")
+        except OSError:
+            pass
+        out.append({"look": lk["name"], "output": luts["cube"], "luts": luts, "note": f"The look is {where}."})
+    return out
+
+
+def resolve_timelines_here(chosen: list[dict]) -> list[dict]:
+    """Runs in the Resolve helper process (live.ask)."""
     from ..integrations.resolve import live
     from .nodelib import resolve_lut_dir
     r = live.connect(retry_after=0)
     if r is None:
-        raise RunError(live.why_not_connected())
+        raise live.NotConnected(live.why_not_connected())
     proj = r.GetProjectManager().GetCurrentProject()
     tl = proj.GetCurrentTimeline() if proj else None
     if tl is None:

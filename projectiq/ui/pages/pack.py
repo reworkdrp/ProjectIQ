@@ -12,8 +12,10 @@ from ...core import packshare
 from ...core.db import get_db
 from ..nav import switch
 from ..state import state
-from ..theme import C
-from ..widgets import Card, IconBadge, button, card_header, clear_layout, hbox, label, page_scaffold, run_bg, vbox
+from ..theme import APP_LABELS, C
+from ..widgets import Card, IconBadge, button, card_header, clear_layout, hbox, label, page_scaffold, run_bg
+
+OPEN_RESOLVE = "The project open in DaVinci Resolve"
 
 
 class PackPage(QWidget):
@@ -27,10 +29,17 @@ class PackPage(QWidget):
         v.addWidget(outer)
         self.worker = None
         c = Card(padding=20, spacing=12)
-        c.lay.addLayout(card_header("1. Choose the project", "Blender (.blend) or After Effects (.aep)"))
+        c.lay.addLayout(card_header("1. Choose the project", "Blender, After Effects, Unreal Engine or DaVinci "
+                                                             "Resolve"))
         self.src = QLineEdit()
-        self.src.setPlaceholderText("Drop a project here or choose one…")
+        self.src.setPlaceholderText("Drop a .blend, .aep, .uproject or .drp here, or choose one…")
         c.lay.addLayout(hbox(self.src, button("Choose…", None, "file", on_click=self._pick), spacing=8))
+        row = hbox(label("Use the project open in", "Faint"), spacing=6)
+        for app in ("blender", "resolve", "aftereffects", "unreal"):
+            row.addWidget(button(APP_LABELS[app].replace("DaVinci ", ""), "Ghost", app,
+                                 on_click=lambda _=False, a=app: self.use_open(a)))
+        row.addStretch(1)
+        c.lay.addLayout(row)
         c.lay.addLayout(card_header("2. Where to put the pack"))
         self.dest = QLineEdit(str(Path.home() / "Documents" / "ProjectIQ Packs"))
         c.lay.addLayout(hbox(self.dest, button("Choose…", None, "folder", on_click=self._pick_dest), spacing=8))
@@ -50,8 +59,9 @@ class PackPage(QWidget):
                                            "another PC relink one item and After Effects finds the rest."),
                           ("unreal", "Unreal Engine: the project without its regenerable folders (DerivedDataCache, "
                                      "Intermediate, Saved, .vs) — opens on any PC with the same engine version."),
-                          ("resolve", "DaVinci Resolve: use File › Export Project Archive (.dra) in Resolve — it "
-                                      "already packs projects with their media.")):
+                          ("resolve", "DaVinci Resolve: the project as a .drp and every clip in its Media Pool — video, "
+                                      "audio, images and sequences — in a Media folder. Works in the free version "
+                                      "and in Studio.")):
             info.lay.addLayout(hbox(IconBadge(app, C["accent"], 28, 14), label(line, "Muted", wrap=True), spacing=10))
         body.addWidget(info)
         self.result = Card(padding=18, spacing=8)
@@ -67,16 +77,29 @@ class PackPage(QWidget):
     def dropEvent(self, e):
         for u in e.mimeData().urls():
             f = u.toLocalFile()
-            if Path(f).suffix.lower() in (".blend", ".aep", ".aepx", ".uproject"):
+            if Path(f).suffix.lower() in packshare.APPS:
                 self.src.setText(f)
                 return
 
     def set_path(self, path: str):
-        self.src.setText(path)
+        self.src.setText(OPEN_RESOLVE if path == "resolve://" else path)
+
+    def use_open(self, app: str):
+        """The project open right now in one of the apps."""
+        if app == "resolve":
+            self.set_path("resolve://")
+            return
+        from ...core import activity
+        its = [i for i in activity.scan_open_projects(tracking=False)["items"] if i["app"] == app and i.get("path")]
+        if its:
+            self.set_path(its[0]["path"])
+        else:
+            QMessageBox.information(self, "Pack & share", f"No saved project is open in {APP_LABELS[app]}. Open and "
+                                    "save it first, or choose the project file.")
 
     def _pick(self):
         f, _ = QFileDialog.getOpenFileName(self, "Choose a project", get_db().get_setting("last_dir", str(Path.home())),
-                                           "Projects (*.blend *.aep *.aepx *.uproject)")
+                                           "Projects (*.blend *.aep *.aepx *.uproject *.drp)")
         if f:
             self.src.setText(f)
 
@@ -87,24 +110,21 @@ class PackPage(QWidget):
 
     def pack(self):
         src, dest = self.src.text().strip(), self.dest.text().strip()
-        if not src or not os.path.isfile(src):
+        src = "resolve://" if src == OPEN_RESOLVE else src
+        if src != "resolve://" and not os.path.isfile(src):
             QMessageBox.information(self, "Pack & share", "Choose a project file first.")
             return
+        if src != "resolve://" and Path(src).suffix.lower() not in packshare.APPS:
+            QMessageBox.information(self, "Pack & share", "ProjectIQ packs .blend, .aep, .uproject and .drp projects.")
+            return
         os.makedirs(dest, exist_ok=True)
-        ext = Path(src).suffix.lower()
         if self.worker is not None:
             return
         self.go.setEnabled(False)
         self.busy.setText("Collecting files…")
 
         def job(progress=None, cancel=None):
-            if ext == ".blend":
-                return packshare.pack_blender(src, dest, self.zip.isChecked(), cancel)
-            if ext == ".uproject":
-                return packshare.pack_unreal(src, dest, self.zip.isChecked(), cancel)
-            from ...integrations.aftereffects import analyze_aep
-            d = analyze_aep.analyse(src)
-            return packshare.pack_aftereffects(src, d.get("footage") or [], dest, self.zip.isChecked())
+            return packshare.pack(src, dest, self.zip.isChecked(), cancel, progress)
 
         def done(res):
             self.worker = None
@@ -117,7 +137,7 @@ class PackPage(QWidget):
             self.go.setEnabled(True)
             self.busy.setText("")
             QMessageBox.warning(self, "Pack & share", msg)
-        self.worker = run_bg(job, done, fail)
+        self.worker = run_bg(job, done, fail, lambda _v, m="": m and self.busy.setText(m))
 
     def _show(self, res: dict):
         clear_layout(self.result.lay)

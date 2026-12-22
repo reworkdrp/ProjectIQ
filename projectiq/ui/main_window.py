@@ -42,32 +42,29 @@ class MainWindow(QMainWindow):
         from .pages.analyse import AnalysePage
         from .pages.fix import FixPage
         from .pages.enhance import EnhancePage
-        from .pages.boost import BoostPage
         from .pages.spacesaver import SpaceSaverPage
         from .pages.library import LibraryPage
         from .pages.insights import InsightsPage
         from .pages.settings import SettingsPage
         from .pages.ai_analysis import AIAnalysisPage
-        from .pages.assistant import AssistantPage
         from .pages.activity import ActivityPage
         from .pages.nodes import NodesPage
         from .pages.colour import ColourPage
         from .pages.command_centre import CommandCentrePage
         from .pages.pack import PackPage
         from .pages.palettes import PalettesPage
-        from .pages.renders import RenderQueuePage
         from .pages.versions import VersionsPage
         self.pages = {
             # free tabs
             "dashboard": CommandCentrePage(), "insights": InsightsPage(),
             "analyse": AnalysePage(),
             "activity": ActivityPage(),
-            "fix": FixPage(), "renders": RenderQueuePage(), "pack": PackPage(),
-            "boost": BoostPage(), "palettes": PalettesPage(), "space": SpaceSaverPage(),
+            "fix": FixPage(), "pack": PackPage(),
+            "palettes": PalettesPage(), "space": SpaceSaverPage(),
             "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
             # Pro tabs
             "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
-            "assistant": AssistantPage(), "colour": ColourPage(),
+            "colour": ColourPage(),
             "settings": SettingsPage(),
         }
         for p in self.pages.values():
@@ -413,9 +410,8 @@ class MainWindow(QMainWindow):
     def radial_action(self, app: str, key: str):
         """A pick from the radial toolbar while working in Blender / Resolve / After Effects."""
         from ..core import versions
-        from .paywall import require_pro
         from .widgets import run_bg
-        needs_file = key in ("boost", "nodes", "render", "backup", "pack") or (key == "analyse" and app == "blender")
+        needs_file = key in ("nodes", "backup") or (key == "pack" and app != "resolve") or (key == "analyse" and app == "blender")
         path = self._open_project_path(app) if needs_file else None
         if needs_file and not path:
             state.notify.emit("ProjectIQ", "Save the project first — ProjectIQ works on the saved file.")
@@ -434,34 +430,25 @@ class MainWindow(QMainWindow):
             else:
                 self.go("analyse")
                 state.analyse_live.emit(app)
-        elif key in ("media", "expressions", "rq"):
+        elif key in ("media", "expressions"):
             self.go("analyse")
             state.analyse_live.emit(app)
-        elif key == "boost":
-            self.go("boost")
-            self.pages["boost"].set_path(path)
         elif key == "nodes":
             self.go("nodes")
             self.pages["nodes"].save_from_blend(path)
         elif key == "fusion":
             self.go("nodes")
             self.pages["nodes"].paste_fusion()
-        elif key == "render":
-            self.go("renders")
-            self.pages["renders"].add_path(path)
         elif key == "pack":
             self.go("pack")
-            self.pages["pack"].set_path(path)
+            self.pages["pack"].set_path(path or "resolve://")
         elif key == "colour":
             self.go("colour")
-            self.pages["colour"]._from_resolve()
+            self.pages["colour"]._use_open(app)
         elif key == "monitor":
             self.go("dashboard")
         elif key == "doctor":
             self.go("doctor")
-        elif key == "ask":
-            if require_pro("radial_ai", self):
-                self.go("assistant")
 
     def current_key(self) -> str:
         cur = self.stack.currentWidget()

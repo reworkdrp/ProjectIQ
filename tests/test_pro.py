@@ -252,17 +252,6 @@ def test_ai_retries_temporary_errors(monkeypatch):
         ai._post("u", {}, {}, retries=1)
 
 
-def test_image_intent_detection():
-    from projectiq.core import ai
-    for t in ("/image a mossy rock texture", "Generate an image of a neon city", "make a seamless wood texture",
-              "Create a poster for my short film", "please draw a concept sketch of a robot", "/img sunset hdri"):
-        assert ai.wants_image(t), t
-    for t in ("why is my render slow?", "generate proxies for my timeline", "how do I make textures load faster?",
-              "create a new timeline in Resolve"):
-        assert not ai.wants_image(t), t
-    assert ai.clean_image_prompt("/image  a red cube") == "a red cube"
-
-
 def test_scene_doctor_reads_render_on_this_computer(fresh_db, tmp_path, local_ai):
     out = ai.scene_critique(_report(), {"stats": {"mean": 0.4}}, _png(tmp_path))
     assert out.startswith("## Summary")
@@ -290,30 +279,3 @@ def test_local_ai_errors_and_setup_message(fresh_db, monkeypatch):
     assert not cloud.available()
     with pytest.raises(ai.AIError):
         cloud.chat("s", [])
-
-
-def test_assistant_history_context_and_hardware(fresh_db, local_ai):
-    from test_core import HW_SMALL
-    fresh_db.save_hardware(HW_SMALL)
-    fresh_db.upsert_project("C:/p/hero.blend", "blender")
-    hist = [{"role": "assistant", "content": "stray"}, {"role": "user", "content": "Why slow?"}]
-    ai.assistant_reply(hist, {"app": "blender"})
-    msgs = local_ai[-1]["messages"]
-    assert msgs[0]["role"] == "user" and len(msgs) == 1                  # leading assistant turn dropped
-    first = msgs[0]["content"]
-    assert "Context (JSON)" in first and first.endswith("Why slow?") and "hero" in first and "ram_gb" in first
-    assert len(first) < ai.MAX_JSON + 500                                 # fits the local model's reading window
-    with pytest.raises(ai.AIError):
-        ai.assistant_reply([{"role": "assistant", "content": "x"}], None)
-
-
-def test_assistant_sees_attached_images(fresh_db, local_ai, tmp_path):
-    from PIL import Image
-    imgs = []
-    for i in range(5):
-        p = tmp_path / f"r{i}.png"
-        Image.new("RGB", (8, 8), (200, 10, 10)).save(p)
-        imgs.append(str(p))
-    ai.assistant_reply([{"role": "user", "content": "what colour is this?"}], None, imgs)
-    assert local_ai[-1]["images"] == imgs[:3]                            # at most three per question
-

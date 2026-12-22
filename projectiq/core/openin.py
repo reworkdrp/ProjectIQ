@@ -70,21 +70,21 @@ def open_project(path: str) -> str:
         _launch([exe, path])
         return f"Opening {Path(path).name} in the Unreal Editor"
     from ..integrations.resolve import live
-    r = live.connect(retry_after=0)
-    if r is None:
+    try:
+        problem = live.ask("open", {"path": str(path)})
+    except live.NotConnected:
         if (detect_apps().get("resolve") or {}).get("path"):
             _launch([_exe("resolve")])
             return "Starting DaVinci Resolve — open the project from its Project Manager"
         _exe("resolve")
-    pm = r.GetProjectManager()
+        raise RunError(live.why_not_connected())
     if str(path).startswith("resolve://"):
         name = str(path)[len("resolve://"):]
-        if not pm.LoadProject(name):
+        if problem:
             raise RunError(f"Resolve couldn't open the project “{name}”.")
         return f"Opened {name} in DaVinci Resolve"
-    if not pm.ImportProject(path):
+    if problem:
         raise RunError("Resolve couldn't import that .drp (a project with that name may already exist).")
-    pm.LoadProject(Path(path).stem)
     return f"Imported and opened {Path(path).stem} in DaVinci Resolve"
 
 
@@ -214,22 +214,20 @@ def send_to_app(item: dict) -> str:
         from PySide6.QtWidgets import QApplication
         from ..integrations.resolve import live
         QApplication.clipboard().setText(nodelib.fusion_text(item["id"]))
-        r = live.connect(retry_after=0)
-        if r is None:
+        try:
+            live.ask("page", {"page": "fusion"})
+        except RuntimeError as exc:
             raise RunError("Nodes copied — press Ctrl+V in Fusion's Node Editor. (ProjectIQ couldn't switch Resolve "
-                           "to the Fusion page for you: " + live.why_not_connected() + ")")
-        r.OpenPage("fusion")
+                           "to the Fusion page for you: " + live.why_not_connected() + ")") from exc
         return "Resolve is on the Fusion page — click the Node Editor and press Ctrl+V"
     if kind == "lut":
         dst = nodelib.install(item["id"])
         from ..integrations.resolve import live
-        r = live.connect(retry_after=0)
-        if r is not None:
-            proj = r.GetProjectManager().GetCurrentProject()
-            if proj is not None:
-                proj.RefreshLUTList()
-            r.OpenPage("color")
+        try:
+            live.ask("page", {"page": "color", "refresh_luts": True})
             return f"LUT added — Resolve's Color page › LUTs › ProjectIQ › {Path(dst).stem}"
+        except RuntimeError:
+            pass
         return ("LUT added to Resolve's LUT folder. In Resolve: Project Settings › Color Management › Lookup Tables › "
                 "Update Lists, then find it under LUTs › ProjectIQ on the Color page.")
     if kind == "ffx":

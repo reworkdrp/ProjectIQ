@@ -40,8 +40,11 @@ def test_radial_actions_route_to_pages(app, tmp_path, monkeypatch):
     monkeypatch.setattr(AnalysePage, "start_ae_live", lambda self: None)
     got = []
     state.analyse_live.connect(got.append)
-    w.radial_action("blender", "boost")
-    assert w.current_key() == "boost" and w.pages["boost"].path == str(blend)
+    used = []
+    monkeypatch.setattr(w.pages["colour"], "_use_open", used.append)
+    for app_ in ("blender", "resolve", "aftereffects", "unreal"):
+        w.radial_action(app_, "colour")
+    assert w.current_key() == "colour" and used == ["blender", "resolve", "aftereffects", "unreal"]
     w.radial_action("blender", "monitor")
     assert w.current_key() == "dashboard"     # Live is part of the Command Centre
     w.radial_action("aftereffects", "expressions")

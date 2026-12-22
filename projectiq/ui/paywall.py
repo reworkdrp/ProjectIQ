@@ -27,9 +27,8 @@ FEATURES = [
     ("analyse", "AI Analysis & Scene Doctor", "Deep AI analysis of any project and an AI critique of your renders"),
     ("bolt", "Smart Optimizer", "Every fix at once with values picked for you, proxies, batch optimising and "
                                 "before / after renders"),
-    ("sparkle", "AI Assistant & AI Enhance", "Ask anything, create images, and let the AI light and grade your "
-                                             "Blender scenes"),
-    ("render", "Unlimited render queue", "Every app, scheduled starts and sleep / shut-down when done"),
+    ("sparkle", "AI Enhance", "Let the AI light and grade your Blender scenes"),
+    ("disk", "Automatic Space Saver", "Weekly cache cleanup and a warning before a drive fills up"),
 ]
 
 
@@ -185,7 +184,7 @@ class PaywallDialog(QDialog):
         self.done_title = label("Welcome to ProjectIQ Pro", "H1")
         self.done_title.setAlignment(Qt.AlignCenter)
         v.addWidget(self.done_title)
-        self.done_sub = label("AI Analysis, Smart Optimizer and the AI Assistant are unlocked.", "Muted", wrap=True)
+        self.done_sub = label("AI Analysis, Smart Optimizer and the Colour Assistant are unlocked.", "Muted", wrap=True)
         self.done_sub.setAlignment(Qt.AlignCenter)
         v.addWidget(self.done_sub)
         v.addLayout(hbox(None, button("Start using Pro", "Primary", "sparkle", on_click=self.accept), None))
@@ -242,7 +241,7 @@ class PaywallDialog(QDialog):
             self._poll_busy = False
             if paid:
                 self._unlocked("Welcome to ProjectIQ Pro", "Payment confirmed. AI Analysis, Smart Optimizer and "
-                                                           "the AI Assistant are unlocked.")
+                                                           "the Colour Assistant are unlocked.")
             elif manual:
                 self.wait_msg.setText("Not confirmed yet — payments usually take a few seconds after you finish.")
 

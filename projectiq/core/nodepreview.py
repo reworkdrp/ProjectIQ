@@ -365,7 +365,7 @@ def describe(item: dict) -> str:
     """Pro: the AI looks at the item's real output (the preview) and its contents and says what it does, in one or
     two sentences. Saved on the item."""
     from . import ai
-    ai._need("assistant")
+    ai._need("ai_analysis")
     text = ""
     if item["kind"] in ("expression", "fusion", "ue_nodes"):
         text = Path(item["file"]).read_text(encoding="utf-8", errors="replace")[:6000]

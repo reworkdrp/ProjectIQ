@@ -149,6 +149,89 @@ def _self_command() -> list[str]:
     return [sys.executable, str(Path(__file__).resolve().parents[3] / "main.py")]
 
 
+class NotConnected(RuntimeError):
+    """Resolve isn't open, or doesn't let other programs in (the free version)."""
+
+
+def _op_looks(chosen):
+    from ...core.looks_apply import resolve_timelines_here
+    return resolve_timelines_here(chosen)
+
+
+def _op_analyse():
+    from .analyze_drp import analyse_live_here
+    return analyse_live_here()
+
+
+def _op_export(folder):
+    """The open project as a .drp file in `folder` (with its stills and LUTs)."""
+    pm = connect(retry_after=0).GetProjectManager()
+    name = pm.GetCurrentProject().GetName()
+    pm.SaveProject()
+    out = os.path.join(folder, "resolve-project.drp")
+    if not pm.ExportProject(name, out, True) or not os.path.exists(out):
+        raise RuntimeError("Resolve couldn't export the project.")
+    return out
+
+
+def _op_open(path):
+    """'' when done, or what went wrong."""
+    pm = connect(retry_after=0).GetProjectManager()
+    if str(path).startswith("resolve://"):
+        return "" if pm.LoadProject(path[len("resolve://"):]) else "load"
+    if not pm.ImportProject(path):
+        return "import"
+    pm.LoadProject(os.path.splitext(os.path.basename(path))[0])
+    return ""
+
+
+def _op_page(page, refresh_luts=False):
+    r = connect(retry_after=0)
+    proj = r.GetProjectManager().GetCurrentProject()
+    if refresh_luts and proj is not None:
+        proj.RefreshLUTList()
+    r.OpenPage(page)
+    return True
+
+
+OPS = {"looks": _op_looks, "analyse": _op_analyse, "export": _op_export, "open": _op_open, "page": _op_page}
+
+
+def run_op(op: str, args: dict):
+    """Inside the helper process: do one thing in the open Resolve."""
+    if connect(retry_after=0) is None:
+        raise NotConnected(why_not_connected())
+    return OPS[op](**args)
+
+
+def ask(op: str, args: dict | None = None, timeout: float = 120.0):
+    """Do something in the open Resolve, in a helper process (see HELPER_ENV): if Resolve's library crashes, this
+    raises NotConnected and ProjectIQ carries on."""
+    if not resolve_running():
+        raise NotConnected("DaVinci Resolve isn't open.")
+    import json
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="piq_resolve_") as td:
+        inp, out = os.path.join(td, "in.json"), os.path.join(td, "out.json")
+        with open(inp, "w", encoding="utf-8") as f:
+            json.dump(args or {}, f)
+        flags = 0x08000000 if sys.platform == "win32" else 0
+        try:
+            subprocess.run(_self_command() + ["--resolve-op-cli", op, "--args", inp, "--out", out],
+                           env=dict(os.environ, **{HELPER_ENV: "1"}), timeout=timeout, creationflags=flags,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(out, encoding="utf-8") as f:
+                res = json.load(f)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            raise NotConnected(why_not_connected()) from exc
+    if res.get("not_connected"):
+        raise NotConnected(res.get("error") or why_not_connected())
+    if not res.get("ok"):
+        raise RuntimeError(res.get("error") or "DaVinci Resolve reported a problem.")
+    return res.get("value")
+
+
 def current_task() -> tuple[str | None, str | None]:
     """(task, detail) — the Resolve page in use, or Rendering while a render is running. Asked through the helper
     process (see HELPER_ENV); inside the helper itself it talks to Resolve directly."""
@@ -215,72 +298,3 @@ def project_name() -> str | None:
         return proj.GetName() if proj else None
     except Exception:
         return None
-
-
-# ------------------------------------------------------------------ render queue
-def timelines() -> list[str]:
-    r = connect(retry_after=0)
-    try:
-        proj = r.GetProjectManager().GetCurrentProject()
-        return [proj.GetTimelineByIndex(i).GetName() for i in range(1, proj.GetTimelineCount() + 1)]
-    except Exception:
-        return []
-
-
-def render_presets() -> list[str]:
-    r = connect(retry_after=0)
-    try:
-        proj = r.GetProjectManager().GetCurrentProject()
-        ps = proj.GetRenderPresetList() or []
-        return [p if isinstance(p, str) else str(p) for p in (ps.values() if isinstance(ps, dict) else ps)]
-    except Exception:
-        return []
-
-
-def render_timeline(project: str, timeline: str | None, preset: str | None, out_dir: str | None,
-                    progress, cancel=None) -> dict:
-    """Render a timeline of the project open in Resolve with a render preset, reporting progress until it ends."""
-    r = connect(retry_after=0)
-    if r is None:
-        return {"ok": False, "message": why_not_connected()}
-    try:
-        pm = r.GetProjectManager()
-        proj = pm.GetCurrentProject()
-        if proj is None or (project and proj.GetName() != project):
-            if not project or not pm.LoadProject(project):
-                return {"ok": False, "message": f"Open the project “{project}” in DaVinci Resolve first."}
-            proj = pm.GetCurrentProject()
-        if timeline:
-            tl = next((proj.GetTimelineByIndex(i) for i in range(1, proj.GetTimelineCount() + 1)
-                       if proj.GetTimelineByIndex(i).GetName() == timeline), None)
-            if tl is None:
-                return {"ok": False, "message": f"The timeline “{timeline}” isn't in this project any more."}
-            proj.SetCurrentTimeline(tl)
-        if preset and not proj.LoadRenderPreset(preset):
-            return {"ok": False, "message": f"The render preset “{preset}” wasn't found in Resolve."}
-        if out_dir:
-            os.makedirs(out_dir, exist_ok=True)
-            proj.SetRenderSettings({"TargetDir": out_dir})
-        jid = proj.AddRenderJob()
-        if not jid:
-            return {"ok": False, "message": "Resolve didn't accept the render job (check the Deliver page settings)."}
-        if not proj.StartRendering([jid], False):
-            return {"ok": False, "message": "Resolve couldn't start rendering."}
-        while True:
-            if cancel is not None and cancel.is_set():
-                proj.StopRendering()
-                return {"ok": False, "cancelled": True}
-            st = proj.GetRenderJobStatus(jid) or {}
-            pct = float(st.get("CompletionPercentage") or 0)
-            left = st.get("EstimatedTimeRemainingInMs")
-            text = f"{pct:.0f}%" + (f" · about {int(left) // 60000} min left" if left else "")
-            progress(pct, text)
-            status = str(st.get("JobStatus", ""))
-            if status in ("Complete", "Failed", "Cancelled") or (not proj.IsRenderingInProgress() and pct >= 100):
-                job = next((j for j in (proj.GetRenderJobList() or []) if j.get("JobId") == jid), {})
-                out = os.path.join(job.get("TargetDir", ""), job.get("OutputFilename", "")) if job else None
-                ok = status == "Complete" or (pct >= 100 and status not in ("Failed", "Cancelled"))
-                return {"ok": ok, "output": out, "message": "" if ok else st.get("Error") or status}
-            time.sleep(1.0)
-    except Exception as exc:
-        return {"ok": False, "message": f"Resolve: {exc}"}

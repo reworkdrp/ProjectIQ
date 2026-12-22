@@ -98,6 +98,25 @@ def render_original(src: str, out_png: str, cancel: threading.Event | None = Non
     return got
 
 
+def render_quick(src: str, out_png: str, cancel: threading.Event | None = None) -> str | None:
+    """A small, fast render (960 px, up to 32 denoised samples) for judging colour, kept until the file changes. If
+    the full-size preview of this file is already there, that is used instead."""
+    full = _preview_cache(src)
+    quick = full.with_name(full.stem + "_quick.png") if full else None
+    for c in (full, quick):
+        if c and c.exists() and c.stat().st_size > 0:
+            shutil.copyfile(c, out_png)
+            return out_png
+    got = render_preview(src, out_png, cancel, max_px=960, samples=32)
+    if got and quick:
+        try:
+            quick.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(got, quick)
+        except OSError:
+            pass
+    return got
+
+
 class _Bg:
     """Runs fn on a thread; .get() returns its result or re-raises its error."""
 

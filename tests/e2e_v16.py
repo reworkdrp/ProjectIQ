@@ -120,17 +120,6 @@ assert line.replace("\\", "/").startswith("PIQ_IMG //textures/checker.png True")
 out["pack"] = {"files": sum(c.get("files", 1) for c in pk["copied"]), "missing": pk["missing"]}
 assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
 
-# ---------------------------------------------------------------- Render queue
-from projectiq.core import renderqueue as RQ  # noqa: E402
-for j in RQ.jobs():
-    RQ.remove(j["id"])
-jid = RQ.add(str(scene), mode="frame", frame=1, output_dir=str(work / "renders"), fmt="PNG")
-rr = RQ.render(jid)
-assert rr["ok"] and rr["frames"] == 1, rr
-pngs = list((work / "renders").glob("*.png"))
-assert pngs and Image.open(pngs[0]).size == (320, 180), pngs
-out["render"] = {"output": str(pngs[0]), "status": RQ.get(jid)["status"]}
-
 # ---------------------------------------------------------------- Versions
 from projectiq.core import versions  # noqa: E402
 v = versions.snapshot(str(scene), force=True)

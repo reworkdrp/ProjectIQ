@@ -139,14 +139,17 @@ assert scene.read_bytes() == before_hash, "ORIGINAL SCENE WAS MODIFIED"
 
 # ---------------------------------------------------------------- graded copies match the preview
 from projectiq.core import looks as L, looks_apply as LA  # noqa: E402
-chosen = [L.preset_looks()[1], L.make_look("Test warm", [1.15, 1.0, 0.85], [0.02, 0.0, -0.01], [0.95, 1.0, 1.05],
+_by = {p["name"]: p for p in L.preset_looks()}
+_fit = {"slope": [1.03, 1.0, 0.97], "offset": [0.0, 0.0, 0.0], "power": [0.85, 0.85, 0.85]}
+chosen = [_by["Teal & orange"], L.adjust(_by["70s summer"], 0.9, 0.2, 0.3, -0.2, 0.1, 0.2, 0.1, fit=_fit), _by["Sepia"],
+          L.make_look("Test warm", [1.15, 1.0, 0.85], [0.02, 0.0, -0.01], [0.95, 1.0, 1.05],
                                            1.25)]
 std = work / "standard.blend"
 run(f"import bpy; s=bpy.context.scene; s.view_settings.view_transform='Standard'; "
     f"bpy.ops.wm.save_as_mainfile(filepath=r'{std}')", str(scene))
 for src, label in ((std, "Standard"), (scene, "AgX/Filmic default")):
     got = LA.apply_looks("blender", str(src), chosen)
-    assert len(got) == 2 and all(os.path.exists(g["output"]) for g in got), got
+    assert len(got) == len(chosen) and all(os.path.exists(g["output"]) for g in got), got
     base_png = optimizer.render_preview(str(src), str(work / f"base_{src.stem}.png"))
     orig = np.asarray(Image.open(base_png).convert("RGB"), np.float32) / 255
     errs = []
@@ -313,39 +316,6 @@ for f, kind, name in ((matf, "Material", "PIQ Gold"), (gn, "GeometryNodeTree", "
     assert arr.std() > 8, (kind, float(arr.std()))          # a real render, not a flat colour
     pv[kind] = {"size": list(arr.shape[:2]), "std": round(float(arr.std()), 1)}
 out["library_previews"] = pv
-
-# ---------------------------------------------------------------- Render Boost with real Blender
-from projectiq.core import boost  # noqa: E402
-bdir = work / "boost"
-bdir.mkdir(parents=True, exist_ok=True)
-for kind in ("move", "flicker", "blur"):
-    r = subprocess.run([blender, "-b", "--factory-startup", "--python",
-                        str(Path(__file__).parent / "blender_checks" / "boost_scene.py"), "--", str(bdir), kind],
-                       capture_output=True, text=True, timeout=600)
-    assert (bdir / f"{kind}.blend").exists(), r.stdout[-2000:] + r.stderr[-2000:]
-chk = {k: boost.check(str(bdir / f"{k}.blend"), blender=blender) for k in ("move", "flicker", "blur")}
-assert chk["move"]["level"] in ("great", "ok") and chk["move"]["score"] > 0.95, chk["move"]
-assert chk["blur"]["level"] in ("great", "ok") and chk["blur"]["extra_pass"], chk["blur"]   # motion blur → data pass
-assert chk["flicker"]["level"] == "poor", chk["flicker"]                                    # the check catches it
-assert chk["move"]["keyframes"] == 13 and chk["move"]["frames"] == 24 and 0.3 < chk["move"]["saving"] < 0.55
-frames_dir = bdir / "frames"
-res = boost.run(str(bdir / "move.blend"), str(frames_dir), blender=blender)
-files = sorted(os.listdir(frames_dir))
-assert files == [f"{f:04d}.png" for f in range(1, 25)], files
-# a rendered keyframe is exactly what Blender renders directly; a built one is close to the real frame
-direct = bdir / "direct"
-for f in (3, 4):
-    subprocess.run([blender, "-b", str(bdir / "move.blend"), "-o", str(direct / "d####"), "-f", str(f)],
-                   capture_output=True, timeout=600)
-dif = {}
-for f in (3, 4):
-    a_ = np.asarray(Image.open(direct / f"d{f:04d}.png").convert("RGB"), np.float32)
-    b_ = np.asarray(Image.open(frames_dir / f"{f:04d}.png").convert("RGB"), np.float32)
-    dif[f] = round(float(np.abs(a_ - b_).mean()), 2)
-assert dif[3] <= 1.0, dif           # rendered by Blender in the boost run (colour management round-trip)
-assert dif[4] <= 4.0, dif           # built in between
-out["render_boost"] = {"check": {k: (v["score"], v["level"]) for k, v in chk.items()}, "run": res,
-                       "keyframe_diff": dif[3], "built_diff": dif[4]}
 
 print(json.dumps(out, indent=1))
 print("E2E v2 OK")

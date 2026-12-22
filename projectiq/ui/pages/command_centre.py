@@ -21,8 +21,8 @@ from ..widgets import (Card, ClickCard, IconBadge, LineChart, Pill, ago, button,
 
 TOOLS = [  # (key, title, line, icon, pro)
     ("analyse", "Analyse", "Health check & inspectors for any project", "analyse", False),
-    ("boost", "Render Boost", "Render every other frame, fill in the rest — checked first", "bolt", False),
-    ("renders", "Render queue", "Line up renders and walk away", "render", False),
+    ("fix", "Fix", "One-click fixes, always on a safe copy", "fix", False),
+    ("space", "Space Saver", "Clear the caches your apps leave behind", "disk", False),
     ("nodes", "Presets & Nodes", "Your node groups, Fusion nodes, presets, LUTs", "nodes", False),
     ("versions", "Versions", "Every save backed up, restore in one click", "history", False),
     ("pack", "Pack & share", "A project and all its files in one zip", "box", False),
@@ -63,9 +63,9 @@ class CommandCentrePage(QWidget):
                                            switch=switch("dashboard"))
         right.layout().addWidget(QuickBar([
             ("Analyse project", lambda: state.navigate.emit("analyse")),
-            ("Render Boost", lambda: state.navigate.emit("boost")),
-            ("Render", lambda: state.navigate.emit("renders")),
-            ("Ask AI", lambda: state.navigate.emit("assistant")),
+            ("Colour", lambda: state.navigate.emit("colour")),
+            ("Free up space", lambda: state.navigate.emit("space")),
+            ("Pack & share", lambda: state.navigate.emit("pack")),
         ]))
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -116,20 +116,12 @@ class CommandCentrePage(QWidget):
         r2.addWidget(self.health, 2)
         body.addLayout(r2)
 
-        # row 3: apps + renders
+        # row 3: apps
         r3 = QHBoxLayout()
         r3.setSpacing(14)
         from .live import AppsCard, RecordingsCard, WorkstationCard
         self.apps = AppsCard()
-        r3.addWidget(self.apps, 3)
-        self.renders = Card(padding=18, spacing=10)
-        self.renders.lay.addLayout(card_header("Renders", "Your render queue",
-                                               button("Queue", "Ghost", "chevron-right",
-                                                      on_click=lambda: state.navigate.emit("renders"))))
-        self.renders_box = vbox(spacing=8)
-        self.renders.lay.addLayout(self.renders_box)
-        self.renders.lay.addStretch(1)
-        r3.addWidget(self.renders, 2)
+        r3.addWidget(self.apps)
         body.addLayout(r3)
 
         # row 4: warnings + next steps
@@ -166,7 +158,6 @@ class CommandCentrePage(QWidget):
 
         hub().sample.connect(self._on_sample)
         state.reports_changed.connect(self._refresh)
-        state.renders_changed.connect(self._renders)
         state.activity_changed.connect(self._work)
         self._latest_rid = None
         self._apps_cache = None
@@ -196,7 +187,6 @@ class CommandCentrePage(QWidget):
     def _refresh(self):
         self._work()
         self._health()
-        self._renders()
         self._apps()
         self._next_steps()
         if hub().last is not None:
@@ -297,33 +287,6 @@ class CommandCentrePage(QWidget):
                 pass
         run_bg(job, done, lambda _m: None)
 
-    # ------------------------------------------------------------------ renders
-    def _renders(self):
-        from ...core import renderqueue
-        clear_layout(self.renders_box)
-        try:
-            jobs = renderqueue.jobs()
-        except Exception:
-            jobs = []
-        active = [j for j in jobs if j["status"] == "rendering"]
-        queued = [j for j in jobs if j["status"] == "queued"]
-        done = [j for j in jobs if j["status"] in ("done", "failed")][-2:]
-        if not jobs:
-            self.renders_box.addWidget(label("Nothing queued. Add .blend files to render them one after another — "
-                                             "even overnight.", "Faint", wrap=True))
-            return
-        for j in active + queued[:3] + done:
-            bar = QProgressBar()
-            bar.setRange(0, 100)
-            tot = max(1, j["frames_total"] or 1)
-            bar.setValue(100 if j["status"] == "done" else int(100 * (j["frames_done"] or 0) / tot))
-            bar.setTextVisible(False)
-            bar.setFixedHeight(6)
-            st = {"rendering": f"Rendering · frame {j['frames_done']}/{j['frames_total'] or '?'}",
-                  "queued": "Waiting", "done": "Finished", "failed": "Failed"}.get(j["status"], j["status"])
-            self.renders_box.addLayout(vbox(hbox(label(Path(j["file"]).name, "H3"), None, label(st, "Faint")), bar,
-                                            spacing=4))
-
     # ------------------------------------------------------------------ warnings & next steps
     def _warnings(self):
         clear_layout(self.warn.lay)
@@ -361,17 +324,14 @@ class CommandCentrePage(QWidget):
                 steps.append(("Fix the issues found", f"{r['issues_critical'] or 0} critical · "
                                                       f"{r['issues_warning'] or 0} warnings in {r['project_name']}",
                               lambda: state.open_fix.emit(rid)))
-            if r["app"] == "blender":
-                steps.append(("Render it faster", "Render Boost renders every other frame and fills in the rest",
-                              lambda: state.navigate.emit("boost")))
             if time.time() - float(r["created_at"]) > 3 * 86400:
                 steps.append(("Re-analyse", f"{r['project_name']} was last checked {ago(r['created_at'])}",
                               lambda: state.navigate.emit("analyse")))
         if not get_db().get_setting("nodes.blender_library"):
             steps.append(("Save your best node setups", "Keep node groups, Fusion nodes, presets and LUTs in one place",
                           lambda: state.navigate.emit("nodes")))
-        if not get_license().has("assistant"):
-            steps.append(("Try Pro free for 7 days", "AI Analysis, Smart Optimizer, Assistant and Colour Assistant",
+        if not get_license().has("ai_analysis"):
+            steps.append(("Try Pro free for 7 days", "AI Analysis, Smart Optimizer and Colour Assistant",
                           lambda: state.navigate.emit("settings")))
         for title, sub, fn in steps[:4]:
             self.next.lay.addLayout(hbox(vbox(label(title, "H3"), label(sub, "Faint"), spacing=1), None,

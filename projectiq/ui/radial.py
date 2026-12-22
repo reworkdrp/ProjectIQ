@@ -20,21 +20,19 @@ APP_NAMES = {"blender": "Blender", "resolve": "DaVinci Resolve", "aftereffects":
 
 # (key, label, icon, pro) per app — at most 8 so every slice stays easy to hit
 ACTIONS = {
-    "blender": [("analyse", "Analyse", "analyse", False), ("boost", "Render Boost", "bolt", False),
-                ("nodes", "Save nodes", "nodes", False), ("render", "Render queue", "render", False),
-                ("backup", "Back up now", "history", False), ("monitor", "Live monitor", "pulse", False),
-                ("doctor", "Scene Doctor", "sphere", False), ("ask", "Ask AI", "sparkle", True)],
+    "blender": [("analyse", "Analyse", "analyse", False), ("nodes", "Save nodes", "nodes", False),
+                ("colour", "Colour looks", "palette", False), ("backup", "Back up now", "history", False),
+                ("pack", "Pack project", "box", False), ("doctor", "Scene Doctor", "sphere", False),
+                ("monitor", "Live monitor", "pulse", False)],
     "resolve": [("analyse", "Analyse", "analyse", False), ("media", "Media health", "film", False),
-                ("fusion", "Save Fusion nodes", "nodes", False), ("colour", "Colour match", "palette", False),
-                ("monitor", "Live monitor", "pulse", False), ("ask", "Ask AI", "sparkle", True)],
+                ("fusion", "Save Fusion nodes", "nodes", False), ("colour", "Colour looks", "palette", False),
+                ("pack", "Pack project", "box", False), ("monitor", "Live monitor", "pulse", False)],
     "aftereffects": [("analyse", "Analyse", "analyse", False), ("expressions", "Expressions", "fix", False),
-                     ("rq", "Render queue check", "render", False), ("backup", "Back up now", "history", False),
-                     ("pack", "Pack project", "box", False), ("monitor", "Live monitor", "pulse", False),
-                     ("ask", "Ask AI", "sparkle", True)],
-    "unreal": [("analyse", "Analyse", "analyse", False), ("render", "Render queue", "render", False),
-               ("colour", "Colour looks", "palette", False), ("backup", "Back up config", "history", False),
-               ("pack", "Pack project", "box", False), ("monitor", "Live monitor", "pulse", False),
-               ("ask", "Ask AI", "sparkle", True)],
+                     ("colour", "Colour looks", "palette", False), ("backup", "Back up now", "history", False),
+                     ("pack", "Pack project", "box", False), ("monitor", "Live monitor", "pulse", False)],
+    "unreal": [("analyse", "Analyse", "analyse", False), ("colour", "Colour looks", "palette", False),
+               ("backup", "Back up config", "history", False), ("pack", "Pack project", "box", False),
+               ("monitor", "Live monitor", "pulse", False)],
 }
 
 
@@ -379,7 +377,7 @@ class RadialController(QObject):
         app = app or self.app or "blender"
         from ..core.licensing import get_license
         acts = ACTIONS[app]
-        self.menu = RadialMenu(app, acts, get_license().has("radial_ai"))
+        self.menu = RadialMenu(app, acts, True)
         self.menu.destroyed.connect(self._menu_gone)     # it deletes itself when closed
         self.menu.picked.connect(lambda key, a=app: self.action.emit(a, key))
         self.menu.popup_at(at or QCursor.pos())
