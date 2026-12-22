@@ -36,7 +36,7 @@ highlights, caustics, a shifting spectral fringe and contact shadows. Both effec
 Settings › Appearance.
 
 The sidebar has six free workspaces and a **PRO** section: AI Analysis, Scene Doctor, Smart Optimizer,
-Pro Insights, Compare, Library Pro and the AI Workflow Assistant. On the Free plan the Pro tabs stay visible;
+Pro Insights, Compare and Library Pro. On the Free plan the Pro tabs stay visible;
 fully-Pro tabs explain what they unlock, while Scene Doctor and Compare keep a free basic version.
 Motion graphics: liquid progress bars, a glass "scanning" animation while analysing, success bursts, AI
 "thinking" drops, count-up numbers, staggered card entrances, page slides and button ripples (all follow the
@@ -55,7 +55,6 @@ animations setting).
 | Asset Library | Basic (incl. duplicates and missing files) | Advanced (filters, smart collections, bulk tags, big previews) |
 | Batch optimisation | — | Yes |
 | Detailed reports | Basic HTML | Professional HTML/PDF |
-| AI Workflow Assistant | — | Yes |
 
 AI features use the customer's own Anthropic or OpenAI API key (stored encrypted with Windows DPAPI). Before
 each request ProjectIQ shows exactly what will be sent (can be turned off in Settings › AI). "ProjectIQ Cloud"
@@ -89,7 +88,7 @@ is listed as a future hosted option and is clearly marked as not available yet.
 
 **Implemented; AI responses not tested against the live services** (no API keys in CI; requests are unit-tested
 against the documented Anthropic Messages and OpenAI Chat Completions formats with the network mocked)
-- AI Analysis, Scene Doctor AI critique / comparison and the Workflow Assistant.
+- AI Analysis, Scene Doctor AI critique and comparison.
 
 **Limitations**
 - Pro licence keys can only be issued with the private signing key that matches the public key in
