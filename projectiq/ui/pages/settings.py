@@ -106,7 +106,9 @@ class SettingsPage(QWidget):
         self.body.addStretch(1)
 
     def _title(self, t, sub):
-        self.body.addLayout(vbox(label(t, "H1"), label(sub, "Muted"), spacing=4))
+        from ..fx import TitleLabel
+        from ..relics import Relic
+        self.body.addLayout(hbox(vbox(TitleLabel(t), label(sub, "Muted"), spacing=4), None, Relic("Settings"), spacing=8))
 
     # ------------------------------------------------------------------ appearance
     def _s_appearance(self):

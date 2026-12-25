@@ -59,6 +59,7 @@ class PalettesPage(QWidget):
         self.preview.setStyleSheet(f"background:{C['surface2']};border-radius:10px;color:{C['text3']};")
         self.preview.setText("Drop an image here")
         self.count = QSpinBox()
+        self.count.setMinimumSize(76, 34)
         self.count.setRange(3, 10)
         self.count.setValue(6)
         self.count.setFixedWidth(72)

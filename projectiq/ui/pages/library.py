@@ -213,10 +213,13 @@ class LibraryPage(QWidget):
         cl = QVBoxLayout(center)
         cl.setContentsMargins(28, 24, 20, 20)
         cl.setSpacing(14)
+        from ..fx import TitleLabel
         from ..nav import switch
-        head_col = vbox(label("Library", "H1"), label("Your assets, indexed where they live", "Muted"), spacing=4)
+        head_col = vbox(TitleLabel("Library"), label("Your assets, indexed where they live", "Muted"), spacing=4)
         head_col.addSpacing(6)
         head_col.addWidget(switch("library"), 0, Qt.AlignLeft)
+        from ..relics import Relic
+        self.relic = Relic("Library")
         head = hbox(head_col, None, spacing=8)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search names, paths and tags…")
@@ -227,8 +230,10 @@ class LibraryPage(QWidget):
         self.sort = QComboBox()
         self.sort.addItems(["Newest", "Name", "Largest"])
         self.sort.currentIndexChanged.connect(self.reload)
-        head.addWidget(self.search)
-        head.addWidget(self.sort)
+        side = vbox(spacing=2)
+        side.addWidget(self.relic, 0, Qt.AlignRight)
+        side.addLayout(hbox(self.search, self.sort, spacing=8))
+        head.addLayout(side)
         cl.addLayout(head)
         from ..motion import LiquidProgress
         self.scan_bar = LiquidProgress()

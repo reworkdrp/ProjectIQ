@@ -296,6 +296,7 @@ class ColourPage(QWidget):
         top = Card(padding=18, spacing=10)
         self.gauge = Gauge(170, "Shots match")
         self.gauge.setFixedWidth(180)
+        self.gauge.setMinimumHeight(130)
         self.proj_title = label("Choose a project to start", "H2")
         self.proj_sub = label("Pick a .blend, .aep, .uproject or .drp — or use the project open in its app. ProjectIQ "
                               "gets frames from it automatically.", "Faint", wrap=True)

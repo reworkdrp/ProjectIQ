@@ -85,6 +85,7 @@ class CommandCentrePage(QWidget):
             ("colour", "Give it", "a look", "38 looks previewed on your own shots, matched to any picture you like.", "Open Colour"),
             ("deliver", "Send it", "clean", "Catches black frames, glitches and bad sound before your client does.", "Check an export")])
         self.stage.opened.connect(state.navigate.emit)
+        self.stage.chosen.connect(self._open_project)
         body.addWidget(self.stage)
 
         # the way through a project
@@ -241,6 +242,14 @@ class CommandCentrePage(QWidget):
             ("colour", "4  COLOUR", "Colour", "38 looks for your shots", False),
             ("deliver", "5  DELIVER", "Deliver", "Check, convert, pack", False)])
 
+    def _open_project(self, path: str):
+        """A project picked on the home stage opens in its own app."""
+        from ...core.openin import open_project
+        name = Path(path).name
+        state.toast.emit(f"Opening {name}…", "info")
+        run_bg(lambda progress=None, cancel=None: open_project(path), lambda _m: None,
+               lambda m: state.toast.emit(m.split("\n")[0], "warning"))
+
     def _flow_open(self, key: str):
         state.navigate.emit(key)
         if key == "forecast" and self._flow_path.lower().endswith(".blend"):
@@ -254,6 +263,7 @@ class CommandCentrePage(QWidget):
             return
         h = list(hub().monitor.history)
         open_apps = len(s.apps)
+        self.stage.running = {a["app"] for a in s.apps}
         self.cpu.set(pct(s.cpu), f"{open_apps} creative app{'s' if open_apps != 1 else ''} open", [x.cpu for x in h])
         ram_sub = (f"of {fmt_gb(s.ram_total)}" + (" · shared with the GPU" if self.mac else "")) if s.ram_total else ""
         self.ram.set(fmt_gb(s.ram_used), ram_sub, [x.ram_used for x in h])

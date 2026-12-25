@@ -193,6 +193,21 @@ def island() -> np.ndarray:
     return flat(t)
 
 
+_SHARED: list = []
+
+
+def shared():
+    """The one live 3D engine of the app (None where it can't run)."""
+    if not _SHARED:
+        _SHARED.append(Gyro.make())
+    return _SHARED[0]
+
+
+def forget():
+    _SHARED[:] = [None]
+
+
+METAL = [(.95, .46, .30), (.80, .80, .82), (.60, .45, .95), (.26, .70, .50)]      # copper, silver, violet, jade
 ORBIT = [("Modelling", 2.62, .30, .3), ("Editing", 2.80, .30, 1.87), ("Motion", 2.62, .30, 3.44), ("Worlds", 2.80, .30, 5.01)]
 
 
@@ -264,40 +279,104 @@ class Gyro:
                 self.prog.setAttributeBuffer(i, 0x1406, 12 * i, 3, 24)     # GL_FLOAT
             self.vao.release()
             self.fbo = None
+            self.extra: dict = {}
+        finally:
+            self.ctx.doneCurrent()
+
+    def _begin(self, size: QSize):
+        """Bind a cleared picture of this size. Call with the context current."""
+        from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
+        if self.fbo is None or self.fbo.size() != size:
+            f = QOpenGLFramebufferObjectFormat()
+            f.setAttachment(QOpenGLFramebufferObject.Depth)
+            f.setSamples(4)
+            self.fbo = QOpenGLFramebufferObject(size, f)
+            if not self.fbo.isValid():
+                raise RuntimeError("no framebuffer")
+        self.fbo.bind()
+        gl = self.gl
+        gl.glViewport(0, 0, size.width(), size.height())
+        gl.glEnable(0x0B71)                                       # GL_DEPTH_TEST
+        gl.glDisable(0x0B44)                                      # GL_CULL_FACE
+        gl.glDisable(0x0BE2)                                      # GL_BLEND
+        gl.glClearColor(0, 0, 0, 0)
+        gl.glClear(0x4000 | 0x0100)
+
+    def _part(self, name: str, make):
+        """A section object's shape, sent to the graphics card the first time it's needed."""
+        from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLVertexArrayObject
+        if name not in self.extra:
+            data = make().astype(np.float32)
+            vao, vbo = QOpenGLVertexArrayObject(), QOpenGLBuffer()
+            vao.create()
+            vao.bind()
+            vbo.create()
+            vbo.bind()
+            raw = data.tobytes()
+            vbo.allocate(raw, len(raw))
+            for i in (0, 1):
+                self.prog.enableAttributeArray(i)
+                self.prog.setAttributeBuffer(i, 0x1406, 12 * i, 3, 24)
+            vao.release()
+            self.extra[name] = (vao, vbo, len(data))
+        return self.extra[name]
+
+    def relic(self, size: QSize, scene, parts, yaw: float, pitch: float, zoom: float = 1.0) -> QImage:
+        """A section's object (relics.py)."""
+        from .relics import matrix
+        if not self.ctx.makeCurrent(self.surface):
+            raise RuntimeError("the graphics card went away")
+        try:
+            self._begin(size)
+            eye, vp = QVector3D(0, 0, 8.6), QMatrix4x4()
+            vp.perspective(24, size.width() / size.height(), .1, 40)
+            vp.lookAt(eye, QVector3D(0, 0, 0), QVector3D(0, 1, 0))
+            p = self.prog
+            p.bind()
+            p.setUniformValue(self.loc["VP"], vp)
+            p.setUniformValue(self.loc["eye"], eye)
+            p.setUniformValue(self.loc["heart"], QVector3D(1.6, 2.2, 3.4))
+            base = QMatrix4x4()
+            base.rotate(math.degrees(pitch), 1, 0, 0)
+            base.rotate(math.degrees(yaw), 0, 1, 0)
+            base.scale(zoom)
+            for name, steps, tint, rough, glow, lift in scene:
+                vao, _b, n = self._part(name, parts[name])
+                vao.bind()
+                p.setUniformValue(self.loc["M"], matrix(base, steps))
+                p.setUniformValue(self.loc["tint"], QVector3D(*tint))
+                p.setUniformValue(self.loc["mat"], QVector4D(rough, glow, 9.0, lift))
+                self.gl.glDrawArrays(4, 0, n)
+                vao.release()
+            p.release()
+            im = self.fbo.toImage().convertToFormat(QImage.Format_ARGB32_Premultiplied)
+            self.fbo.release()
+            return im
         finally:
             self.ctx.doneCurrent()
 
     def close(self):
         if self.ctx is not None and self.ctx.makeCurrent(self.surface):
             self.fbo = None
+            for a, b, _n in self.extra.values():
+                b.destroy()
+                a.destroy()
+            self.extra = {}
             self.vbo.destroy()
             self.vao.destroy()
             self.prog.removeAllShaders()
             self.ctx.doneCurrent()
         self.ctx = None
 
-    def render(self, size: QSize, t: float, spin: float, mx: float, my: float, hot: int = -1, lift=(0, 0, 0, 0)):
+    def render(self, size: QSize, t: float, spin: float, mx: float, my: float, hot: int = -1, lift=(0, 0, 0, 0),
+               extra=(0, 0, 0, 0)):
         """t: seconds; spin: turned by hand or scroll (radians); mx, my: the pointer, -1..1. The picture is square-ish; the
         gyroscope sits in its centre."""
-        from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
         if not self.ctx.makeCurrent(self.surface):
             raise RuntimeError("the graphics card went away")
         try:
-            if self.fbo is None or self.fbo.size() != size:
-                f = QOpenGLFramebufferObjectFormat()
-                f.setAttachment(QOpenGLFramebufferObject.Depth)
-                f.setSamples(4)
-                self.fbo = QOpenGLFramebufferObject(size, f)
-                if not self.fbo.isValid():
-                    raise RuntimeError("no framebuffer")
-            self.fbo.bind()
+            self._begin(size)
             gl = self.gl
-            gl.glViewport(0, 0, size.width(), size.height())
-            gl.glEnable(0x0B71)                                   # GL_DEPTH_TEST
-            gl.glDisable(0x0B44)                                  # GL_CULL_FACE
-            gl.glDisable(0x0BE2)                                  # GL_BLEND
-            gl.glClearColor(0, 0, 0, 0)
-            gl.glClear(0x4000 | 0x0100)
             eye = QVector3D(mx * .5, 1.0 - my * .45, 10.6)
             vp = QMatrix4x4()
             asp = size.width() / size.height()
@@ -342,10 +421,11 @@ class Gyro:
                 at = QVector3D(math.cos(a) * r, -.10 + math.sin(a) * -.62 + math.sin(t * .9 + i) * .07, math.sin(a) * r * .95)
                 m = QMatrix4x4()
                 m.translate(at)
+                m.rotate(math.degrees(extra[i]), 0, 1, 0)            # faster while its app is running
                 m.rotate(math.degrees(t * .55 + i * 1.3) if i in (0, 3) else math.degrees(.55 * math.sin(t * .7 + i)), 0, 1, 0)
                 m.rotate(10, 1, 0, 0)
                 m.scale(.80 * (1 + .28 * k))
-                draw(f"s{i}", m, GOLD if i != 1 else PEARL, .26, heart=5.0, lift=.05 + .16 * k)
+                draw(f"s{i}", m, METAL[i], .22, heart=5.0, lift=.05 + .16 * k)
                 q = vp.map(QVector4D(at.x(), at.y(), at.z(), 1))
                 spots.append((QPointF((q.x() / q.w() + 1) / 2 * size.width(), (1 - q.y() / q.w()) / 2 * size.height()),
                               .5 * size.height() / (math.tan(math.radians(13.25)) * q.w()) * .52, at.z()))

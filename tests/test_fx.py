@@ -197,3 +197,58 @@ def test_live_3d_is_not_tried_again_after_a_driver_crash(app, fresh_db):
     from projectiq.ui.gyro3d import Gyro
     fresh_db.set_setting("gyro3d.trying", True)                       # what a crash leaves behind
     assert Gyro.make() is None
+
+
+def test_every_section_has_its_own_object(app, fresh_db):
+    """Each page's scene uses known shapes at any moment, and shapes are well formed (no holes from bad normals)."""
+    from projectiq.ui import relics as L
+    from projectiq.ui.nav import GROUPS, NAV
+    from projectiq.ui.main_window import MainWindow
+    for name, make in L.PARTS.items():
+        m = np.asarray(make(), np.float32)
+        assert m.shape[1] == 6 and len(m) % 3 == 0 and np.isfinite(m).all(), name
+        n = np.linalg.norm(m[:, 3:], axis=1)
+        assert n.min() > .3 and np.abs(m[:, :3]).max() < 3, name
+    for title, scene in L.SCENES.items():
+        for t in np.linspace(0, 20, 60):
+            assert all(p[0] in L.PARTS for p in scene(float(t), .5)), title
+    w = MainWindow()
+    pages = {k for k, *_ in NAV} | {k for g in GROUPS.values() for k, _ in g}
+    for k in sorted(pages - {"dashboard"}) + ["settings"]:
+        found = w.pages[k].findChildren(L.Relic)
+        assert found and found[0].scene is not None, k
+
+
+def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db, monkeypatch):
+    from projectiq.ui import gyro3d, relics as L
+    r = L.Relic("Fix")
+    r.show()
+    spin(app, .2)
+    if gyro3d.shared() is None:
+        assert not r.isVisible()                                       # no driver: the header is just as it was
+        return
+    QTest.mouseClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(140, 70))
+    assert r.burst == 1.0
+    QTest.mousePress(r, Qt.LeftButton, Qt.NoModifier, QPoint(100, 70))
+    QTest.mouseMove(r, QPoint(160, 70))
+    QTest.mouseRelease(r, Qt.LeftButton, Qt.NoModifier, QPoint(160, 70))
+    assert r.turn > .3
+    r.draw()
+    assert not r._im.isNull()
+
+
+def test_home_stage_lists_an_apps_projects(app, fresh_db, tmp_path):
+    f = tmp_path / "film.blend"
+    f.write_text("x")
+    for i, p in enumerate((str(f), str(tmp_path / "gone.blend"))):
+        fresh_db.execute("INSERT INTO projects(name,app,path,added_at,last_health) VALUES(?,?,?,?,?)", (f"p{i}", "blender", p, i, 80))
+    w = S3.HomeStage([(f"page{i}", "Know the", "render time", "Text", "Open") for i in range(4)])
+    w.resize(1100, 456)
+    w.show_projects(0)
+    assert [r[0] for r in w._rows] == ["p0"] and w.focus == 0           # files that are gone aren't offered
+    got = []
+    w.chosen.connect(got.append)
+    QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, w._row_rect(0).center().toPoint())
+    assert got == [str(f)]
+    w.show_line(1)
+    assert w.focus == -1 and w._row_at(w._row_rect(0).center()) == -1

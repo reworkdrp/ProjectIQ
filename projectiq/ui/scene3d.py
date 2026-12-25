@@ -368,6 +368,8 @@ class HomeStage(QWidget):
     scrolls; a click on a sculpture brings up its line. Without live 3D: a Blender-rendered loop.
     lines: (key, first words, last words in italic, text, button). LINE_OF: sculpture → line."""
     LINE_OF = (0, 2, 1, 3)
+    APPS = ("blender", "resolve", "aftereffects", "unreal")
+    chosen = Signal(str)                                    # a project in the list was clicked
     opened = Signal(str)
     EVERY = 7.0                                             # seconds a line stays
 
@@ -390,6 +392,11 @@ class HomeStage(QWidget):
         self.mx = self.my = self._mx = self._my = 0.0
         self.turn, self._tv, self._clock = 0.0, 0.0, 0.0
         self._lift = [0.0] * 4
+        self._extra = [0.0] * 4
+        self.running: set[str] = set()                       # apps open right now: their sculptures glow and spin faster
+        self.focus = -1                                      # the sculpture whose projects are listed
+        self._rows: list[tuple[str, str, str]] = []
+        self._row = -1
         self._over = -1
         self._press = None
         self._sbar = None
@@ -436,7 +443,9 @@ class HomeStage(QWidget):
         self._mx += (self.mx - self._mx) * .09
         self._my += (self.my - self._my) * .09
         for i in range(4):
-            want = 1.0 if i == self._over else .7 if self.LINE_OF[i] == self.k else 0.0
+            live = self.APPS[i] in self.running
+            self._extra[i] += dt * 1.9 * live
+            want = 1.0 if i in (self._over, self.focus) else .8 if live else .7 if self.LINE_OF[i] == self.k else 0.0
             self._lift[i] += (want - self._lift[i]) * .14
         if self._drag is None:
             step = self._aim * .055
@@ -450,7 +459,7 @@ class HomeStage(QWidget):
             s[1] -= s[2] * dt * (1 + min(4, abs(self._v)))
             if s[1] < -.05:
                 s[0], s[1] = random.random(), 1.05
-        if now - self._since > self.EVERY and not self._hot:
+        if now - self._since > self.EVERY and not self._hot and self.focus < 0:
             self.show_line(self.k + 1)
         self._render()
         self.update()
@@ -459,8 +468,8 @@ class HomeStage(QWidget):
         """One picture from the graphics card. A slow one gets fewer pixels, then the ready-made pictures."""
         if not self._tried:
             self._tried = True
-            from .gyro3d import Gyro
-            self.gyro = Gyro.make()
+            from .gyro3d import shared
+            self.gyro = shared()
         if self.gyro is None:
             return
         from PySide6.QtCore import QSize
@@ -468,7 +477,7 @@ class HomeStage(QWidget):
         t = time.perf_counter()
         try:
             self._im, spots = self.gyro.render(QSize(int(self.PW * k), int(self.height() * k)), self._clock + 4, self.turn, self._mx,
-                                               self._my, self._over, self._lift)
+                                               self._my, self._over, self._lift, self._extra)
         except Exception:                                    # noqa: BLE001
             self.gyro, self._im, self._spots = None, None, []
             return
@@ -480,7 +489,6 @@ class HomeStage(QWidget):
                 if self._scale > .6:
                     self._scale *= .75
                 elif c > .045:
-                    self.gyro.close()
                     self.gyro, self._im, self._spots = None, None, []
 
     PW = 700                                                 # width of the 3D picture
@@ -494,7 +502,29 @@ class HomeStage(QWidget):
         hit = [(z, i) for i, (p, r, z) in enumerate(self._spots) if math.hypot(q.x() - p.x(), q.y() - p.y()) < r]
         return max(hit)[1] if hit else -1
 
+    def show_projects(self, i: int):
+        """The latest projects of the app this sculpture stands for."""
+        self.show_line(self.LINE_OF[i])
+        self.focus = i
+        from ..core.db import get_db
+        import os
+        rows = get_db().query("SELECT name, path, last_health FROM projects WHERE app=? ORDER BY COALESCE(last_opened, added_at) DESC "
+                              "LIMIT 12", (self.APPS[i],))
+        self._rows = [(r["name"], r["path"], f"{r['last_health']} / 100" if r["last_health"] is not None else "") for r in rows
+                      if "://" in r["path"] or os.path.exists(r["path"])][:3]
+        self.update()
+
+    def _row_at(self, pos) -> int:
+        if self.focus < 0:
+            return -1
+        return next((i for i in range(len(self._rows)) if self._row_rect(i).contains(pos)), -1)
+
+    @staticmethod
+    def _row_rect(i: int) -> QRectF:
+        return QRectF(30, 206 + i * 38, 400, 33)
+
     def show_line(self, k: int):
+        self.focus = -1
         self.k = k % len(self.lines)
         self._since = time.monotonic()
         if self.gyro is not None and self.k in self.LINE_OF:   # its sculpture swings round to the front, right of centre
@@ -514,8 +544,12 @@ class HomeStage(QWidget):
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
+        r = self._row_at(e.position())
+        if r >= 0:
+            self.chosen.emit(self._rows[r][1])
+            return
         if self._button().contains(e.position()):
-            self.opened.emit(self.lines[self.k][0])
+            self.opened.emit("analyse" if self.focus >= 0 else self.lines[self.k][0])
             return
         for i in range(len(self.lines)):
             if self._dash(i).adjusted(-6, -3, 8, 3).contains(e.position()):
@@ -538,7 +572,8 @@ class HomeStage(QWidget):
             return
         hot = self._button().contains(e.position())
         self._over = self._at(e.position())
-        self.setCursor(Qt.PointingHandCursor if hot or x < 26 or self._over >= 0 else Qt.OpenHandCursor)
+        self._row = self._row_at(e.position())
+        self.setCursor(Qt.PointingHandCursor if hot or x < 26 or self._over >= 0 or self._row >= 0 else Qt.OpenHandCursor)
         if hot != self._hot:
             self._hot = hot
             self.update()
@@ -547,7 +582,7 @@ class HomeStage(QWidget):
         if self._press is not None and (e.position() - self._press).manhattanLength() < 5:
             i = self._at(e.position())
             if i >= 0:
-                self.show_line(self.LINE_OF[i])
+                self.show_projects(i)
         self._drag = self._press = None
         self.setCursor(Qt.OpenHandCursor)
 
@@ -620,6 +655,13 @@ class HomeStage(QWidget):
         # the line: letters rise in one after another
         t = time.monotonic() - self._since if motion_enabled() else 9.0
         _key, head, last, text, action = self.lines[self.k]
+        listing = self.focus >= 0
+        if listing:
+            from ..core.activity import APP_LABELS
+            from .gyro3d import ORBIT
+            head, last, action = "", ORBIT[self.focus][0], "Analyse another"
+            text = "" if self._rows else f"No {APP_LABELS[self.APPS[self.focus]]} projects yet. Analyse one and it appears here."
+            sub = f"Your latest {APP_LABELS[self.APPS[self.focus]]} projects" + ("  ·  open now" if self.APPS[self.focus] in self.running else "")
         f = QFont(theme.DISPLAY)
         f.setPixelSize(76 if W > 1000 else 60)
         f.setWeight(QFont.Light)
@@ -630,7 +672,7 @@ class HomeStage(QWidget):
         from .fx import warm_gradient
         for row, (words, font) in enumerate(((head, f), (last, fi))):
             m = QFontMetricsF(font)
-            y = 168 + row * 74
+            y = 168 + row * 74 - (112 if listing else 0)
             fill = warm_gradient(30, 30 + m.horizontalAdvance(words)) if row else QColor(C["text"])
             for i, ch in enumerate(words):
                 a = ease((t - n * .028) / .8)
@@ -648,6 +690,19 @@ class HomeStage(QWidget):
         p.setFont(g)
         p.setPen(QColor(C["text2"]))
         p.drawText(QRectF(31, 268 + (1 - a) * 12, max(260, min(400, self._left() - 10)), 56), Qt.TextWordWrap | Qt.AlignLeft, text)
+        if listing:
+            p.setPen(QColor(C["text2"]))
+            p.drawText(QRectF(31, 158, 420, 26), Qt.AlignLeft | Qt.AlignVCenter, sub)
+            for i, (name, _path, health) in enumerate(self._rows):
+                r = self._row_rect(i)
+                p.setPen(QPen(QColor(248, 220, 170, 150 if i == self._row else 50), 1))
+                p.setBrush(QColor(10, 7, 5, 175) if i != self._row else QColor(70, 46, 22, 200))
+                p.drawRoundedRect(r, 11, 11)
+                p.setPen(QColor(244, 236, 225))
+                p.drawText(r.adjusted(14, 0, -90, 0), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(name, Qt.ElideMiddle, int(r.width() - 110)))
+                p.setPen(QColor(lt))
+                p.drawText(r.adjusted(0, 0, -14, 0), Qt.AlignRight | Qt.AlignVCenter, health)
         p.setOpacity(1)
         b = self._button().translated(0, -2 if self._hot else 0)
         grad = QLinearGradient(b.topLeft(), b.bottomLeft())

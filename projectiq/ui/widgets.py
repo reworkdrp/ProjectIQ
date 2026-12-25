@@ -812,7 +812,7 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     ol.setSpacing(0)
     head = QWidget()
     hl = QHBoxLayout(head)
-    hl.setContentsMargins(36, 26, 36, 18)
+    hl.setContentsMargins(36, 22, 36, 14)
     from .fx import TitleLabel
     t = TitleLabel(title)
     title_row = hbox(t, spacing=10)
@@ -833,7 +833,15 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     rb.setSpacing(8)
     if right:
         rb.addWidget(right)
-    hl.addWidget(right_box, 0, Qt.AlignBottom)
+    from .relics import SCENES, Relic
+    side = QVBoxLayout()
+    side.setSpacing(2)
+    side.addStretch(1)
+    if title.lower() in SCENES:                              # the section's 3D object, above the page's buttons
+        outer.relic = Relic(title)
+        side.addWidget(outer.relic, 0, Qt.AlignRight)
+    side.addWidget(right_box, 0, Qt.AlignRight)
+    hl.addLayout(side)
     ol.addWidget(head)
     body = QWidget()
     bl = QVBoxLayout(body)
