@@ -219,7 +219,7 @@ def test_every_section_has_its_own_object(app, fresh_db):
         assert found and found[0].scene is not None, k
 
 
-def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db):
+def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db, monkeypatch):
     from projectiq.ui import gyro3d, relics as L
     from projectiq.ui.main_window import MainWindow
     w = MainWindow()
@@ -232,6 +232,12 @@ def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db):
         assert not r.isVisible() and a.im is None                      # no driver: the page is just as it was
         return
     assert a.title == "fix"
+    monkeypatch.setattr(gyro3d.shared(), "slow", True)                   # no graphics card: one still picture per section
+    a.play("library")
+    assert not a.im.isNull() and not a.advance(.05)
+    a.play("fix")
+    monkeypatch.setattr(gyro3d.shared(), "slow", False)
+    a.scale, a.still = 1.0, False
     QTest.mouseClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(140, 70))
     assert a.burst > .8
     QTest.mousePress(r, Qt.LeftButton, Qt.NoModifier, QPoint(100, 70))

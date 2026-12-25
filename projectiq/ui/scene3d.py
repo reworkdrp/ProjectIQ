@@ -516,6 +516,8 @@ class HomeStage(QWidget):
             self._tried = True
             from .gyro3d import shared
             self.gyro = shared()
+            if self.gyro is not None and self.gyro.slow:
+                self.gyro = None                                 # no graphics card: the ready-made pictures
         if self.gyro is None:
             return
         from PySide6.QtCore import QSize

@@ -73,6 +73,10 @@ class Actor:
         g = G.shared()
         if self.scene is None or g is None:
             return False
+        if g.slow:
+            self.scale, self.still = .5, True
+            if self.im is not None and not self.held:
+                return False
         if BUSY:
             self.share += (max(BUSY.values()) - self.share) * .15
         self.busy += ((1.0 if BUSY else 0.0) - self.busy) * .10

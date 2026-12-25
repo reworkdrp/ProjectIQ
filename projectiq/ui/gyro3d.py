@@ -237,6 +237,7 @@ class Gyro:
                 im, _ = g.render(QSize(64, 64), 0, 0, 0, 0)
                 if im.isNull() or im.pixelColor(32, 32).alpha() < 200:
                     raise RuntimeError("nothing was drawn")
+                g._measure()
                 return g
             finally:
                 db.set_setting("gyro3d.trying", False)
@@ -277,6 +278,7 @@ class Gyro:
             self.dloc = {k: self.deep.uniformLocation(k) for k in ("M", "VP", "ortho")}
             self.quality = 1                                      # 0: no shadows (slow PCs)
             self.shade = self.seen = None
+            self.slow = False
             def ring(r, w, t):
                 """A machined ring: rounded edges, a groove down the middle and fine marks, like an instrument."""
                 body = B.lathe([(r - t, 0), (r - t, w), (r, w), (r, w * .34), (r - t * .22, w * .30), (r - t * .22, -w * .30), (r, -w * .34), (r, -w), (r - t, -w),
@@ -310,6 +312,28 @@ class Gyro:
             self.extra: dict = {}
         finally:
             self.ctx.doneCurrent()
+
+    def _measure(self):
+        """Is there a real graphics card? Without one the processor draws everything: then objects are still pictures without
+        shadows, drawn once, and the home page uses its ready-made ones."""
+        import os
+        import time
+        name = ""
+        if self.ctx.makeCurrent(self.surface):
+            try:
+                name = str(self.gl.glGetString(0x1F01) or "")     # GL_RENDERER
+            finally:
+                self.ctx.doneCurrent()
+        soft = any(k in name.lower() for k in ("llvmpipe", "softpipe", "swiftshader", "gdi generic", "basic render"))
+        took = 1.0
+        for _ in range(1 if soft else 4):                         # the first ones also set things up: the quickest counts
+            t = time.perf_counter()
+            self.render(QSize(320, 240), 0, 0, 0, 0)
+            took = min(took, time.perf_counter() - t)
+        self.slow = (soft or took > .08) and os.environ.get("PROJECTIQ_FULL_3D") != "1"
+        if self.slow:
+            self.quality = 0
+        logging.info("live 3D on %s (%.0f ms)%s", name or "unknown", took * 1000, ": still pictures" if self.slow else "")
 
     def _begin(self, size: QSize):
         """Bind a cleared picture of this size. Call with the context current."""
