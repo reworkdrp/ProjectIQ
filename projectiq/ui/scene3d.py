@@ -289,7 +289,27 @@ class Ring(Scene3D):
         self.items = [i for i in items if i[1] > 0][:12]
         self.centre = centre
         self.pitch, self.mid, self.yaw, self.zoom = .80, .52, .3, 1.12
+        self.gone: set[int] = set()
+        self._boom = None
+        self._bits: list = []
         self._wake()
+
+    def burst(self, which) -> bool:
+        """Parts that were cleared fly off in pieces. False when there's nothing to show."""
+        self.gone = {i for i in which if 0 <= i < len(self.items)}
+        if not self.gone or not motion_enabled() or not self.isVisible():
+            return False
+        rnd = random.Random(3)
+        self._boom = time.monotonic()
+        self._bits = [(rnd.choice(sorted(self.gone)), rnd.random(), rnd.random(), rnd.uniform(.5, 1.6), rnd.uniform(-1, 1), rnd.uniform(.03, .085))
+                      for _ in range(260)]
+        self._t.start()
+        return True
+
+    def _tick(self):
+        super()._tick()
+        if self._boom is not None and not self._t.isActive():
+            self._t.start()
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -320,6 +340,10 @@ class Ring(Scene3D):
         shapes: dict[int, QPainterPath] = {}
         for i, b0, b1, first, last, am in sorted(slices, key=lambda s: -depth(s)):
             k = self._lift.get(i, 0.0)
+            boom = min(1.0, (time.monotonic() - self._boom) / 1.1) if self._boom is not None and i in self.gone else 0.0
+            if boom > .30:
+                continue                                    # now it's pieces
+            k += boom * 4
             ox, oz, oy = math.cos(am) * .16 * k, math.sin(am) * .16 * k, .22 * k
             col = QColor(self.items[i][3])
             P = lambda r, an, y: (math.cos(an) * r + ox, y + oy, math.sin(an) * r + oz)               # noqa: E731
@@ -345,10 +369,32 @@ class Ring(Scene3D):
         for s in shapes.values():
             s.setFillRule(Qt.WindingFill)
         self._shapes = list(shapes.items())
+        if self._boom is not None:
+            u = min(1.0, (time.monotonic() - self._boom) / 1.1)
+            g = max(0.0, (u - .18) / .82)
+            if g > 0:
+                p.setPen(Qt.NoPen)
+                edge = np.concatenate([[0], np.cumsum(share)])
+                for i, a, rr_, sp, sd, sz in self._bits:
+                    an = -math.pi / 2 + (edge[i] + (edge[i + 1] - edge[i]) * a) * 2 * math.pi + sd * g * .5
+                    rad = r0 + (r1 - r0) * rr_ + sp * g * 1.5
+                    y = th * a + sp * g * 1.5 - 1.7 * g * g
+                    q, d = self.project(np.array([[math.cos(an) * rad, y, math.sin(an) * rad]]))
+                    s = sz * (1 - g * .6) * 520 / float(d[0])
+                    col = QColor(self.items[i][3]).lighter(100 + int(40 * rr_))
+                    col.setAlphaF(max(0.0, 1 - g) ** .7)
+                    p.setBrush(col)
+                    p.save()
+                    p.translate(QPointF(*q[0]))
+                    p.rotate(sd * 420 * g + a * 90)
+                    p.drawRect(QRectF(-s / 2, -s / 2, s, s))
+                    p.restore()
+            if u >= 1:
+                self._boom = None
         c = self.project(np.array([[0, .1, 0]]))[0][0]
-        for text, size, dy, col, w in ((self.centre[0], 25, -10, C["text"], QFont.DemiBold), (self.centre[1], 11, 14, C["text3"],
+        for text, size, dy, col, w in ((self.centre[0], theme.display_px(22), -10, C["text"], QFont.DemiBold), (self.centre[1], 11, 14, C["text3"],
                                                                                          QFont.Medium)):
-            f = QFont(theme.DISPLAY if size > 20 else self.font().family())
+            f = QFont(theme.DISPLAY if size > 15 else self.font().family())
             f.setPixelSize(size)
             f.setWeight(w)
             p.setFont(f)
@@ -366,7 +412,7 @@ class HomeStage(QWidget):
     """The home page's stage: the golden gyroscope in live 3D (gyro3d), four small sculptures circling it, sparks, and what
     ProjectIQ does in four lines, one for each sculpture. It leans towards the pointer, spins with a drag, turns as the page
     scrolls; a click on a sculpture brings up its line. Without live 3D: a Blender-rendered loop.
-    lines: (key, first words, last words in italic, text, button). LINE_OF: sculpture → line."""
+    lines: (key, first words, last words in bold, text, button). LINE_OF: sculpture → line."""
     LINE_OF = (0, 2, 1, 3)
     APPS = ("blender", "resolve", "aftereffects", "unreal")
     chosen = Signal(str)                                    # a project in the list was clicked
@@ -663,10 +709,12 @@ class HomeStage(QWidget):
             text = "" if self._rows else f"No {APP_LABELS[self.APPS[self.focus]]} projects yet. Analyse one and it appears here."
             sub = f"Your latest {APP_LABELS[self.APPS[self.focus]]} projects" + ("  ·  open now" if self.APPS[self.focus] in self.running else "")
         f = QFont(theme.DISPLAY)
-        f.setPixelSize(76 if W > 1000 else 60)
+        f.setPixelSize(theme.display_px(64 if W > 1000 else 50))
         f.setWeight(QFont.Light)
         fi = QFont(f)
-        fi.setItalic(True)
+        fi.setWeight(QFont.DemiBold)
+        for ff in (f, fi):                                 # spacing also turns joined letters (tt, fi) off: each one is drawn alone
+            ff.setLetterSpacing(QFont.AbsoluteSpacing, -.6)
         n = 0
         from PySide6.QtGui import QFontMetricsF
         from .fx import warm_gradient
@@ -680,6 +728,7 @@ class HomeStage(QWidget):
                 if a <= 0 or ch == " ":
                     continue
                 path = QPainterPath()
+                path.setFillRule(Qt.WindingFill)
                 path.addText(30 + m.horizontalAdvance(words[:i]), y + (1 - a) * 34, font, ch)
                 p.setOpacity(a)
                 p.fillPath(path, fill)
@@ -830,7 +879,7 @@ class FlowMap(QWidget):
             box = r.adjusted(14, 10, -12, -8)
             for text, size, y, col, fam, w in (
                     (title, 11, 0, C["text3"], None, QFont.DemiBold),
-                    (value, 25, 16, lt if done and theme.MODE == "dark" else C["text"], theme.DISPLAY, QFont.DemiBold),
+                    (value, theme.display_px(21), 17, lt if done and theme.MODE == "dark" else C["text"], theme.DISPLAY, QFont.DemiBold),
                     (note, 11, 52, C["text2"], None, QFont.Medium)):
                 f = QFont(fam or self.font().family())
                 f.setPixelSize(size)
@@ -839,3 +888,48 @@ class FlowMap(QWidget):
                 p.setPen(QColor(col))
                 line = QRectF(box.x(), box.y() + y, box.width(), size * 1.5)
                 p.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(text, Qt.ElideRight, int(box.width())))
+
+
+class FontTile(QWidget):
+    """A heading face to choose, shown in itself."""
+    clicked = Signal()
+
+    def __init__(self, name: str, about: str, on: bool):
+        super().__init__()
+        self.name, self.about, self.on = name, about, on
+        self.setFixedHeight(92)
+        self.setMinimumWidth(130)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(f"{name}: {about}")
+
+    def enterEvent(self, _):
+        self.update()
+
+    def leaveEvent(self, _):
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        c = QColor(warm()[1])
+        c.setAlphaF(.95 if self.on else .55 if self.underMouse() else .22)
+        p.setPen(QPen(c, 1.6 if self.on else 1))
+        p.setBrush(QColor(255, 225, 180, 26 if self.on or self.underMouse() else 10))
+        p.drawRoundedRect(r, 13, 13)
+        k = theme.DISPLAY_FONTS[self.name][0]
+        f = QFont(self.name)
+        f.setPixelSize(round(23 * k))
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor(C["text"]))
+        p.drawText(r.adjusted(14, 12, -8, -40), Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(self.name, Qt.ElideRight, int(r.width() - 22)))
+        g = QFont(self.font())
+        g.setPixelSize(12)
+        p.setFont(g)
+        p.setPen(QColor(C["text3"]))
+        p.drawText(r.adjusted(14, 52, -8, -12), Qt.AlignLeft | Qt.AlignVCenter, self.about)

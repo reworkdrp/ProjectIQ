@@ -1,5 +1,5 @@
 """Light and motion that answer to the pointer, after the Advitam website: a warm light under the pointer on glass
-panels, a soft gold ribbon behind the cursor, headings whose letters rise in with a gold-to-coral italic, figures that
+panels, a soft gold ribbon behind the cursor, headings whose letters rise in with a gold-to-coral last word, figures that
 flip in, and a liquid lens for comparing pictures.
 
 Rules that keep the app smooth: nothing here runs while the pointer is still or the window is in the background, only
@@ -38,7 +38,7 @@ def warm_gradient(x0: float, x1: float) -> QLinearGradient:
 
 # ================================================================ headings
 class TitleLabel(QLabel):
-    """A page title: light serif, its last word in a gold-to-coral italic. Letters rise in when the page opens."""
+    """A page title: light, its last word bold in gold to coral. Letters rise in when the page opens."""
 
     def __init__(self, title: str):
         super().__init__(theme.title_html(title))
@@ -46,6 +46,7 @@ class TitleLabel(QLabel):
         self.setTextFormat(Qt.RichText)
         self.setAccessibleName(title)
         self.setProperty("plain", title)
+        self._need = 0
         self.title = title
         self._t = 1.0
         self._glyphs = None
@@ -55,6 +56,17 @@ class TitleLabel(QLabel):
         self._anim.setEndValue(1.0)
         self._anim.setDuration(620 + 14 * len(title))
         self._anim.valueChanged.connect(self._step)
+
+    def sizeHint(self):
+        self._build()
+        s = super().sizeHint()
+        s.setWidth(max(s.width(), self._need))
+        return s
+
+    def minimumSizeHint(self):
+        s = super().minimumSizeHint()
+        s.setWidth(max(s.width(), min(self._need, 420)))
+        return s
 
     def _step(self, v):
         self._t = float(v)
@@ -78,7 +90,9 @@ class TitleLabel(QLabel):
         f.setFamily(theme.DISPLAY)
         f.setWeight(QFont.Light)
         fi = QFont(f)
-        fi.setItalic(True)
+        fi.setWeight(QFont.DemiBold)
+        for ff in (f, fi):                                 # spacing also turns joined letters (tt, fi) off: each one is drawn alone
+            ff.setLetterSpacing(QFont.AbsoluteSpacing, -.6)
         fm = QFontMetricsF(f)
         y = (self.height() - fm.height()) / 2 + fm.ascent()
         x, out = 0.0, []
@@ -88,9 +102,14 @@ class TitleLabel(QLabel):
             for i, ch in enumerate(text):
                 if ch != " ":
                     p = QPainterPath()
+                    p.setFillRule(Qt.WindingFill)
                     p.addText(x0 + m.horizontalAdvance(text[:i]), y, font, ch)
                     out.append((p, it))
             x = x0 + m.horizontalAdvance(text)
+        need = int(x) + 8                                  # the letters are drawn by hand: make sure they all fit
+        if need != self._need:
+            self._need = need
+            self.updateGeometry()
             if it:
                 self._span = (x0, x)
         self._glyphs = out
@@ -233,6 +252,7 @@ class PointerFX(QObject):
         self.ribbon = Ribbon(win)
         self.card = None
         self.fading: dict = {}
+        self.tilts: dict = {}                                 # clickable cards leaning towards the pointer
         self._pos = QCursor.pos()
         self._last = time.monotonic()
         self._moved = 0.0
@@ -262,6 +282,44 @@ class PointerFX(QObject):
             if c is not None:
                 self._light(c, None)
         self.card, self.fading = None, {}
+        for c in list(self.tilts):
+            self._untilt(c)
+
+    def _untilt(self, card):
+        t = self.tilts.pop(card, None)
+        try:
+            if t is not None and card.graphicsEffect() is t:
+                card.setGraphicsEffect(None)
+        except RuntimeError:
+            pass
+
+    @staticmethod
+    def _leans(c) -> bool:
+        """Clickable cards and small tiles; not panels you type or click in, where things must hold still."""
+        if c.objectName() != "Card" or c.width() > 760 or c.height() > 420:
+            return False
+        if c.property("hover") == "true":
+            return True
+        from PySide6.QtWidgets import QAbstractButton, QAbstractSlider, QAbstractSpinBox, QComboBox, QLineEdit
+        return c.height() < 260 and not any(c.findChildren(k) for k in (QAbstractButton, QLineEdit, QComboBox, QAbstractSlider, QAbstractSpinBox))
+
+    def _tilting(self, pos):
+        """Lean the card under the pointer; let the others settle, then free them."""
+        from .motion import SWITCHING, Tilt
+        c = self.card
+        try:
+            if c is not None and pos is not None and not SWITCHING and self._leans(c) and c not in self.tilts and c.graphicsEffect() is None:
+                self.tilts[c] = Tilt(c)
+                c.setGraphicsEffect(self.tilts[c])
+        except RuntimeError:
+            self.card = c = None
+        for k, t in list(self.tilts.items()):
+            try:
+                t.aim(QPointF(k.mapFromGlobal(pos)) if k is c and pos is not None else None)
+                if not t.step():
+                    self._untilt(k)
+            except RuntimeError:
+                self.tilts.pop(k, None)
 
     @staticmethod
     def _light(card, glow):
@@ -297,7 +355,8 @@ class PointerFX(QObject):
                 self.ribbon.head = None
         if self.light_on:
             self._lights(pos if inside else None, now, lively)
-        want = 16 if lively or self.ribbon.busy or self.fading else 90
+            self._tilting(pos if inside else None)
+        want = 16 if lively or self.ribbon.busy or self.fading or any(t.tk == 0 or lively for t in self.tilts.values()) else 90
         if self.timer.interval() != want:
             self.timer.setInterval(want)
 

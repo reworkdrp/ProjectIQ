@@ -35,7 +35,7 @@ def _splash_pixmap(fallback) -> QPixmap:
 
 
 def apply_font(app) -> None:
-    """Cormorant Garamond (bundled) for all text; falls back to the system face if it can't be loaded."""
+    """Manrope (bundled) for all text; falls back to the system face if it can't be loaded."""
     theme.load_fonts()
     fam = theme.FONT if theme.FONT in QFontDatabase.families() else (
         theme.FONT_FALLBACK if theme.FONT_FALLBACK in QFontDatabase.families() else app.font().family())
@@ -44,8 +44,6 @@ def apply_font(app) -> None:
     f.setPointSize(10)
     if fam == "Manrope":
         f.setWeight(QFont.Medium)            # a touch above Regular: crisp on dark glass
-    elif fam == theme.DISPLAY:
-        f.setWeight(QFont.DemiBold)          # serif fallback: Cormorant's strokes are fine, SemiBold reads better
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
 

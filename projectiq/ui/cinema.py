@@ -28,8 +28,8 @@ from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient, QPainter, Q
                            QRegion)
 from PySide6.QtWidgets import QWidget
 
-FPS = 20
-GLASS_EVERY = 5      # glass panels (and what's in them) refresh every 5th frame: 4 times a second
+FPS = 30                # a slow PC drops to 20 by itself
+GLASS_EVERY = 5      # glass panels (and what's in them) refresh every 5th frame: 6 times a second
 HERO_FPS = 20          # = FPS: one rendered frame per tick, no blending between frames
 FADE_MS = 420         # scene crossfade, eased; about as long as the page swap
 ASSETS = Path(__file__).parent / "assets" / "heroes"
@@ -210,6 +210,10 @@ class CinemaBackdrop(QWidget):
         self._timer.setInterval(int(1000 / FPS))
         self._timer.timeout.connect(self._tick)
         self._seed()
+        from .relics import Actor
+        self.actor = Actor()                          # the section's 3D object
+        self._acted = time.monotonic()
+        self._paint_cost: list[float] = []
 
     # ------------------------------------------------------------------ control
     def set_scene(self, page_or_stage: str | None):
@@ -268,10 +272,20 @@ class CinemaBackdrop(QWidget):
         if self.width() > 0 and self.height() > 0:
             self._mouse = QPointF(min(1, max(0, pos.x() / self.width())), min(1, max(0, pos.y() / self.height())))
         self._ticks += 1
+        now = time.monotonic()
+        dt, self._acted = min(.1, now - self._acted), now
+        if self._frozen is None or now >= self._frozen_until:       # a page switch has the stage: it goes on after
+            a = self.actor
+            a.mx, a.my = self._mouse.x() * 2 - 1, self._mouse.y() * 2 - 1
+            a.advance(dt)
         if self._ticks % GLASS_EVERY == 0 or self._prev is not None or self._frozen is not None:
             self.update()                               # everything, glass panels included
         else:
-            self.update(self._open_region())            # only the stage between the panels
+            reg = self._open_region()                   # only the stage between the panels…
+            a, quick = self.actor, self._timer.interval() < 40
+            if a.im is not None and self._ticks % (1 if a.lively and quick else 2 if quick or a.lively else GLASS_EVERY) == 0:
+                reg = reg.united(a.rect().toAlignedRect() & self.rect())   # …and the object, through the glass as well
+            self.update(reg)
 
     def _open_region(self) -> QRegion:
         """The parts of the window not covered by panels, controls or text. Redrawing only these keeps the
@@ -284,8 +298,8 @@ class CinemaBackdrop(QWidget):
             for wdg in self.findChildren(QWidget):
                 if not wdg.isVisible() or wdg.width() * wdg.height() > area * 0.5 or wdg.width() < 6:
                     continue
-                if not wdg.window() is self.window():
-                    continue
+                if not wdg.window() is self.window() or type(wdg) is QWidget or getattr(wdg, "see_through", False):
+                    continue                          # plain containers have nothing of their own to redraw
                 reg = reg.subtracted(QRegion(QRect(wdg.mapTo(self, QPoint(0, 0)), wdg.size())))
             self._open, self._occl_at, self._open_size = reg, now, self.size()
         return self._open
@@ -430,6 +444,7 @@ class CinemaBackdrop(QWidget):
         self._frozen, self._frozen_until = pm, time.monotonic() + ms / 1000.0
 
     def paintEvent(self, e):
+        t0 = time.perf_counter()
         p = QPainter(self)
         p.setClipRect(e.rect())
         if self._frozen is not None:
@@ -447,6 +462,12 @@ class CinemaBackdrop(QWidget):
         self._paint(p, t)
         self._paint_prev(p)
         p.end()
+        self._paint_cost.append(time.perf_counter() - t0)
+        if len(self._paint_cost) >= 60:                             # keep well inside the frame, or slow down
+            c, self._paint_cost = sorted(self._paint_cost)[30], []
+            want = int(1000 / (FPS if c < .011 else 20))
+            if c < .008 or c > .013:
+                self._timer.setInterval(want)
 
     def _paint_prev(self, p: QPainter):
         """The scene being left, fading out over the new one."""
@@ -512,7 +533,9 @@ class CinemaBackdrop(QWidget):
             p.setOpacity(0.35 if light else 0.80)
             p.drawImage(QRectF(0, 0, W, H), layer)
             p.setOpacity(1.0)
-        if cheap:                       # the frosted copy only needs the big shapes: base, light, hero
+        if cheap:                       # the frosted copy only needs the big shapes: base, light, objects
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            self.actor.paint(p)
             self._paint_hero(p, t, st, light, W, H, lx, ly, add)
             return
         # far stars: tiny, twinkling, barely moving
@@ -536,6 +559,9 @@ class CinemaBackdrop(QWidget):
             spr = self._sprite(st["star"] if not light else "#3A3A3A", 4, 0)
             p.drawImage(QPointF(((x - lx * 0.03) % 1) * W, ((y - ly * 0.03 - t * 0.004 * b) % 1) * H), spr)
         self._paint_hero(p, t, st, light, W, H, lx, ly, add)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        p.setOpacity(1.0)
+        self.actor.paint(p)
         self._paint_front(p, t, st, light, W, H, lx, ly, add)
 
     def _pattern(self, p, t, st, W, H):

@@ -306,18 +306,96 @@ def scan(progress: Progress | None = None, cancel: threading.Event | None = None
 
 
 # ------------------------------------------------------------------ cleaning
-def running_apps() -> set[str]:
+def app_states() -> dict[str, dict]:
+    """{app: {"state": "open" | "rendering" | "left over", "pids": [...]}} for the creative apps with a process.
+
+    A process alone doesn't mean an app is open: Resolve and Blender can stay behind, unseen, after they're closed. So
+    "open" needs a window on the screen, "rendering" is Blender working without one, and the rest is left over."""
     try:
         import psutil
-    except Exception:
-        return set()
-    out = set()
-    for p in psutil.process_iter(["name"]):
+    except Exception:                                          # noqa: BLE001
+        return {}
+    import sys
+    windows = None
+    if sys.platform == "win32":
+        try:
+            from .activity import _windows_titles
+            windows = set(_windows_titles()[0])
+        except Exception:                                      # noqa: BLE001 — can't look: be careful, call it open
+            windows = None
+    out: dict[str, dict] = {}
+    rank = {"open": 0, "rendering": 1, "left over": 2}
+    for p in psutil.process_iter(["name", "pid", "cmdline"]):
         n = (p.info.get("name") or "").lower().replace(".exe", "")
-        for app, names in PROCESSES.items():
-            if any(n.startswith(x) for x in names):
-                out.add(app)
+        app = next((a for a, names in PROCESSES.items() if n in names), None)
+        if app is None:
+            continue
+        args = [str(a).lower() for a in p.info.get("cmdline") or []]
+        if windows is None or p.info["pid"] in windows:
+            st = "open"
+        elif {"-b", "--background", "-run=pythonscript"} & set(args) or any(a.startswith("-run=") for a in args):
+            st = "rendering"
+            if any("projectiq" in a for a in args):            # one of ours, whose ProjectIQ has gone: nobody's waiting for it
+                try:
+                    if p.parent() is None:
+                        st = "left over"
+                except psutil.Error:
+                    continue
+        else:
+            st = "left over"
+        cur = out.setdefault(app, {"state": st, "pids": []})
+        if rank[st] < rank[cur["state"]]:
+            cur["state"], cur["pids"] = st, []
+        if cur["state"] == st:
+            cur["pids"].append(p.info["pid"])
     return out
+
+
+def running_apps() -> dict[str, str]:
+    """Apps whose caches must be left alone right now, and why."""
+    why = {"open": "is open. Close it, then clear again", "rendering": "is rendering in the background. Clear again when it's done",
+           "left over": "was closed but part of it is still running"}
+    return {a: why[s["state"]] for a, s in app_states().items()}
+
+
+def end_leftovers(apps) -> list[str]:
+    """End what closed apps left running (only after the user agreed). Looks again first: an app that has a window by now,
+    or is still busy finishing (saving), is not touched. Returns the apps that couldn't be ended."""
+    import psutil
+    left = []
+    for app in apps:
+        st = app_states().get(app)
+        if st is None:
+            continue
+        procs = []
+        for pid in st["pids"] if st["state"] == "left over" else []:
+            try:
+                p = psutil.Process(pid)
+                if p.cpu_percent(1.0) > 25:                    # still working: let it finish
+                    procs = []
+                    break
+                procs.append(p)
+            except psutil.Error:
+                continue
+        if st["state"] != "left over" or not procs:
+            if app in app_states():
+                left.append(app)
+            continue
+        for p in procs:
+            try:
+                p.terminate()
+            except psutil.Error:
+                pass
+        _gone, alive = psutil.wait_procs(procs, timeout=6)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+        psutil.wait_procs(alive, timeout=3)
+        if app in app_states():
+            left.append(app)
+    return left
 
 
 def _protected(path: str) -> bool:
@@ -369,7 +447,7 @@ def clean(items: list[dict], progress: Progress | None = None, cancel: threading
             break
         progress(int(100 * n / max(1, len(items))), f"Clearing {it['title']}")
         if it["app"] in busy:
-            skipped.append((it, f"{APP_NAMES[it['app']]} is open — close it first"))
+            skipped.append((it, f"{APP_NAMES[it['app']]} {busy[it['app']]}"))
             continue
         for p in it["paths"]:
             why = check_target(it, p)
@@ -392,7 +470,8 @@ def clean(items: list[dict], progress: Progress | None = None, cancel: threading
     db.set_setting("space.freed_total", float(db.get_setting("space.freed_total", 0) or 0) + freed)
     db.set_setting("space.last_clean", time.time())
     progress(100, "Done")
-    return {"freed": freed, "cleaned": done, "skipped": [(i["id"], why) for i, why in skipped]}
+    return {"freed": freed, "cleaned": done, "skipped": [(i["id"], why) for i, why in skipped],
+            "left": [(i["title"], i["size"], why) for i, why in skipped]}
 
 
 # ------------------------------------------------------------------ drives

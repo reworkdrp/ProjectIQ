@@ -181,6 +181,16 @@ class SettingsPage(QWidget):
         fx.toggled.connect(lambda v: (db.set_setting("appearance.effects_3d", v), state.settings_changed.emit()))
         c3.lay.addWidget(fx)
         self.body.addWidget(c3)
+        cf = Card(padding=20)
+        cf.lay.addLayout(card_header("Heading font", "Used for titles and big numbers"))
+        from ..scene3d import FontTile
+        row = hbox(spacing=10)
+        for name, (_k, about) in theme.DISPLAY_FONTS.items():
+            t = FontTile(name, about, name == theme.DISPLAY)
+            t.clicked.connect(lambda n=name: self._set_font(n))
+            row.addWidget(t, 1)
+        cf.lay.addLayout(row)
+        self.body.addWidget(cf)
         c2 = Card(padding=20)
         c2.lay.addLayout(card_header("Motion & behaviour"))
         anim = QCheckBox("Smooth transitions and animations")
@@ -206,6 +216,16 @@ class SettingsPage(QWidget):
             rc.action.connect(lambda a, k: getattr(self.window(), "radial_action", lambda *_: None)(a, k))
             self._radial_demo = rc
         rc.open_menu(app="blender")
+
+    def _set_font(self, name: str):
+        """New heading face: the window is built again in it, on the same page, like switching light and dark."""
+        if name == theme.DISPLAY:
+            return
+        get_db().set_setting("appearance.heading_font", name)
+        theme.set_display(name)
+        from ..app import rebuild_window
+        win = self.window()
+        QTimer.singleShot(0, lambda: rebuild_window(win, theme.MODE))
 
     def _set_mode(self, key: str):
         win = self.window()

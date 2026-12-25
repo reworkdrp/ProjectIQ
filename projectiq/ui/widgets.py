@@ -76,6 +76,12 @@ def run_bg(fn: Callable, on_done=None, on_fail=None, on_progress=None, *args, **
         w.signals.failed.connect(on_fail)
     if on_progress:
         w.signals.progress.connect(on_progress)
+        from .relics import BUSY
+        me = id(w)
+        BUSY[me] = 0.0
+        w.signals.progress.connect(lambda v, _m="": BUSY.__setitem__(me, max(0.0, min(1.0, v / 100))) if me in BUSY else None)
+        w.signals.done.connect(lambda *_: BUSY.pop(me, None))
+        w.signals.failed.connect(lambda *_: BUSY.pop(me, None))
     QThreadPool.globalInstance().start(w)
     return w
 

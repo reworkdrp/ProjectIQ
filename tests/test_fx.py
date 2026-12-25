@@ -219,22 +219,72 @@ def test_every_section_has_its_own_object(app, fresh_db):
         assert found and found[0].scene is not None, k
 
 
-def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db, monkeypatch):
+def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db):
     from projectiq.ui import gyro3d, relics as L
-    r = L.Relic("Fix")
-    r.show()
-    spin(app, .2)
+    from projectiq.ui.main_window import MainWindow
+    w = MainWindow()
+    w.resize(1300, 800)
+    w.show()
+    w.go("fix", animate=False)
+    spin(app, .3)
+    r, a = w.pages["fix"].findChildren(L.Relic)[0], w.centralWidget().actor
     if gyro3d.shared() is None:
-        assert not r.isVisible()                                       # no driver: the header is just as it was
+        assert not r.isVisible() and a.im is None                      # no driver: the page is just as it was
         return
+    assert a.title == "fix"
     QTest.mouseClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(140, 70))
-    assert r.burst == 1.0
+    assert a.burst > .8
     QTest.mousePress(r, Qt.LeftButton, Qt.NoModifier, QPoint(100, 70))
     QTest.mouseMove(r, QPoint(160, 70))
     QTest.mouseRelease(r, Qt.LeftButton, Qt.NoModifier, QPoint(160, 70))
-    assert r.turn > .3
-    r.draw()
-    assert not r._im.isNull()
+    assert abs(a.turn) > .3 and not a.held
+    a.play("convert")                                                   # turns into the next one through particles
+    assert a.k == 0 and a.cloud.shape == (L.N_POINTS, 13)
+    for _ in range(40):
+        assert a.advance(.05) and not a.im.isNull()
+    assert a.k == 1 and a.cloud is None
+    a.play(None)
+    assert a.im is None and not a.advance(.05)
+
+
+def test_particles_cover_every_object():
+    from projectiq.ui import relics as L
+    rnd = np.random.default_rng(1)
+    for title, scene in L.SCENES.items():
+        p, c = L.points(scene(1.0, 0), L.ZOOM.get(title, 1.0), rnd)
+        assert p.shape == c.shape == (L.N_POINTS, 3) and np.isfinite(p).all() and np.abs(p).max() < 4, title
+
+
+def test_only_quiet_cards_lean(app):
+    from PySide6.QtWidgets import QLineEdit
+    from projectiq.ui.fx import PointerFX
+    from projectiq.ui.motion import Tilt
+    from projectiq.ui.widgets import Card
+    tile, form = Card(), Card()
+    form.lay.addWidget(QLineEdit())
+    for c in (tile, form):
+        c.resize(300, 120)
+    assert PointerFX._leans(tile) and not PointerFX._leans(form)
+    t = Tilt(tile)
+    tile.setGraphicsEffect(t)
+    t.aim(QPointF(0, 0))
+    for _ in range(40):
+        t.step()
+    assert t.ry < -5 and t.rx > 5 and not tile.grab().isNull()
+    t.aim(None)
+    assert not [1 for _ in range(60) if t.step()][50:]
+
+
+def test_cleared_parts_leave_the_ring(app):
+    r = S3.Ring([("a", 5.0, "5 GB", "#ff8800"), ("b", 3.0, "3 GB", "#8888ff")], ("8 GB", "in caches"))
+    r.resize(400, 260)
+    r.show()
+    assert not r.burst([7])
+    if r.burst([0]):
+        for back in (.1, .5, 1.2):
+            r._boom -= back
+            r.grab()
+        assert r._boom is None
 
 
 def test_home_stage_lists_an_apps_projects(app, fresh_db, tmp_path):

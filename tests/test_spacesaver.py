@@ -85,11 +85,11 @@ def test_never_deletes_a_folder_holding_a_project(film):
 
 
 def test_skips_caches_of_an_open_app(film, monkeypatch):
-    monkeypatch.setattr(S, "running_apps", lambda: {"unreal"})
+    monkeypatch.setattr(S, "running_apps", lambda: {"unreal": "is open. Close it, then clear again"})
     items = [i for i in S.scan(roots=[str(film)])["items"] if i["app"] == "unreal"]
     res = S.clean(items)
     assert res["freed"] == 0 and (film / "game" / "DerivedDataCache").exists()
-    assert all("close it first" in why for _, why in res["skipped"])
+    assert all("Close it, then clear again" in why for _, why in res["skipped"])
 
 
 def test_refuses_renamed_or_protected_targets(film, tmp_path):
@@ -129,3 +129,36 @@ def test_page_lists_caches_by_app(film):
         assert app in text
     assert "can be freed safely" in text
     page.close()
+
+
+class _P:
+    def __init__(self, pid, name, cmd=(), cpu=0):
+        self.info, self.pid, self.cpu, self.alive = {"pid": pid, "name": name, "cmdline": list(cmd)}, pid, cpu, True
+
+    def cpu_percent(self, _s):
+        return self.cpu
+
+    def terminate(self):
+        self.alive = False
+
+
+def test_a_closed_app_that_left_a_process_behind_is_not_open(monkeypatch):
+    """Resolve and Blender showed as open although only hidden leftovers were running."""
+    import psutil
+    from projectiq.core import activity
+    procs = [_P(1, "Resolve.exe"), _P(2, "blender.exe"), _P(3, "blender.exe", ["blender", "-b", "a.blend", "-a"]), _P(4, "AfterFX.exe"),
+             _P(5, "resolve-helper.exe")]
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(activity, "_windows_titles", lambda: ({4: ["Adobe After Effects"]}, None, None))
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: [p for p in procs if p.alive])
+    st = S.app_states()
+    assert st["resolve"] == {"state": "left over", "pids": [1]}
+    assert st["blender"] == {"state": "rendering", "pids": [3]} and st["aftereffects"]["state"] == "open"
+    monkeypatch.setattr(psutil, "Process", lambda pid: next(p for p in procs if p.pid == pid))
+    monkeypatch.setattr(psutil, "wait_procs", lambda ps, timeout=0: (ps, []))
+    procs[2].alive = False
+    procs[0].cpu = 60                                                        # still saving: hands off
+    assert S.end_leftovers(["resolve"]) == ["resolve"] and procs[0].alive
+    procs[0].cpu = 0
+    assert S.end_leftovers(["resolve", "aftereffects"]) == ["aftereffects"] and not procs[0].alive and procs[3].alive
+    assert "resolve" not in S.running_apps()

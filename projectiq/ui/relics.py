@@ -1,6 +1,7 @@
 """One interactive 3D object for every section, in the page's header: it leans towards the pointer, spins with a drag, and
 a click sets it off. Each shows what the section does (gears that mesh for Fix, a box that fills for Pack & share…), in a
-metal that suits the section's light. All original shapes; drawn by the same live 3D as the home page (gyro3d)."""
+metal that suits the section's light. It stands large on the stage behind the page, and changing section turns one object
+into the next through a cloud of particles. All original shapes; drawn by the same live 3D as the home page (gyro3d)."""
 from __future__ import annotations
 
 import math
@@ -174,6 +175,7 @@ PARTS = {
     "pin": lambda: disc(.11, .55), "drop": lambda: G.sphere(.23), "wheel": lambda: G.torus(.98, .05), "glass": glass,
     "cap": lambda: disc(.68, .10), "post": lambda: disc(.045, 1.84), "sand": lambda: lathe([(0, 0), (.54, 0), (.34, .34), (.03, .70), (0, .70)]),
     "grain": lambda: G.sphere(.035, 10, 8), "bar": lambda: G.block(.30, 1.0, .30, (0, .5, 0), .035), "base": lambda: disc(1.25, .09),
+    "bead": lambda: G.sphere(.045, 14, 10), "halo1": lambda: G.torus(2.0, .05), "halo2": lambda: G.torus(1.55, .05),
 }
 
 
@@ -319,116 +321,251 @@ LIGHT = {"analyse": "#4FD3FF", "render forecast": "#4FD3FF", "versions": "#4FD3F
          "smart optimizer": "#A06BFF", "library": "#3FE0A5", "presets & nodes": "#3FE0A5"}
 
 
+def home(t, b):
+    """What the home page's gyroscope leaves behind: its rings and heart, as a starting point for particles."""
+    return [("halo1", [R(1.2, 1, 0, 0)], GOLD, .2, 0, 0), ("halo2", [R(1.1, 0, 0, 1)], GOLD, .2, 0, 0), ("ball", [S(1.3)], PEARL, .2, 0, 0)]
+
+
+_POINTS: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+N_POINTS = 3400
+
+
+def _surface(name: str) -> tuple[np.ndarray, np.ndarray]:
+    """(triangles, running share of area) of a part, for spreading particles evenly over it."""
+    if name not in _POINTS:
+        t = np.asarray(PARTS[name](), float)[:, :3].reshape(-1, 3, 3)
+        a = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+        _POINTS[name] = (t, np.cumsum(a))
+    return _POINTS[name]
+
+
+def points(scene, zoom: float, rnd) -> tuple[np.ndarray, np.ndarray]:
+    """Particles over a whole object: (positions, colours), sorted from bottom to top so shapes flow into each other."""
+    got = []
+    for name, steps, tint, *_ in scene:
+        t, area = _surface(name)
+        m = np.array(matrix(QMatrix4x4(), steps).copyDataTo(), float).reshape(4, 4)
+        got.append((t, area, m, tint, area[-1] * abs(np.linalg.det(m[:3, :3])) ** (2 / 3)))
+    w = np.array([g[4] for g in got]) ** .75                    # small parts get a fair share
+    n = np.maximum(12, (w / w.sum() * N_POINTS).astype(int))
+    pos, col = [], []
+    for (t, area, m, tint, _a), k in zip(got, n):
+        tri = t[np.searchsorted(area, rnd.random(k) * area[-1]).clip(0, len(t) - 1)]
+        u, v = rnd.random((2, k, 1))
+        s = np.sqrt(u)
+        q = tri[:, 0] * (1 - s) + tri[:, 1] * s * (1 - v) + tri[:, 2] * s * v
+        pos.append((q @ m[:3, :3].T + m[:3, 3]) * zoom)
+        col.append(np.tile(tint, (k, 1)))
+    pos, col = np.concatenate(pos), np.concatenate(col)
+    i = rnd.permutation(len(pos))
+    i = np.resize(i, N_POINTS)
+    i = i[np.argsort(pos[i, 1] + rnd.random(N_POINTS) * .5)]
+    return pos[i], col[i]
+
+
+BUSY: dict[int, float] = {}                                     # jobs running with progress: id → 0..1 (widgets.run_bg)
+
+
+class Actor:
+    """The section's object, large, on the stage behind the page: seen clearly between the panels and frosted through them.
+    One per window. When the section changes, the old object breaks into particles that form the new one."""
+    W, H = 960, 730
+    MORPH = 1.25
+
+    def __init__(self):
+        self.title = None                                      # None: the home page, which has its own 3D
+        self.scene = None
+        self.zoom = 1.0
+        self.light = QColor("#FFB45A")
+        self.at = QPointF(0, 0)
+        self.t, self.turn, self.vel, self.burst = 2.0, 0.0, 0.0, 0.0
+        self.mx = self.my = self._mx = self._my = 0.0
+        self.held = False
+        self.k = 1.0
+        self.cloud = None
+        self.old = None
+        self.im = None
+        self.busy = 0.0                                        # eases in and out while something is working
+        self.share = 0.0
+        self.scale, self.cost, self.still = 1.0, [], False
+        self.rnd = np.random.default_rng(5)
+
+    @property
+    def available(self) -> bool:
+        return G.shared() is not None
+
+    @property
+    def lively(self) -> bool:
+        """Moving enough that a slow picture would show."""
+        return self.k < 1 or self.held or abs(self.vel) > .01 or self.burst > .05 or self.busy > .3
+
+    def rect(self) -> QRectF:
+        return QRectF(self.at.x() - self.W / 2, self.at.y() - self.H / 2, self.W, self.H)
+
+    def play(self, title: str | None, at: QPointF | None = None):
+        title = title.lower() if title else None
+        if at is not None:
+            self.at = QPointF(at)
+        if title == self.title and (title is None or self.scene is not None):
+            return
+        old_scene, old_zoom, old_t = (self.scene or home), self.zoom, self.t
+        first = self.title is None and self.im is None and self.scene is None
+        self.title = title
+        self.scene = SCENES.get(title) if title else None
+        if self.scene is None:
+            self.im, self.cloud, self.k = None, None, 1.0
+            return
+        self.zoom = ZOOM.get(title, 1.0)
+        self.light = QColor(LIGHT.get(title, "#FFB45A"))
+        self.turn, self.vel, self.burst = 0.0, 0.0, 0.0
+        if motion_enabled() and self.available and not self.still:
+            self.old = (old_scene, old_zoom, old_t) if not first else (home, 1.0, 0.0)
+            pa, ca = points(self.old[0](old_t, 0), old_zoom, self.rnd)
+            pb, cb = points(self.scene(self.t + .7, 0), self.zoom, self.rnd)
+            self.cloud = np.concatenate([pa, pb, ca, cb, self.rnd.random((N_POINTS, 1))], 1).astype(np.float32)
+            self.k = 0.0
+        else:
+            self.k, self.cloud = 1.0, None
+
+    def advance(self, dt: float) -> bool:
+        """One step. True when there's a new picture."""
+        g = G.shared()
+        if self.scene is None or g is None:
+            return False
+        if BUSY:
+            self.share += (max(BUSY.values()) - self.share) * .15
+        self.busy += ((1.0 if BUSY else 0.0) - self.busy) * .10
+        if not BUSY and self.busy < .05:
+            self.share = 0.0
+        if self.still and self.im is not None and not self.held and abs(self.vel) < .002 and self.burst <= 0 and not BUSY:
+            return False
+        self.t += dt * (1 + 5 * self.burst + 2.6 * self.busy)
+        self.burst = max(0.0, self.burst - dt * .8)
+        self._mx += (self.mx - self._mx) * .12
+        self._my += (self.my - self._my) * .12
+        if not self.held:
+            self.turn += self.vel
+            self.vel *= .95
+            if abs(self.vel) < .01:
+                self.turn -= self.turn * .010
+        if self.k < 1:
+            self.k = min(1.0, self.k + dt / self.MORPH)
+            if self.k >= 1:
+                self.cloud = self.old = None
+        k = self.k
+        scene, zoom, cut = self.scene(self.t, self.burst), self.zoom, 0.0
+        cloud = self.cloud if .04 < k < .985 else None
+        if k < .22:                                            # the old one breaks up…
+            scene, zoom, cut = self.old[0](self.old[2] + k, 0), self.old[1], k / .22
+            if self.old[0] is home:
+                cut = 1.0
+        elif k < .70:
+            cut = 1.0
+        elif k < 1:                                            # …and the new one closes up
+            cut = 1 - (k - .70) / .30
+        size = QSize(int(self.W * self.scale), int(self.H * self.scale))
+        t0 = time.perf_counter()
+        try:
+            self.im = g.relic(size, scene, PARTS, .36 + self.turn + self._mx * .55, .32 + self._my * .30, zoom, cut, cloud, k,
+                              self.share if self.busy > .25 else None, self.t)
+        except Exception:                                      # noqa: BLE001 — the driver went away
+            G.forget()
+            self.im = None
+            return False
+        self.cost.append(time.perf_counter() - t0)
+        if len(self.cost) >= 24:
+            c, self.cost = sorted(self.cost)[12], []
+            if c > .020:
+                if self.scale > .55:
+                    self.scale *= .8
+                elif c > .045:
+                    self.still = True                          # a slow PC: it moves only when touched
+        return True
+
+    def paint(self, p: QPainter):
+        if self.im is None:
+            return
+        r = self.rect()
+        c, rad = r.center(), self.H * .42
+        g = QRadialGradient(c, rad)
+        for at, a in ((0, .22 + .2 * self.burst + .12 * self.busy), (.45, .08), (1, 0)):
+            q = QColor(self.light)
+            q.setAlphaF(min(1.0, a))
+            g.setColorAt(at, q)
+        p.setPen(Qt.NoPen)
+        p.fillRect(QRectF(c.x() - rad, c.y() - rad, 2 * rad, 2 * rad), g)
+        p.drawImage(r, self.im)
+
+
 class Relic(QWidget):
-    """The section's object. Sits in the header; hides itself where there's no room, or no live 3D."""
-    W, H = 290, 152
+    """The place in the page's header where the section's object is grabbed: the object itself is drawn, large, on the stage
+    behind (Actor)."""
+    W, H = 290, 116
+    see_through = True                                         # the stage may redraw under it at full speed
 
     def __init__(self, title: str):
         super().__init__()
+        self.title = title
         self.scene = SCENES.get(title.lower())
-        self.zoom = ZOOM.get(title.lower(), 1.0)
-        self.light = QColor(LIGHT.get(title.lower(), "#FFB45A"))
         self.setFixedSize(self.W, self.H)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self.setAccessibleName(f"{title}, 3D object")
-        self.t, self.turn, self.vel, self.burst = 2.0, 0.0, 0.0, 0.0
-        self.mx = self.my = self._mx = self._my = 0.0
-        self._last = time.monotonic()
         self._press = self._drag = None
-        self._im = None
-        self._scale, self._cost, self._still = 1.0, [], False
-        self._timer = QTimer(self)
-        self._timer.setTimerType(Qt.PreciseTimer)
-        self._timer.setInterval(33)
-        self._timer.timeout.connect(self._tick)
+
+    def actor(self) -> Actor | None:
+        w = self.window()
+        cw = getattr(w, "centralWidget", None)
+        return getattr(cw(), "actor", None) if callable(cw) else None
 
     def showEvent(self, e):
         super().showEvent(e)
-        self._last = time.monotonic()
-        if self._im is None:
-            QTimer.singleShot(0, self.draw)
-        self._timer.start()
+        QTimer.singleShot(0, self.place)
 
-    def hideEvent(self, e):
-        super().hideEvent(e)
-        self._timer.stop()
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.place()
 
-    def _tick(self):
-        now = time.monotonic()
-        dt, self._last = min(.1, now - self._last), now
-        moving = self._press is not None or self.underMouse() or abs(self.vel) > .002
-        if not motion_enabled() or not self.window().isActiveWindow() or self._still and not moving:
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        QTimer.singleShot(0, self.place)
+
+    def place(self):
+        a = self.actor()
+        if a is None or not self.isVisible():
             return
-        self.t += dt * (1 + 5 * self.burst)
-        self.burst = max(0.0, self.burst - dt * .8)
-        self._mx += (self.mx - self._mx) * .12
-        self._my += (self.my - self._my) * .12
-        if self._press is None:
-            self.turn += self.vel
-            self.vel *= .95
-            self.turn -= self.turn * .012 if abs(self.vel) < .01 and not self.underMouse() else 0      # eases back to its best side
-        self.draw()
-
-    def draw(self):
-        g = G.shared()
-        if g is None or self.scene is None:
+        if not a.available:                                    # no 3D on this PC: nothing to grab, the header closes up
             self.hide()
             return
-        k = self.devicePixelRatioF() * self._scale
-        t0 = time.perf_counter()
-        try:
-            self._im = g.relic(QSize(int(self.W * k), int(self.H * k)), self.scene(self.t, self.burst), PARTS, .36 + self.turn + self._mx * .55,
-                               .32 + self._my * .30, self.zoom)
-        except Exception:                                         # noqa: BLE001 — the driver went away
-            G.forget()
-            self.hide()
-            return
-        self._cost.append(time.perf_counter() - t0)
-        if len(self._cost) >= 16:
-            c, self._cost = sorted(self._cost)[8], []
-            if c > .022:
-                if self._scale > .7:
-                    self._scale *= .75
-                else:
-                    self._still = True                          # a slow PC: it moves only when touched
-        self.update()
+        c = self.mapTo(self.window().centralWidget(), self.rect().center())
+        # it reaches down behind the first panel, and never over the title on a narrow window
+        a.play(self.title, QPointF(c.x() - 105, c.y() + 140))
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._press, self._drag, self.vel = e.position(), e.position().x(), 0.0
+        a = self.actor()
+        if e.button() == Qt.LeftButton and a is not None:
+            self._press, self._drag = e.position(), e.position().x()
+            a.held, a.vel = True, 0.0
             self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, e):
-        self.mx, self.my = e.position().x() / self.W * 2 - 1, e.position().y() / self.H * 2 - 1
+        a = self.actor()
+        if a is None:
+            return
         if self._press is not None:
-            self.vel = (e.position().x() - self._drag) * .012
-            self.turn += self.vel
+            a.vel = (e.position().x() - self._drag) * .010
+            a.turn += a.vel
             self._drag = e.position().x()
 
     def mouseReleaseEvent(self, e):
-        if self._press is not None and (e.position() - self._press).manhattanLength() < 5:
-            self.burst = 1.0
-        self._press = None
-        self.setCursor(Qt.OpenHandCursor)
-
-    def leaveEvent(self, _):
-        self.mx = self.my = 0.0
-
-    def paintEvent(self, _):
-        if self._im is None:
+        a = self.actor()
+        if a is None:
             return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        c = QPointF(self.W / 2, self.H / 2)
-        g = QRadialGradient(c, self.H * .5)
-        for at, a in ((0, .26 + .2 * self.burst), (.5, .09), (1, 0)):
-            q = QColor(self.light)
-            q.setAlphaF(a)
-            g.setColorAt(at, q)
-        p.fillRect(QRectF(c.x() - self.H / 2, 0, self.H, self.H), g)
-        p.drawImage(QRectF(0, 0, self.W, self.H), self._im)
+        if self._press is not None and (e.position() - self._press).manhattanLength() < 5:
+            a.burst = 1.0
+        a.held, self._press = False, None
+        self.setCursor(Qt.OpenHandCursor)
 
 
 def matrix(base: QMatrix4x4, steps) -> QMatrix4x4:

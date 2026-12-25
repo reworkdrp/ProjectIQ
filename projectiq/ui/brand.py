@@ -223,10 +223,12 @@ def icon_tile(size: int, color: str | QColor = BRAND, tile: str = TILE) -> QImag
     return img
 
 
-def splash_image(w: int = 1280, h: int = 720, color: str | QColor = BRAND, font: str = "Cormorant Garamond",
+def splash_image(w: int = 1280, h: int = 720, color: str | QColor = BRAND, font: str | None = None,
                  apps: str = "Blender  ·  DaVinci Resolve  ·  After Effects  ·  Unreal Engine") -> QImage:
     """The start-up screen: the mark and wordmark on a warm dark stage with a soft beam of light."""
     from PySide6.QtGui import QFont
+    from . import theme
+    font = font or theme.DISPLAY
     img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
@@ -254,9 +256,9 @@ def splash_image(w: int = 1280, h: int = 720, color: str | QColor = BRAND, font:
     # wordmark
     tx = mx + m + int(w * 0.045)
     f = QFont(font)
-    f.setPixelSize(int(h * 0.16))
+    f.setPixelSize(int(h * 0.128 * theme.DISPLAY_FONTS.get(font, (1, ""))[0]))
     f.setWeight(QFont.Light)
-    f.setLetterSpacing(QFont.AbsoluteSpacing, h * 0.012)
+    f.setLetterSpacing(QFont.AbsoluteSpacing, h * 0.002)
     p.setFont(f)
     p.setPen(QColor("#F4ECE1"))
     base = my + m * 0.62

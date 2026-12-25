@@ -377,6 +377,8 @@ class MainWindow(QMainWindow):
             return
         btn = self.nav_buttons[NAV_PARENT.get(key, key)]
         btn.setChecked(True)
+        if key == "dashboard":
+            self.centralWidget().actor.play(None)
         self.centralWidget().set_scene(key)           # each part of the app has its own moving light
         self._move_indicator(btn, animate)
         from .perf import hub

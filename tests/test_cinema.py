@@ -108,7 +108,7 @@ def test_hero_holds_still_and_steps_one_frame_per_tick(app, monkeypatch):
         cb._mouse = QPointF((k % 7) / 6, (k % 5) / 4)       # mouse moving around must not move the object
         cb._look = cb._mouse
         r = _Rec()
-        cb._paint_hero(r, 3.0 + k / cinema.FPS, cinema.STAGES["core"], False, 1200, 760, 0.3, -0.2, 0)
+        cb._paint_hero(r, 3.0 + k / cinema.HERO_FPS, cinema.STAGES["core"], False, 1200, 760, 0.3, -0.2, 0)
         glow, refl, main = r.rects
         places.add(main[:4])
         assert all(float(v).is_integer() for v in main[:4])   # whole pixels: no shimmer from resampling

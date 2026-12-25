@@ -29,7 +29,7 @@ MODES = {
               "edge": "rgba(22,24,40,0.085)", "edge_top": "rgba(255,255,255,0.98)",
               "sidebar": "rgba(255,255,255,0.42)", "hover": "rgba(255,255,255,0.65)",
               "btn": "rgba(255,255,255,0.70)", "btn_hover": "rgba(255,255,255,0.95)", "btn_press": "rgba(255,255,255,0.5)",
-              "btn_edge": "rgba(22,24,40,0.11)", "input": "rgba(255,255,255,0.72)", "track": "rgba(22,24,40,0.07)",
+              "btn_edge": "rgba(22,24,40,0.11)", "input": "rgba(255,255,255,0.90)", "track": "rgba(22,24,40,0.07)",
               "scroll": "rgba(22,24,40,0.18)", "scroll_hover": "rgba(22,24,40,0.30)", "line": "rgba(22,24,40,0.06)",
               "popup": "#FFFFFF", "shadow": 0.13, "ring_track": (22, 24, 40, 22), "ring_shadow": (22, 24, 40, 30),
               "glow": 0.30},
@@ -45,7 +45,7 @@ MODES = {
               "edge": "rgba(255,255,255,0.085)", "edge_top": "rgba(255,255,255,0.14)",
               "sidebar": "rgba(6,6,6,0.84)", "hover": "rgba(255,255,255,0.05)",
               "btn": "rgba(18,21,22,0.85)", "btn_hover": "rgba(32,36,38,0.92)", "btn_press": "rgba(12,14,15,0.9)",
-              "btn_edge": "rgba(255,255,255,0.13)", "input": "rgba(4,5,6,0.70)", "track": "rgba(255,255,255,0.07)",
+              "btn_edge": "rgba(255,255,255,0.13)", "input": "rgba(4,5,6,0.86)", "track": "rgba(255,255,255,0.07)",
               "scroll": "rgba(255,255,255,0.12)", "scroll_hover": "rgba(255,255,255,0.22)", "line": "rgba(255,255,255,0.05)",
               "popup": "#111315", "shadow": 0.45, "ring_track": (255, 255, 255, 16), "ring_shadow": (0, 0, 0, 90),
               "glow": 0.30},
@@ -124,45 +124,45 @@ FONT = "Segoe UI Variable Text" if sys.platform == "win32" else ".AppleSystemUIF
 FONT_FALLBACK = "Segoe UI"
 MONO = "Cascadia Mono" if sys.platform == "win32" else "SF Mono" if sys.platform == "darwin" else "JetBrains Mono"
 MONO_STACK = f'"{MONO}", "Cascadia Code", Consolas, Menlo, "JetBrains Mono", monospace'
-SERIF = "Georgia"          # fallback for the display face
-DISPLAY = "Cormorant Garamond"   # bundled (OFL): page titles, set light and large
+# heading faces, all bundled (OFL) and upright: family → (scale against Space Grotesk, what it's like)
+DISPLAY_FONTS = {"Space Grotesk": (1.0, "Clean and technical"), "Syne": (1.0, "Wide and artistic"), "Unbounded": (.80, "Bold and rounded"),
+                 "Outfit": (1.05, "Simple and soft")}
+DISPLAY = "Space Grotesk"
 
 
-FONT_SCALE = 1.0      # set by load_fonts: Cormorant draws small for its size, so every size is scaled up by this
+FONT_SCALE = 1.0      # every text size is multiplied by this
 
 
 def load_fonts() -> None:
-    """Register the bundled faces: Manrope (a clean sans) for all text, Cormorant Garamond (a light serif) for
-    titles, headings, big numbers and the brand. Call once, after QApplication exists, before the stylesheet."""
-    global DISPLAY, FONT, FONT_FALLBACK, MONO, MONO_STACK, FONT_SCALE
+    """Register the bundled faces: Manrope for all text and the heading faces. Call once, after QApplication exists, before
+    the stylesheet."""
+    global FONT, FONT_FALLBACK, MONO, MONO_STACK
     from pathlib import Path
     from PySide6.QtGui import QFontDatabase
     for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(f))
-    fams = QFontDatabase.families()
-    if "Cormorant Garamond" in fams:
-        DISPLAY = "Cormorant Garamond"
-    if "Manrope" in fams:
+    if "Manrope" in QFontDatabase.families():
         FONT = FONT_FALLBACK = MONO = "Manrope"
         MONO_STACK = '"Manrope", sans-serif'
-        FONT_SCALE = 1.0
-    elif DISPLAY == "Cormorant Garamond":          # sans missing: the serif everywhere, sized up to read well
-        FONT = FONT_FALLBACK = MONO = DISPLAY
-        MONO_STACK = f'"{DISPLAY}", {SERIF}, serif'
-        FONT_SCALE = 1.22
-        _scale_painted_fonts()
+    try:
+        from ..core.db import get_db
+        set_display(get_db().get_setting("appearance.heading_font", "Space Grotesk"))
+    except Exception:                                      # noqa: BLE001
+        set_display("Space Grotesk")
 
 
-def _scale_painted_fonts() -> None:
-    """Text drawn in code (gauges, charts, the radial menu…) sets sizes directly; scale those too, once."""
-    from PySide6.QtGui import QFont
-    if getattr(QFont, "_piq_scaled", False):
-        return
-    px, ptf, pt = QFont.setPixelSize, QFont.setPointSizeF, QFont.setPointSize
-    QFont.setPixelSize = lambda self, n: px(self, max(1, int(round(n * FONT_SCALE))))
-    QFont.setPointSizeF = lambda self, n: ptf(self, max(1.0, n * FONT_SCALE))
-    QFont.setPointSize = lambda self, n: pt(self, max(1, int(round(n * FONT_SCALE))))
-    QFont._piq_scaled = True
+def set_display(name: str) -> None:
+    """The heading face (Settings › Appearance)."""
+    global DISPLAY
+    from PySide6.QtGui import QFontDatabase
+    DISPLAY = name if name in DISPLAY_FONTS else "Space Grotesk"
+    if DISPLAY not in QFontDatabase.families():
+        DISPLAY = FONT
+
+
+def display_px(px: float) -> int:
+    """A heading size, evened out between the faces (Unbounded draws much wider)."""
+    return round(px * DISPLAY_FONTS.get(DISPLAY, (1.0, ""))[0])
 
 
 def _scale_css(css: str) -> str:
@@ -174,13 +174,13 @@ def _scale_css(css: str) -> str:
 
 
 def title_html(text: str) -> str:
-    """A page title in the house style: a light, large display serif; the last word in its italic."""
+    """A page title in the house style: light, with the last word bold."""
     import html
     words = text.split(" ")
     head, last = " ".join(words[:-1]), words[-1]
-    face = f"font-family:'{DISPLAY}', {SERIF}, serif; font-weight:300;"
+    face = f"font-family:'{DISPLAY}'; font-weight:300;"
     return (f'<span style="{face}">' + html.escape(head) + (" " if head else "") +
-            f'<span style="font-style:italic;">{html.escape(last)}</span></span>')
+            f'<span style="font-weight:600;">{html.escape(last)}</span></span>')
 
 
 def on(color: str) -> str:
@@ -257,7 +257,7 @@ QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['
 
 /* ---------- sidebar: floating glass ---------- */
 QFrame#Sidebar {{ background: {m['sidebar']}; border-right: 1px solid {m['edge']}; }}
-QLabel#Brand {{ font-family: "{DISPLAY}"; font-size: 21px; font-weight: 600; letter-spacing: 0.6px; }}
+QLabel#Brand {{ font-family: "{DISPLAY}"; font-size: {display_px(18)}px; font-weight: 600; letter-spacing: 0.2px; }}
 QLabel#BrandSub {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.3px; }}
 QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
@@ -273,15 +273,15 @@ QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-sp
 QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['accent']}; letter-spacing: 3.2px; padding: 0; }}
 
 /* ---------- typography ---------- */
-QLabel#H1 {{ font-family: "{DISPLAY}"; font-size: 32px; font-weight: 600; letter-spacing: 0px; }}
-QLabel#PageTitle {{ font-family: "{DISPLAY}"; font-size: 54px; font-weight: 300; letter-spacing: 0.2px; }}
+QLabel#H1 {{ font-family: "{DISPLAY}"; font-size: {display_px(28)}px; font-weight: 600; letter-spacing: 0px; }}
+QLabel#PageTitle {{ font-family: "{DISPLAY}"; font-size: {display_px(46)}px; font-weight: 300; letter-spacing: -1px; }}
 QLabel#Display {{ font-size: 38px; font-weight: 600; letter-spacing: -1.2px; }}
-QLabel#H2 {{ font-family: "{DISPLAY}"; font-size: 21px; font-weight: 600; }}
+QLabel#H2 {{ font-family: "{DISPLAY}"; font-size: {display_px(18)}px; font-weight: 600; }}
 QLabel#H3 {{ font-size: 13px; font-weight: 600; }}
 QLabel#Muted {{ color: {C['text2']}; }}
 QLabel#Faint {{ color: {C['text3']}; font-size: 12px; }}
 QLabel#Mono {{ font-family: {MONO_STACK}; color: {C['text2']}; font-size: 12px; }}
-QLabel#StatValue {{ font-family: "{DISPLAY}"; font-size: 34px; font-weight: 500; letter-spacing: 0px; }}
+QLabel#StatValue {{ font-family: "{DISPLAY}"; font-size: {display_px(29)}px; font-weight: 500; letter-spacing: 0px; }}
 QLabel#StatLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.8px; }}
 
 /* ---------- surfaces: liquid glass ---------- */
@@ -321,7 +321,7 @@ QPushButton#ListItem:hover {{ background: {m['hover']}; color: {C['text']}; }}
 QPushButton#ListItem:checked {{ background: {rgba(a, 0.16)}; color: {C['text']}; }}
 
 /* ---------- inputs ---------- */
-QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{ background: {m['input']};
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{ background: {m['input']};
     border: 1px solid {m['btn_edge']}; border-radius: 10px; padding: 7px 11px;
     selection-background-color: {rgba(a, 0.35)}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {rgba(a, 0.85)}; }}

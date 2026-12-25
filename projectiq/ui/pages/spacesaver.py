@@ -157,6 +157,15 @@ class SpaceSaverPage(QWidget):
             msg += (f"\n\n{len(risky)} of them (backup copies or proxies) are not rebuilt automatically.")
         if QMessageBox.question(self, "Free up space", msg) != QMessageBox.Yes:
             return
+        states = S.app_states()
+        end = [a for a in dict.fromkeys(i["app"] for i in items) if states.get(a, {}).get("state") == "left over"]
+        if end:
+            names = " and ".join(S.APP_NAMES[a] for a in end)
+            many = len(end) > 1
+            if QMessageBox.question(self, "Left running in the background", f"{names} {'are' if many else 'is'} closed, but part of "
+                                    f"{'them' if many else 'it'} is still running with no window and may be holding the cache.\n\nEnd "
+                                    f"{'those' if many else 'it'} and clear the cache?") != QMessageBox.Yes:
+                end = []
         self._busy = True
         self._status = "Clearing…"
         self._render()
@@ -168,22 +177,42 @@ class SpaceSaverPage(QWidget):
         def done(res):
             self._busy = False
             gone = set(res["cleaned"])
+            ring = getattr(self, "ring", None)
+            try:
+                left = {i["id"] for i in self.result["items"]} - gone
+                hit = [k for k, i in enumerate(getattr(self, "_ring_ids", [])) if i in gone]
+                if len(ring.items) > len(self._ring_ids) and not (left - set(self._ring_ids)):
+                    hit.append(len(self._ring_ids))               # the "more" part went too
+                show = ring.burst(hit)
+            except (AttributeError, RuntimeError):
+                show = False
             self.result["items"] = [i for i in self.result["items"] if i["id"] not in gone]
             self.result["safe_bytes"] = sum(i["size"] for i in self.result["items"] if i["safe"])
             self.selected -= gone
-            self._render()
+            QTimer.singleShot(1150, self._render) if show else self._render()
             text = f"Freed {fmt_bytes(res['freed'])}"
             if res["skipped"]:
                 text += f" · {len(res['skipped'])} skipped"
-                QMessageBox.information(self, "Some caches were skipped",
-                                        "\n".join(f"• {why}" for _, why in res["skipped"][:12]))
+                by: dict[str, list] = {}                         # one line per reason, with what it's about
+                for title, size, why in res["left"]:
+                    by.setdefault(why, []).append((title, size))
+                lines = []
+                for why, its in list(by.items())[:8]:
+                    lines.append(f"• {why}.\n   {', '.join(dict.fromkeys(t for t, _s in its))} ({fmt_bytes(sum(x for _t, x in its))})")
+                QMessageBox.information(self, "Some caches were skipped", "\n".join(lines))
             state.toast.emit(text, "good")
 
         def fail(m):
             self._busy = False
             self._status = "Clearing stopped: " + str(m).split("\n")[0]
             self._render()
-        run_bg(lambda progress=None, cancel=None: S.clean(items, progress, cancel), done, fail, prog)
+        
+        def job(progress=None, cancel=None):
+            if end:
+                progress(1, "Ending what was left running…")
+                S.end_leftovers(end)
+            return S.clean(items, progress, cancel)
+        run_bg(job, done, fail, prog)
 
     # ------------------------------------------------------------------ drawing
     def _render(self):
@@ -212,7 +241,7 @@ class SpaceSaverPage(QWidget):
             apps = sorted({S.APP_NAMES[i["app"]] for i in res["items"]})
             big = fmt_bytes(res["safe_bytes"])
             sub = (f"can be freed safely — found in {n} place{'s' if n != 1 else ''} across " + ", ".join(apps))
-        from ..theme import DISPLAY
+        from ..theme import DISPLAY, display_px
         host = self.header.lay
         left = vbox(spacing=8)
         row = QHBoxLayout()
@@ -224,6 +253,7 @@ class SpaceSaverPage(QWidget):
             from ..scene3d import Ring
             items = sorted(res["items"], key=lambda i: -i["size"])
             lt, mid, dp = warm()
+            self._ring_ids = [i["id"] for i in items[:7]]
             top = [(i["title"], i["size"], fmt_bytes(i["size"])) for i in items[:7]]
             rest = sum(i["size"] for i in items[7:])
             if rest:
@@ -235,7 +265,7 @@ class SpaceSaverPage(QWidget):
             self.ring.setMinimumWidth(360)
             row.addWidget(self.ring, 1)
         num = label(big)
-        num.setStyleSheet(f"font-family:'{DISPLAY}'; font-size:58px; font-weight:300; color:{C['accent']};")
+        num.setStyleSheet(f"font-family:'{DISPLAY}'; font-size:{display_px(50)}px; font-weight:300; letter-spacing:-1px; color:{C['accent']};")
         left.addWidget(num)
         left.addWidget(label(sub, "Muted", wrap=True))
         # drives, with the caches on each shown in the accent colour
