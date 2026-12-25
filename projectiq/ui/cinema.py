@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient,
+from PySide6.QtGui import (QColor, QCursor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                            QRegion)
 from PySide6.QtWidgets import QWidget
 
@@ -33,7 +33,7 @@ GLASS_EVERY = 5      # glass panels (and what's in them) refresh every 5th frame
 HERO_FPS = 20          # = FPS: one rendered frame per tick, no blending between frames
 FADE_MS = 420         # scene crossfade, eased; about as long as the page swap
 ASSETS = Path(__file__).parent / "assets" / "heroes"
-HERO_STAGES = {"core"}      # where a 3D object appears (Command Centre); other tabs keep light only
+HERO_STAGES: set[str] = set()      # none: the 3D object has its own stage on the Command Centre (HomeStage)
 
 # page → stage
 STAGE_OF = {
@@ -506,6 +506,7 @@ class CinemaBackdrop(QWidget):
             hz.setColorAt(0.4, _c(st["beams"][1], 0.10))
             hz.setColorAt(1.0, _c(st["beams"][1], 0.0))
             lp.fillRect(QRectF(W * 0.6, 0, W * 0.4, H * 0.45), hz)
+            self._pattern(lp, t, st, W, H)
             lp.end()
             p.setCompositionMode(add)
             p.setOpacity(0.35 if light else 0.80)
@@ -536,6 +537,62 @@ class CinemaBackdrop(QWidget):
             p.drawImage(QPointF(((x - lx * 0.03) % 1) * W, ((y - ly * 0.03 - t * 0.004 * b) % 1) * H), spr)
         self._paint_hero(p, t, st, light, W, H, lx, ly, add)
         self._paint_front(p, t, st, light, W, H, lx, ly, add)
+
+    def _pattern(self, p, t, st, W, H):
+        """Each part of the app has its own slow figure of light: rays round a compass (Analyse, Colour), orbits (AI),
+        signal waves (Fix, Deliver) or silk (Library). Drawn in the small light layer, so it stays soft and cheap."""
+        kind = {"lens": "rays", "prism": "rays", "crystal": "orbits", "orb": "orbits", "engine": "waves",
+                "archive": "silk"}.get(self.scene)
+        if not kind:
+            return
+        a, b = st["beams"]
+        p.setOpacity(1.0)
+        p.setBrush(Qt.NoBrush)
+        if kind == "rays":
+            c, R = QPointF(W * .80, H * .52), H * .62
+            for k in range(16):
+                an = k * math.pi / 8 + t * .035
+                g = QLinearGradient(c, c + QPointF(math.cos(an) * R, math.sin(an) * R))
+                g.setColorAt(.12, _c(a, 0.0))
+                g.setColorAt(.35, _c(a, .07))
+                g.setColorAt(1, _c(a, 0.0))
+                p.setPen(QPen(g, 22))
+                p.drawLine(c, c + QPointF(math.cos(an) * R, math.sin(an) * R))
+            for r, al in ((.40 + .01 * math.sin(t * .5), .05), (.55, .03)):
+                p.setPen(QPen(_c(a, al), 14))
+                p.drawEllipse(c, H * r, H * r)
+        elif kind == "orbits":
+            c = QPointF(W * .78, H * .50)
+            for k, (r, sp, sz) in enumerate(((.26, .22, 9), (.42, -.14, 13), (.60, .09, 8))):
+                rx, ry = H * r, H * r * .62
+                p.setPen(QPen(_c(a, .055 - .01 * k), 11))
+                p.drawEllipse(c, rx, ry)
+                an = t * sp + k * 2.1
+                at = c + QPointF(math.cos(an) * rx, math.sin(an) * ry)
+                g = QRadialGradient(at, sz * 5)
+                g.setColorAt(0, _c(st["star"], .40))
+                g.setColorAt(.25, _c(a, .16))
+                g.setColorAt(1, _c(a, 0.0))
+                p.fillRect(QRectF(at.x() - sz * 5, at.y() - sz * 5, sz * 10, sz * 10), g)
+        else:
+            n = 30
+            for k in range(3):
+                pts = []
+                for i in range(n + 1):
+                    u = i / n
+                    if kind == "waves":
+                        y = .34 + .20 * k + .055 * math.sin(u * 7.5 - t * .55 + k * 1.7) + .03 * math.sin(u * 12 + t * .4 + k)
+                        pts.append(QPointF(u * W, y * H))
+                    else:
+                        y = -.1 + u * 1.2
+                        x = .50 + .17 * k + .10 * math.sin(y * 3.4 + t * .32 + k * .8) + .22 * (1 - y)
+                        pts.append(QPointF(x * W, y * H))
+                path = QPainterPath(pts[0])
+                for q, r in zip(pts[1:], pts[2:]):
+                    path.quadTo(q, (q + r) / 2)
+                for w, al in ((90, .022), (46, .03), (18, .045)):
+                    p.setPen(QPen(_c(a if k != 1 else b, al * (1.5 if k == 1 else 1)), w, Qt.SolidLine, Qt.RoundCap))
+                    p.drawPath(path)
 
     def _paint_hero(self, p, t, st, light, W, H, lx, ly, add):
         # the hero: a Blender turntable loop played one frame per tick, with a bloom glow behind and a faint

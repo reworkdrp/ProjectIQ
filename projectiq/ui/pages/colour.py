@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 from ...core import colour_match as CM
 from ...core import looks as L
 from ...core.licensing import get_license
+from ..fx import LiquidLens
 from ..paywall import require_pro
 from ..nav import switch
 from ..state import state
@@ -57,6 +58,11 @@ class CompareView(QWidget):
         self.after: QImage | None = None
         self.split = 0.5
         self.names = ("Before", "After")
+        self.mode = "line"
+        self.lens = LiquidLens()
+        self._lt = QTimer(self)
+        self._lt.setInterval(20)
+        self._lt.timeout.connect(self._flow)
         self._grab = self._hold = False
         self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -85,14 +91,64 @@ class CompareView(QWidget):
         w, h = self.after.width() * k, self.after.height() * k
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
+    # the liquid lens: a drop of "before" that follows the pointer
+    def _pill(self) -> QRectF:
+        r = self._rect()
+        return QRectF(r.center().x() - 76, r.bottom() - 40, 152, 28)
+
+    def set_mode(self, mode: str):
+        self.mode = mode
+        if mode == "lens":
+            self.lens.trail = []
+            self._lt.start()
+        self.update()
+
+    def _flow(self):
+        moving = self.lens.step()
+        self.update()
+        if not moving or self.mode != "lens" or not self.isVisible():
+            self._lt.stop()
+
+    def _paint_lens(self, p: QPainter, r: QRectF):
+        w = 192
+        h = max(8, round(w * r.height() / max(1.0, r.width())))
+        mask, rim = self.lens.images(w, h)
+        dpr = self.devicePixelRatioF()
+        layer = QImage(int(r.width() * dpr), int(r.height() * dpr), QImage.Format_ARGB32_Premultiplied)
+        layer.fill(Qt.transparent)
+        q = QPainter(layer)
+        q.setRenderHint(QPainter.SmoothPixmapTransform)
+        full = QRectF(layer.rect())
+        q.drawImage(full, mask)
+        q.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        q.drawImage(full, self.before)
+        q.end()
+        p.drawImage(r, layer)
+        p.drawImage(r, rim)
+
     def mousePressEvent(self, e):
         r = self._rect()
+        if self.after is not None and self._pill().contains(e.position()):
+            self.set_mode("line" if e.position().x() < self._pill().center().x() else "lens")
+            return
+        if self.mode == "lens":
+            return
         self._grab = abs(e.position().x() - (r.x() + r.width() * self.split)) < 18
         self._hold = not self._grab
         self.update()
 
     def mouseMoveEvent(self, e):
         r = self._rect()
+        if self._pill().contains(e.position()):
+            self.setCursor(Qt.PointingHandCursor)
+            return
+        if self.mode == "lens":
+            self.setCursor(Qt.BlankCursor if r.contains(e.position()) else Qt.ArrowCursor)
+            self.lens.tx = (e.position().x() - r.x()) / max(1.0, r.width())
+            self.lens.ty = (e.position().y() - r.y()) / max(1.0, r.height())
+            if not self._lt.isActive():
+                self._lt.start()
+            return
         near = abs(e.position().x() - (r.x() + r.width() * self.split)) < 18
         self.setCursor(Qt.SplitHCursor if near or self._grab else Qt.ArrowCursor)
         if self._grab:
@@ -117,7 +173,9 @@ class CompareView(QWidget):
         p.setClipPath(clip)
         p.drawImage(r, self.before if self._hold else self.after)
         x = r.x() + r.width() * self.split
-        if not self._hold:
+        if self.mode == "lens":
+            self._paint_lens(p, r)
+        elif not self._hold:
             sx = self.before.width() * self.split
             p.drawImage(QRectF(r.x(), r.y(), x - r.x(), r.height()), self.before,
                         QRectF(0, 0, sx, self.before.height()))
@@ -126,6 +184,18 @@ class CompareView(QWidget):
             p.setBrush(QColor(255, 255, 255, 235))
             p.setPen(Qt.NoPen)
             p.drawEllipse(QPointF(x, r.center().y()), 7, 7)
+        pill = self._pill()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 165))
+        p.drawRoundedRect(pill, 14, 14)
+        for i, (m, text) in enumerate((("line", "Line"), ("lens", "Liquid"))):
+            half = QRectF(pill.x() + 3 + i * 73, pill.y() + 3, 73, 22)
+            if m == self.mode:
+                p.setBrush(QColor(248, 237, 220))
+                p.drawRoundedRect(half, 11, 11)
+            p.setPen(QColor("#1A1108" if m == self.mode else "#FFFFFF"))
+            p.drawText(half, Qt.AlignCenter, text)
+            p.setPen(Qt.NoPen)
         for text, right in ((self.names[0], False), (self.names[1], True)):
             if self._hold and right:
                 continue
@@ -720,9 +790,9 @@ class ColourPage(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("LookChip")
             b.setStyleSheet("QPushButton#LookChip{border:1px solid %s;border-radius:13px;padding:4px 11px;"
-                            "background:%s;color:%s;font-weight:600;}" % (C["accent"] if on else C["border"],
-                                                                        C["surface3"] if on else "transparent",
-                                                                        C["text"] if on else C["text2"]))
+                            "background:%s;color:%s;font-weight:600;}" % ("#E8D6B8" if on else C["border"],
+                                                                        "#F2E4CC" if on else "transparent",
+                                                                        "#1A1108" if on else C["text2"]))
             b.clicked.connect(lambda _=False, n=name: self._set_category(n))
             self.chips.addWidget(b)
         self.chips.addStretch(1)

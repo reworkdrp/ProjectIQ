@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QFileDialog, QLineEdit, QMessageBox, QProgressBar,
 from ...core import forecast as F
 from ...core.db import get_db
 from ...core.licensing import get_license
+from ..fx import FlipLabel
 from ..nav import switch
 from ..paywall import require_pro
 from ..state import state
@@ -25,8 +26,7 @@ from .colour import CompareView
 def stat(title: str, value: str, sub: str = "") -> Card:
     c = Card(padding=16, spacing=4)
     c.lay.addWidget(label(title, "StatLabel"))
-    v = label(value, "StatValue")
-    c.lay.addWidget(v)
+    c.lay.addWidget(FlipLabel(value))
     c.lay.addWidget(label(sub, "Faint", wrap=True))
     return c
 

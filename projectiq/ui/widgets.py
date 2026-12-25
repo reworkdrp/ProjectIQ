@@ -191,6 +191,12 @@ class Card(QFrame):
             p.fillRect(self.rect(), QColor(0, 0, 0, 150))        # keep text readable over bright light
             p.end()
         super().paintEvent(e)
+        glow = getattr(self, "_glow", None)                      # the light under the pointer (fx.PointerFX)
+        if glow is not None:
+            from .fx import paint_glow
+            p = QPainter(self)
+            paint_glow(p, QRectF(self.rect()), glow)
+            p.end()
 
 
 def _stage(w: QWidget):
@@ -298,7 +304,8 @@ class StatTile(Card):
         if icon_name:
             top.addWidget(IconLabel(icon_name, color or C["text3"], 15))
         self.lay.addLayout(top)
-        self.value = label(value, "StatValue")
+        from .fx import FlipLabel
+        self.value = FlipLabel(value)
         if color:
             self.value.setStyleSheet(f"color:{color}")
         self.lay.addWidget(self.value)
@@ -725,8 +732,8 @@ class SubNav(QWidget):
             b.setFlat(True)
             b.setObjectName("SubNavButton")
             b.setStyleSheet("QPushButton#SubNavButton{background:transparent;border:none;padding:6px 16px;"
-                            f"font-weight:600;color:{C['text3'] if key != current else C['text']};}}"
-                            f"QPushButton#SubNavButton:hover{{color:{C['text']};}}")
+                            f"font-weight:600;color:{C['text3'] if key != current else '#1A1108'};}}"
+                            f"QPushButton#SubNavButton:hover{{color:{C['text'] if key != current else '#1A1108'};}}")
             b.clicked.connect(lambda _=False, k=key: self._pick(k))
             lay.addWidget(b)
             self.btns[key] = b
@@ -780,8 +787,8 @@ class SubNav(QWidget):
         if self._hl.isValid():
             h = self._hl
             g = QLinearGradient(h.topLeft(), h.bottomLeft())
-            g.setColorAt(0, QColor(255, 255, 255, 70 if dark else 255))
-            g.setColorAt(1, QColor(255, 255, 255, 30 if dark else 215))
+            g.setColorAt(0, QColor(248, 237, 220) if dark else QColor(255, 255, 255))     # cream, like paper in light
+            g.setColorAt(1, QColor(232, 214, 184) if dark else QColor(246, 238, 226))
             p.setPen(Qt.NoPen)
             for i in range(4, 0, -1):  # soft shadow under the glass lozenge
                 p.setBrush(QColor(40, 30, 90, 7))
@@ -789,11 +796,6 @@ class SubNav(QWidget):
             p.setBrush(g)
             p.setPen(QPen(QColor(255, 255, 255, 90 if dark else 255), 1))
             p.drawRoundedRect(h, h.height() / 2, h.height() / 2)
-            acc = QColor(C["accent"])
-            acc.setAlpha(200)
-            p.setPen(Qt.NoPen)
-            p.setBrush(acc)
-            p.drawRoundedRect(QRectF(h.center().x() - 9, h.bottom() - 3.5, 18, 2.5), 1.25, 1.25)
 
 
 def from_state_navigate(key: str):
@@ -811,11 +813,8 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     head = QWidget()
     hl = QHBoxLayout(head)
     hl.setContentsMargins(36, 26, 36, 18)
-    from .theme import title_html
-    t = label(title_html(title), "PageTitle")
-    t.setTextFormat(Qt.RichText)
-    t.setAccessibleName(title)
-    t.setProperty("plain", title)
+    from .fx import TitleLabel
+    t = TitleLabel(title)
     title_row = hbox(t, spacing=10)
     if pro:
         title_row.addWidget(pro_tag(), 0, Qt.AlignVCenter)

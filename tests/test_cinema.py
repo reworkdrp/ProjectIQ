@@ -53,7 +53,7 @@ def test_stages_draw_differ_and_move(app, mode):
         theme.set_mode("dark")
 
 
-def test_hero_only_on_the_home_screen(app):
+def test_no_page_has_the_3d_object_behind_its_text(app):
     for stage in cinema.HERO_STAGES:
         frames = sorted((cinema.ASSETS / stage).glob("*.webp"))
         assert len(frames) >= 48, stage
@@ -61,7 +61,7 @@ def test_hero_only_on_the_home_screen(app):
     cb = cinema.CinemaBackdrop()
     for page in cinema.STAGE_OF:
         cb.set_scene(page)
-        assert bool(cb.hero()) == (page in ("dashboard", "insights", "activity")), page
+        assert not cb.hero(), page              # it has its own stage on the home page (scene3d.HomeStage)
 
 
 def test_frost_tracks_the_stage(app):
@@ -95,7 +95,8 @@ class _Rec:
         return lambda *a, **k: None
 
 
-def test_hero_holds_still_and_steps_one_frame_per_tick(app):
+def test_hero_holds_still_and_steps_one_frame_per_tick(app, monkeypatch):
+    monkeypatch.setattr("projectiq.ui.cinema.HERO_STAGES", {"core"})
     from PySide6.QtCore import QPointF
     theme.set_mode("dark")
     cb = cinema.CinemaBackdrop()

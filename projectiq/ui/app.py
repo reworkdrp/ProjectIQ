@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QFontDatabase, QIcon, QPixmap, QPixmapCache
-from PySide6.QtWidgets import QApplication, QMessageBox, QSplashScreen
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .. import __version__
 from ..core.db import get_db
@@ -277,13 +277,19 @@ def main(argv: list[str] | None = None) -> int:
     sp = resource_root() / "assets" / "splash.png"
     if not background and "--no-splash" not in argv:
         spm = _splash_pixmap(sp)
-        splash = QSplashScreen(spm)
-        splash.show()
+        from PySide6.QtCore import QRectF
+        from .fx import FillSplash
+        h = spm.height() / spm.devicePixelRatio()            # where brand.splash_image puts the mark
+        w = spm.width() / spm.devicePixelRatio()
+        m = h * 0.30
+        splash = FillSplash(spm, QRectF(w * 0.135, h * 0.5 - m / 2 - h * 0.04, m, m))
         app.processEvents()
 
     from .main_window import MainWindow
     from .state import state
+    MainWindow.on_progress = splash.progress if splash else None
     win = MainWindow(icon)
+    MainWindow.on_progress = None
     start = (db.get_setting("appearance.start_page", "Dashboard") or "Dashboard").lower()
     if "--page" in argv:  # reopened after switching light/dark: back on the page the user was on
         i = argv.index("--page")

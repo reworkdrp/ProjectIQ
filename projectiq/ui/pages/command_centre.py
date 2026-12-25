@@ -2,6 +2,7 @@
 warnings, recommended next steps and every tool, at a glance."""
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -46,7 +47,7 @@ class QuickBar(QFrame):
         lay.setContentsMargins(5, 5, 5, 5)
         lay.setSpacing(2)
         for i, (text, fn) in enumerate(items):
-            b = QPushButton(text)
+            b = QPushButton(text.replace("&", "&&"))
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("Primary" if i == 0 else "QuickBtn")
             if i:
@@ -74,6 +75,22 @@ class CommandCentrePage(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.addWidget(outer)
         self.body = body
+
+        from ..scene3d import FlowMap, HomeStage
+        self.stage = HomeStage([
+            ("analyse", "Find what", "slows it", "Open a Blender, Resolve, After Effects or Unreal project and see every problem in "
+             "plain words.", "Analyse a project"),
+            ("forecast", "Know the", "render time", "A short test render tells you when the whole animation will be done, before you "
+             "press Render.", "Time a render"),
+            ("colour", "Give it", "a look", "38 looks previewed on your own shots, matched to any picture you like.", "Open Colour"),
+            ("deliver", "Send it", "clean", "Catches black frames, glitches and bad sound before your client does.", "Check an export")])
+        self.stage.opened.connect(state.navigate.emit)
+        body.addWidget(self.stage)
+
+        # the way through a project
+        self.flow = FlowMap()
+        self.flow.opened.connect(self._flow_open)
+        body.addWidget(self.flow)
 
         # row 1: live hardware
         g = QGridLayout()
@@ -190,10 +207,46 @@ class CommandCentrePage(QWidget):
     def _refresh(self):
         self._work()
         self._health()
+        self._flow()
         self._apps()
         self._next_steps()
         if hub().last is not None:
             self._on_sample(hub().last)
+
+    # ------------------------------------------------------------------ the way through a project
+    def _flow(self):
+        """Where the latest project stands: checked, fixed, timed, coloured, delivered."""
+        rows = get_db().reports(limit=1)
+        if not rows:
+            self._flow_path = ""
+            self.flow.set_nodes([("analyse", "1  ANALYSE", "Start here", "Drop in a project", False),
+                                 ("fix", "2  FIX", "Fix", "One click, on a copy", False),
+                                 ("forecast", "3  FORECAST", "Time it", "How long it will render", False),
+                                 ("colour", "4  COLOUR", "Colour", "38 looks for your shots", False),
+                                 ("deliver", "5  DELIVER", "Deliver", "Check, convert, pack", False)])
+            return
+        r = rows[0]
+        data = r["data"] if isinstance(r["data"], dict) else json.loads(r["data"])
+        path = data.get("path") or ""
+        self._flow_path = path
+        n = sum(1 for f in data.get("findings") or [] if f.get("severity") in ("critical", "warning"))
+        from ...core import forecast
+        fc = forecast.last(path) if data.get("app") == "blender" else None
+        name = Path(path).name if path and "://" not in path else "Open project"
+        self.flow.set_nodes([
+            ("analyse", "1  ANALYSE", f"{r['health']} / 100", name, True),
+            ("fix", "2  FIX", f"{n} to fix" if n else "All good", "One click, on a copy", True),
+            ("forecast", "3  FORECAST", forecast.fmt_time(fc["total"]) if fc else "Not timed", f"{fc['frames']} frames" if fc else
+             "Test how long it renders", bool(fc)),
+            ("colour", "4  COLOUR", "Colour", "38 looks for your shots", False),
+            ("deliver", "5  DELIVER", "Deliver", "Check, convert, pack", False)])
+
+    def _flow_open(self, key: str):
+        state.navigate.emit(key)
+        if key == "forecast" and self._flow_path.lower().endswith(".blend"):
+            page = getattr(self.window(), "pages", {}).get("forecast")
+            if page:
+                page.set_path(self._flow_path)
 
     # ------------------------------------------------------------------ live
     def _on_sample(self, s):

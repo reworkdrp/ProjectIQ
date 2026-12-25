@@ -20,6 +20,8 @@ from .nav import NAV, NAV_PARENT, PRO_NAV  # noqa: E402  (6 free tabs, 4 Pro tab
 
 
 class MainWindow(QMainWindow):
+    on_progress = None                         # set while the opening screen is up
+
     def __init__(self, app_icon: QIcon | None = None, takeover: "MainWindow | None" = None):
         super().__init__()
         self._icon = app_icon
@@ -56,19 +58,28 @@ class MainWindow(QMainWindow):
         from .pages.pack import PackPage
         from .pages.palettes import PalettesPage
         from .pages.versions import VersionsPage
+        made = [0]
+
+        def mk(page, *a):
+            """Build a page and tell the opening screen how far along it is."""
+            w = page(*a)
+            made[0] += 1
+            if type(self).on_progress:
+                type(self).on_progress(made[0] / 19)
+            return w
         self.pages = {
             # free tabs
-            "dashboard": CommandCentrePage(), "insights": InsightsPage(),
-            "analyse": AnalysePage(), "forecast": ForecastPage(),
-            "deliver": CheckPage(), "convert": ConvertPage(),
-            "activity": ActivityPage(),
-            "fix": FixPage(), "pack": PackPage(),
-            "palettes": PalettesPage(), "space": SpaceSaverPage(),
-            "library": LibraryPage(), "nodes": NodesPage(), "versions": VersionsPage(),
+            "dashboard": mk(CommandCentrePage), "insights": mk(InsightsPage),
+            "analyse": mk(AnalysePage), "forecast": mk(ForecastPage),
+            "deliver": mk(CheckPage), "convert": mk(ConvertPage),
+            "activity": mk(ActivityPage),
+            "fix": mk(FixPage), "pack": mk(PackPage),
+            "palettes": mk(PalettesPage), "space": mk(SpaceSaverPage),
+            "library": mk(LibraryPage), "nodes": mk(NodesPage), "versions": mk(VersionsPage),
             # Pro tabs
-            "ai_analysis": AIAnalysisPage(), "doctor": EnhancePage("doctor"), "optimizer": FixPage("optimizer"),
-            "colour": ColourPage(),
-            "settings": SettingsPage(),
+            "ai_analysis": mk(AIAnalysisPage), "doctor": mk(EnhancePage, "doctor"), "optimizer": mk(FixPage, "optimizer"),
+            "colour": mk(ColourPage),
+            "settings": mk(SettingsPage),
         }
         for p in self.pages.values():
             self.stack.addWidget(p)
@@ -91,6 +102,8 @@ class MainWindow(QMainWindow):
         self._sheens = SheenFilter(self)
         self._hub = AppEventHub(self, self._ripples, self._sheens)
         QApplication.instance().installEventFilter(self._hub)
+        from .fx import PointerFX
+        self.pointer = PointerFX(self)
         self._apply_effects()
 
         self._quitting = False
@@ -501,6 +514,7 @@ class MainWindow(QMainWindow):
             hero.set_animated(bool(fx) and bool(db.get_setting("appearance.animations", True)))
         self.centralWidget().set_animated(bool(db.get_setting("appearance.animations", True)))
         self.centralWidget().invalidate()
+        self.pointer.apply()
 
     def _notify(self, title: str, body: str):
         if self.tray and get_db().get_setting("notifications.enabled", True) and not self.isActiveWindow():

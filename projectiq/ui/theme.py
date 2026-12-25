@@ -245,6 +245,9 @@ def _stylesheet() -> str:
     b = C["accent2"]
     m = M
     on_accent = on(a)
+    from .fx import warm
+    lt, _mid, _dp = warm(a)
+    deep = _deepen(a, 0.90)
     return f"""
 * {{ font-family: "{FONT}", "{FONT_FALLBACK}", sans-serif; color: {C['text']}; outline: 0; }}
 QMainWindow, QWidget#Root {{ background: {C['bg']}; }}
@@ -267,7 +270,7 @@ QLabel#SectionLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_
     padding: 0 12px; }}
 QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-spacing: 1px; padding: 2px 7px;
     border-radius: 9px; background: {a}; }}
-QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['text2']}; letter-spacing: 3.2px; padding: 0; }}
+QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['accent']}; letter-spacing: 3.2px; padding: 0; }}
 
 /* ---------- typography ---------- */
 QLabel#H1 {{ font-family: "{DISPLAY}"; font-size: 32px; font-weight: 600; letter-spacing: 0px; }}
@@ -297,9 +300,11 @@ QPushButton {{ background: {m['btn']}; border: 1px solid {m['btn_edge']}; border
 QPushButton:hover {{ background: {m['btn_hover']}; }}
 QPushButton:pressed {{ background: {m['btn_press']}; }}
 QPushButton:disabled {{ color: {C['text3']}; background: {m['inset']}; border-color: {m['inset_edge']}; }}
-QPushButton#Primary {{ background: {a}; border: 1px solid {a}; color: {on_accent}; font-weight: 600;
+QPushButton#Primary {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {lt.name()}, stop:1 {deep});
+    border: 1px solid {deep}; border-top-color: {lt.name()}; color: {on_accent}; font-weight: 600;
     border-radius: 16px; padding: 7px 18px; }}
-QPushButton#Primary:hover {{ background: {C['rim']}; border-color: {C['rim']}; }}
+QPushButton#Primary:hover {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {lt.lighter(108).name()}, stop:1 {a});
+    border-color: {lt.name()}; }}
 QPushButton#Primary:pressed {{ background: {rgba(a, 0.78)}; }}
 QPushButton#Primary:disabled {{ background: {rgba(a, 0.30)}; border-color: transparent; color: {rgba(on_accent, 0.6)}; }}
 QPushButton#PlusAdd {{ background: transparent; border: 1px solid {C['accent']}; border-radius: 8px; padding: 0; }}

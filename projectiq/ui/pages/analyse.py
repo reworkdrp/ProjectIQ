@@ -1,6 +1,7 @@
 """Analyse: import a project, run a safe background scan, browse the detailed report."""
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -347,12 +348,42 @@ class ReportView(QWidget):
         g = QHBoxLayout(w)
         g.setContentsMargins(0, 0, 0, 0)
         g.setSpacing(16)
-        heavy = sorted([o for o in s["objects"] if o.get("evaluated")], key=lambda o: -o["evaluated"]["tris"])[:8]
+        # objects that share one mesh and don't change it are one thing in memory
+        users: dict[str, int] = {}
+        for o in s["objects"]:
+            if o.get("evaluated") and o.get("mesh"):
+                users[o["mesh"]] = users.get(o["mesh"], 0) + 1
+        by: dict[str, dict] = {}
+        for o in s["objects"]:
+            if not o.get("evaluated") or not o["evaluated"]["tris"]:
+                continue
+            mods = [m for m in o.get("modifiers") or [] if m.get("show_render", True) or m.get("show_viewport", True)]
+            k = o["name"] if mods or not o.get("mesh") else "mesh:" + o["mesh"]
+            grp = by.setdefault(k, {"name": o["name"], "tris": o["evaluated"]["tris"], "n": 0, "mods": mods,
+                                  "shared": users.get(o.get("mesh"), 0) > 1})
+            grp["n"] += 1
+        groups = sorted(by.values(), key=lambda g: -g["tris"])
+        heavy = groups[:12]
         c1 = Card()
-        c1.lay.addLayout(card_header("Heaviest objects", "Triangles after modifiers"))
-        bl = BarList()
-        bl.setData([(o["name"], o["evaluated"]["tris"], fmt_num(o["evaluated"]["tris"]), "#3FB8A9") for o in heavy])
-        c1.lay.addWidget(bl)
+        c1.lay.addLayout(card_header("Heaviest objects", "What takes the most memory: taller is heavier"))
+        if heavy:
+            from ..scene3d import Towers
+            total = max(1, sum(g["tris"] for g in groups))
+            info = label("", "Muted", wrap=True)
+            tw = Towers([(g["name"], g["tris"], fmt_num(g["tris"])) for g in heavy])
+
+            def tell(i):
+                g = heavy[i]
+                mods = ", ".join(dict.fromkeys(m["name"] for m in g["mods"]))
+                info.setText(f"<b>{html.escape(g['name'])}</b> — {fmt_num(g['tris'])} triangles, {g['tris'] / total:.0%} of the "
+                             "scene." + (f" Used {g['n']} times but stored once, so the copies are free." if g["n"] > 1 else "")
+                             + (f" Its modifiers ({html.escape(mods)}) give it a copy of its own." if mods and g["shared"] else
+                                f" Modifiers: {html.escape(mods)}." if mods else ""))
+            tw.picked.connect(tell)
+            c1.lay.addWidget(tw)
+            c1.lay.addWidget(info)
+            tell(0)
+            self.towers = tw
         imgs = sorted([i for i in s["images"] if i["users"] > 0], key=lambda i: -i["memory_bytes"])[:8]
         c2 = Card()
         c2.lay.addLayout(card_header("Largest textures", "Uncompressed memory"))

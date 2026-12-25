@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QCheckBox, QFileDialog, QMessageBox, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QCheckBox, QFileDialog, QMessageBox, QSpinBox, QVBoxLayout, QWidget
 
 from ...core import spacesaver as S
 from ...core.findings import fmt_bytes
@@ -213,10 +213,31 @@ class SpaceSaverPage(QWidget):
             big = fmt_bytes(res["safe_bytes"])
             sub = (f"can be freed safely — found in {n} place{'s' if n != 1 else ''} across " + ", ".join(apps))
         from ..theme import DISPLAY
+        host = self.header.lay
+        left = vbox(spacing=8)
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        row.addLayout(left, 1)
+        host.addLayout(row)
+        if n:                                                  # what's taking the space, as a ring to turn
+            from ..fx import warm
+            from ..scene3d import Ring
+            items = sorted(res["items"], key=lambda i: -i["size"])
+            lt, mid, dp = warm()
+            top = [(i["title"], i["size"], fmt_bytes(i["size"])) for i in items[:7]]
+            rest = sum(i["size"] for i in items[7:])
+            if rest:
+                top.append((f"{len(items) - 7} more", rest, fmt_bytes(rest)))
+            k = max(1, len(top) - 1)
+            cols = [QColor(int(lt.red() + (dp.red() - lt.red()) * i / k), int(lt.green() + (dp.green() - lt.green()) * i / k),
+                           int(lt.blue() + (dp.blue() - lt.blue()) * i / k)).name() for i in range(len(top))]
+            self.ring = Ring([(*t, c) for t, c in zip(top, cols)], (fmt_bytes(sum(i["size"] for i in items)), "in caches"), 300)
+            self.ring.setMinimumWidth(360)
+            row.addWidget(self.ring, 1)
         num = label(big)
         num.setStyleSheet(f"font-family:'{DISPLAY}'; font-size:58px; font-weight:300; color:{C['accent']};")
-        self.header.lay.addWidget(num)
-        self.header.lay.addWidget(label(sub, "Muted", wrap=True))
+        left.addWidget(num)
+        left.addWidget(label(sub, "Muted", wrap=True))
         # drives, with the caches on each shown in the accent colour
         drives = sorted(S.drives(), key=lambda d: -len(d["mount"]))
         claimed: dict[str, int] = {}
@@ -230,8 +251,8 @@ class SpaceSaverPage(QWidget):
             txt = f"{fmt_bytes(d['free'])} free of {fmt_bytes(d['total'])}"
             if cache:
                 txt += f"  ·  caches {fmt_bytes(cache)}"
-            self.header.lay.addLayout(hbox(label(d["mount"], "H3"), None, label(txt, "Faint"), spacing=8))
-            self.header.lay.addWidget(DriveBar(d, cache))
+            left.addLayout(hbox(label(d["mount"], "H3"), None, label(txt, "Faint"), spacing=8))
+            left.addWidget(DriveBar(d, cache))
         st = S.settings()
         acts = hbox(spacing=10)
         size = sum(i["size"] for i in chosen)
@@ -244,7 +265,7 @@ class SpaceSaverPage(QWidget):
         acts.addStretch(1)
         if st["freed_total"] > 0:
             acts.addWidget(label(f"ProjectIQ has freed {fmt_bytes(st['freed_total'])} so far", "Faint"))
-        self.header.lay.addLayout(acts)
+        left.addLayout(acts)
 
     def _groups(self):
         clear_layout(self.groups)
@@ -284,12 +305,14 @@ class SpaceSaverPage(QWidget):
         days.setRange(7, 365)
         days.setValue(st["days"])
         days.setSuffix(" days")
+        days.setMinimumSize(110, 34)
         warn = QCheckBox("Warn me when a drive has less than")
         warn.setChecked(st["warn"] and pro)
         gb = QSpinBox()
         gb.setRange(5, 500)
         gb.setValue(st["low_gb"])
         gb.setSuffix(" GB free")
+        gb.setMinimumSize(130, 34)
         from ...core.db import get_db
 
         def gate(box, key):
