@@ -99,7 +99,7 @@ jobs:
           }
           if (!$seen) { throw "Running app did not hold ProjectIQ_AppMutex (installer could not detect it)" }
           "App mutex held while running: installer will ask users to close ProjectIQ before updating"
-          if (!$p.WaitForExit(120000)) { $p.Kill(); throw "GUI did not finish smoke test in time" }
+          if (!$p.WaitForExit(120000)) { $p.Kill(); Get-Content "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -Tail 40 -ErrorAction SilentlyContinue; throw "GUI did not finish smoke test in time" }
           if ($p.ExitCode -ne 0) { Get-Content "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -ErrorAction SilentlyContinue; throw "GUI exit code $($p.ExitCode)" }
           if (!(Test-Path $env:PROJECTIQ_SMOKE_OUT)) { throw "No screenshot captured" }
           Select-String -Path "$env:LOCALAPPDATA\ProjectIQ\projectiq.log" -Pattern "smoke test ok"

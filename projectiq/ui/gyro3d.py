@@ -260,6 +260,12 @@ class Gyro:
         try:
             self.gl = QOpenGLFunctions(self.ctx)
             self.gl.initializeOpenGLFunctions()
+            import sys
+            self.card = str(self.gl.glGetString(0x1F01) or "")    # GL_RENDERER
+            self.soft = any(k in self.card.lower() for k in ("llvmpipe", "softpipe", "swiftshader", "gdi generic", "basic render"))
+            logging.info("graphics: %s", self.card or "unknown")
+            if self.soft and sys.platform == "win32":             # Windows' stand-in for a graphics card needs minutes for these materials
+                raise RuntimeError("no graphics card")
             self.prog = QOpenGLShaderProgram()
             ok = (self.prog.addShaderFromSourceCode(QOpenGLShader.Vertex, VERT)
                   and self.prog.addShaderFromSourceCode(QOpenGLShader.Fragment, FRAG))
@@ -318,13 +324,7 @@ class Gyro:
         shadows, drawn once, and the home page uses its ready-made ones."""
         import os
         import time
-        name = ""
-        if self.ctx.makeCurrent(self.surface):
-            try:
-                name = str(self.gl.glGetString(0x1F01) or "")     # GL_RENDERER
-            finally:
-                self.ctx.doneCurrent()
-        soft = any(k in name.lower() for k in ("llvmpipe", "softpipe", "swiftshader", "gdi generic", "basic render"))
+        soft = self.soft
         took = 1.0
         for _ in range(1 if soft else 4):                         # the first ones also set things up: the quickest counts
             t = time.perf_counter()
@@ -333,7 +333,7 @@ class Gyro:
         self.slow = (soft or took > .08) and os.environ.get("PROJECTIQ_FULL_3D") != "1"
         if self.slow:
             self.quality = 0
-        logging.info("live 3D on %s (%.0f ms)%s", name or "unknown", took * 1000, ": still pictures" if self.slow else "")
+        logging.info("live 3D on %s (%.0f ms)%s", self.card or "unknown", took * 1000, ": still pictures" if self.slow else "")
 
     def _begin(self, size: QSize):
         """Bind a cleared picture of this size. Call with the context current."""
