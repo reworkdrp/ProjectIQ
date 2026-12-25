@@ -201,13 +201,13 @@ def test_live_3d_is_not_tried_again_after_a_driver_crash(app, fresh_db):
 
 def test_every_section_has_its_own_object(app, fresh_db):
     """Each page's scene uses known shapes at any moment, and shapes are well formed (no holes from bad normals)."""
-    from projectiq.ui import relics as L
+    from projectiq.ui import pbr as B, relics as L
     from projectiq.ui.nav import GROUPS, NAV
     from projectiq.ui.main_window import MainWindow
     for name, make in L.PARTS.items():
-        m = np.asarray(make(), np.float32)
-        assert m.shape[1] == 6 and len(m) % 3 == 0 and np.isfinite(m).all(), name
-        n = np.linalg.norm(m[:, 3:], axis=1)
+        m = B.full(make())
+        assert m.shape[1] == 10 and set(np.unique(m[:, 9])) <= set(range(-1, 17)) and len(m) % 3 == 0 and np.isfinite(m).all(), name
+        n = np.linalg.norm(m[:, 3:6], axis=1)
         assert n.min() > .3 and np.abs(m[:, :3]).max() < 3, name
     for title, scene in L.SCENES.items():
         for t in np.linspace(0, 20, 60):

@@ -532,7 +532,9 @@ class HomeStage(QWidget):
         if len(self._cost) >= 20:
             c, self._cost = sorted(self._cost)[10], []
             if c > .024:
-                if self._scale > .6:
+                if self.gyro.quality:
+                    self.gyro.quality = 0                    # shadows go first
+                elif self._scale > .6:
                     self._scale *= .75
                 elif c > .045:
                     self.gyro, self._im, self._spots = None, None, []
