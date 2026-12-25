@@ -23,7 +23,7 @@ VERT = """#version 130
 in vec3 pos; in vec3 nrm; uniform mat4 M, VP; out vec3 P, N;
 void main(){ vec4 w = M * vec4(pos, 1.0); P = w.xyz; N = mat3(M) * nrm; gl_Position = VP * w; }"""
 FRAG = """#version 130
-in vec3 P, N; out vec4 o; uniform vec3 eye, heart, tint; uniform float cut; uniform vec4 mat;   // rough, glow, power of the heart's light, lift
+in vec3 P, N; out vec4 o; uniform vec3 eye, heart, tint; uniform vec4 mat;   // rough, glow, power of the heart's light, lift
 float lobe(vec3 d, vec3 c, float size, float soft){ return smoothstep(cos(size + soft), cos(max(0.0, size - soft)), dot(d, normalize(c))); }
 vec3 studio(vec3 d, float r){                                                  // what the gold reflects: a warm photo studio
   vec3 c = mix(vec3(.030, .016, .009), vec3(.17, .10, .055), smoothstep(-1.0, 1.0, d.y));
@@ -32,9 +32,7 @@ vec3 studio(vec3 d, float r){                                                  /
   c += vec3(1.0, .80, .55) * 1.2 * lobe(d, vec3(.10, -.35, -1.0), .50, .15 + r * .6);
   c += vec3(1.0, .70, .40) * .75 * exp(-pow((d.y - .12) / (.07 + r * .30), 2.0));
   return c; }
-float grain(vec3 p){ p = floor(p * 26.0); return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main(){
-  if (cut > 0.0 && grain(P) < cut) discard;                                   // breaking up into, or forming from, particles
   vec3 n = normalize(N), v = normalize(eye - P); if (dot(n, v) < 0.0) n = -n;
   float r = mat.x, nv = max(dot(n, v), 0.0); vec3 R = reflect(-v, n);
   vec3 F = tint + (vec3(1.0) - tint) * pow(1.0 - nv, 5.0) * (1.0 - r * .6);
@@ -46,26 +44,6 @@ void main(){
   if (mat.y > 0.0) c = mix(vec3(1.10, .52, .17), vec3(1.30, 1.02, .66), pow(nv, .7)) * mat.y;   // the heart glows
   c = clamp((c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14), 0.0, 1.0);
   o = vec4(pow(c, vec3(1.0 / 2.2)), 1.0); }"""
-
-
-PVERT = """#version 130
-in vec3 pa; in vec3 pb; in vec3 ca; in vec3 cb; in float seed;
-uniform mat4 VP; uniform float k, px; out vec3 C; out float A;
-void main(){
-  float d = clamp(k * 1.45 - seed * .45, 0.0, 1.0), e = d * d * (3.0 - 2.0 * d), arc = sin(e * 3.14159);
-  vec3 p = mix(pa, pb, e);
-  float a = seed * 6.2831 * 7.0 + e * 3.2, r = arc * (.35 + .95 * fract(seed * 57.31));
-  p += vec3(cos(a) * r * 1.25, sin(a * 1.3) * r * .75 + arc * .25, sin(a) * r);
-  vec4 q = VP * vec4(p, 1.0); gl_Position = q;
-  gl_PointSize = px * (.55 + .75 * fract(seed * 91.7)) * (1.0 + arc * .55) / q.w;
-  C = mix(ca, cb, e) * (1.0 + arc * .9); A = 1.0; }"""
-PFRAG = """#version 130
-in vec3 C; in float A; out vec4 o;
-void main(){
-  vec2 u = gl_PointCoord * 2.0 - 1.0; float r = dot(u, u); if (r > 1.0) discard;
-  vec3 n = vec3(u.x, -u.y, sqrt(1.0 - r)); float l = max(dot(n, normalize(vec3(.45, .75, .6))), 0.0);
-  vec3 c = C * (.22 + .95 * l) + vec3(1.0, .9, .7) * pow(l, 26.0) * .9;
-  o = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), A); }"""
 
 
 # ================================================================ shapes: (n, 6) positions and normals, plain triangles
@@ -278,7 +256,7 @@ class Gyro:
             self.prog.bindAttributeLocation("nrm", 1)
             if not ok or not self.prog.link():
                 raise RuntimeError(self.prog.log()[:200])
-            self.loc = {k: self.prog.uniformLocation(k) for k in ("M", "VP", "eye", "heart", "tint", "mat", "cut")}
+            self.loc = {k: self.prog.uniformLocation(k) for k in ("M", "VP", "eye", "heart", "tint", "mat")}
             parts = {"r0": band(2.06, .105, .09), "b0": beads(36, 2.09, .040), "r1": band(1.70, .125, .085),
                      "e1": np.concatenate([torus(1.665, .016, .125), torus(1.665, .016, -.125)]), "r2": band(1.32, .135, .08),
                      "b2": beads(26, 1.35, .038), "core": sphere(.60), "cage": torus(.67, .021), "s0": gem(), "s1": clips(), "s2": keys(),
@@ -302,7 +280,6 @@ class Gyro:
             self.vao.release()
             self.fbo = None
             self.extra: dict = {}
-            self.cloud = None
         finally:
             self.ctx.doneCurrent()
 
@@ -346,25 +323,8 @@ class Gyro:
 
     CAM = 8.6
 
-    def _cloud_program(self):
-        from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject
-        if self.cloud is None:
-            p = QOpenGLShaderProgram()
-            ok = p.addShaderFromSourceCode(QOpenGLShader.Vertex, PVERT) and p.addShaderFromSourceCode(QOpenGLShader.Fragment, PFRAG)
-            for i, n in enumerate(("pa", "pb", "ca", "cb", "seed")):
-                p.bindAttributeLocation(n, i)
-            if not ok or not p.link():
-                raise RuntimeError(p.log()[:200])
-            vao, vbo = QOpenGLVertexArrayObject(), QOpenGLBuffer()
-            vao.create()
-            vbo.create()
-            self.cloud = [p, vao, vbo, None, 0]
-        return self.cloud
-
-    def relic(self, size: QSize, scene, parts, yaw: float, pitch: float, zoom: float = 1.0, cut: float = 0.0, cloud=None,
-              k: float = 0.0, ring: float | None = None, spin: float = 0.0) -> QImage:
-        """A section's object (relics.py). cut: how far it's broken up (0..1). cloud: particles on their way from one object to
-        the next, at k (0..1). ring: a ring of beads round it, lit up to this share (work in progress)."""
+    def relic(self, size: QSize, scene, parts, yaw: float, pitch: float, zoom: float = 1.0, ring: float | None = None, spin: float = 0.0) -> QImage:
+        """A section's object (relics.py). ring: a ring of beads round it, lit up to this share (work in progress)."""
         from .relics import matrix
         if not self.ctx.makeCurrent(self.surface):
             raise RuntimeError("the graphics card went away")
@@ -378,7 +338,6 @@ class Gyro:
             p.setUniformValue(self.loc["VP"], vp)
             p.setUniformValue(self.loc["eye"], eye)
             p.setUniformValue(self.loc["heart"], QVector3D(1.6, 2.2, 3.4))
-            p.setUniformValue1f(self.loc["cut"], float(cut))
             base = QMatrix4x4()
             base.rotate(math.degrees(pitch), 1, 0, 0)
             base.rotate(math.degrees(yaw), 0, 1, 0)
@@ -393,11 +352,9 @@ class Gyro:
                 p.setUniformValue(self.loc["mat"], QVector4D(rough, glow, 9.0, lift))
                 self.gl.glDrawArrays(4, 0, n)
                 vao.release()
-            if cut < 1:
-                for name, steps, tint, rough, glow, lift in scene:
-                    draw(name, matrix(base, steps), tint, rough, glow, lift)
+            for name, steps, tint, rough, glow, lift in scene:
+                draw(name, matrix(base, steps), tint, rough, glow, lift)
             if ring is not None:
-                p.setUniformValue1f(self.loc["cut"], 0.0)
                 n = 48
                 for i in range(n):
                     lit = i / n < ring
@@ -409,28 +366,6 @@ class Gyro:
                     m.scale(1.5 if head else 1.0 if lit else .55)
                     draw("bead", m, PEARL if lit else BRONZE, .16, .9 if head else .55 if lit else 0.0, .10)
             p.release()
-            if cloud is not None:
-                c = self._cloud_program()
-                q, vao, vbo, was, _n = c
-                q.bind()
-                vao.bind()
-                if was is not cloud:
-                    vbo.bind()
-                    raw = cloud.astype(np.float32).tobytes()
-                    vbo.allocate(raw, len(raw))
-                    for i, (off, cnt) in enumerate(((0, 3), (12, 3), (24, 3), (36, 3), (48, 1))):
-                        q.enableAttributeArray(i)
-                        q.setAttributeBuffer(i, 0x1406, off, cnt, 52)
-                    c[3], c[4] = cloud, len(cloud)
-                m = vp * plain
-                q.setUniformValue(q.uniformLocation("VP"), m)
-                q.setUniformValue1f(q.uniformLocation("k"), float(k))
-                q.setUniformValue1f(q.uniformLocation("px"), size.height() * .165 * min(1.0, max(.02, k / .16), max(.02, (1 - k) / .22)))
-                self.gl.glEnable(0x8642)                          # GL_PROGRAM_POINT_SIZE
-                self.gl.glEnable(0x8861)                          # GL_POINT_SPRITE (needed before OpenGL 3.2 core)
-                self.gl.glDrawArrays(0, 0, c[4])                  # GL_POINTS
-                vao.release()
-                q.release()
             im = self.fbo.toImage().convertToFormat(QImage.Format_ARGB32_Premultiplied)
             self.fbo.release()
             return im
@@ -444,10 +379,6 @@ class Gyro:
                 b.destroy()
                 a.destroy()
             self.extra = {}
-            if self.cloud is not None:
-                self.cloud[2].destroy()
-                self.cloud[1].destroy()
-                self.cloud = None
             self.vbo.destroy()
             self.vao.destroy()
             self.prog.removeAllShaders()
@@ -474,7 +405,6 @@ class Gyro:
             p.setUniformValue(self.loc["VP"], vp)
             p.setUniformValue(self.loc["eye"], eye)
             p.setUniformValue(self.loc["heart"], QVector3D(0, 0, 0))
-            p.setUniformValue1f(self.loc["cut"], 0.0)
 
             def draw(name, m, tint, rough, glow=0.0, heart=3.0, lift=0.0):
                 p.setUniformValue(self.loc["M"], m)

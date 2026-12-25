@@ -399,7 +399,6 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, page.on_show)
             return
         snap = old.grab()
-        self.centralWidget().freeze(motion._Swap.DURATION + 60)   # background holds still while pages swap
         motion.SWITCHING = True
         self.stack.setCurrentWidget(page)
         if hasattr(page, "on_show"):
@@ -407,6 +406,11 @@ class MainWindow(QMainWindow):
                 page.on_show()                     # fill it in first, so the picture that slides in is the real page
             except Exception:
                 QTimer.singleShot(0, page.on_show)
+        from .relics import Relic
+        motion._lay_out_now(page)
+        for r in page.findChildren(Relic):
+            r.place()                              # the section's object is there from the start
+        self.centralWidget().freeze(motion._Swap.DURATION + 60)   # background holds still while pages swap
         motion.page_transition(self.stack, snap, page)
 
     # ------------------------------------------------------------------ radial toolbar

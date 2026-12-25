@@ -569,7 +569,7 @@ class _Swap(QWidget):
     rate): the old page drifts up and fades out while the new one arrives: its panels swing up into place in depth, one
     after another. The real page is shown again the moment it ends."""
 
-    DURATION = 560
+    DURATION = 380
 
     def __init__(self, host: QWidget, old_pm, new_pm, page: QWidget):
         super().__init__(host)

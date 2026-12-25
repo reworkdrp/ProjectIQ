@@ -238,21 +238,10 @@ def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db):
     QTest.mouseMove(r, QPoint(160, 70))
     QTest.mouseRelease(r, Qt.LeftButton, Qt.NoModifier, QPoint(160, 70))
     assert abs(a.turn) > .3 and not a.held
-    a.play("convert")                                                   # turns into the next one through particles
-    assert a.k == 0 and a.cloud.shape == (L.N_POINTS, 13)
-    for _ in range(40):
-        assert a.advance(.05) and not a.im.isNull()
-    assert a.k == 1 and a.cloud is None
+    a.play("convert")                                                   # the next one is there straight away
+    assert a.title == "convert" and not a.im.isNull()
     a.play(None)
     assert a.im is None and not a.advance(.05)
-
-
-def test_particles_cover_every_object():
-    from projectiq.ui import relics as L
-    rnd = np.random.default_rng(1)
-    for title, scene in L.SCENES.items():
-        p, c = L.points(scene(1.0, 0), L.ZOOM.get(title, 1.0), rnd)
-        assert p.shape == c.shape == (L.N_POINTS, 3) and np.isfinite(p).all() and np.abs(p).max() < 4, title
 
 
 def test_only_quiet_cards_lean(app):
