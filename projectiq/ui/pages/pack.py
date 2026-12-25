@@ -1,4 +1,4 @@
-"""Pack & share (Fix & Render tab): a project and everything it uses in one folder or zip."""
+"""Pack & share (Deliver tab): a project and everything it uses in one folder or zip."""
 from __future__ import annotations
 
 import os

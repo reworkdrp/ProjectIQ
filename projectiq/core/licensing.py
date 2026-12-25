@@ -46,6 +46,9 @@ PRO_FEATURES = {
     "monitor_pro": "Live monitor history, recordings and AI advice",
     "versions_pro": "Unlimited version history and labels",
     "palette_ai": "AI palette mood and grading advice",
+    "forecast_pro": "Render Forecast Pro (whole animation, setting finder)",
+    "check_pro": "Export Check Pro (repair and make upload-ready)",
+    "convert_pro": "Convert Pro (batches, subject-following crop, target file size)",
     "space_saver_pro": "Automatic cache cleanup and low-disk warnings",
 }
 

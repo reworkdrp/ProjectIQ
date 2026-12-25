@@ -56,6 +56,7 @@ class CompareView(QWidget):
         self.before: QImage | None = None
         self.after: QImage | None = None
         self.split = 0.5
+        self.names = ("Before", "After")
         self._grab = self._hold = False
         self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -125,7 +126,7 @@ class CompareView(QWidget):
             p.setBrush(QColor(255, 255, 255, 235))
             p.setPen(Qt.NoPen)
             p.drawEllipse(QPointF(x, r.center().y()), 7, 7)
-        for text, right in (("Before", False), ("After", True)):
+        for text, right in ((self.names[0], False), (self.names[1], True)):
             if self._hold and right:
                 continue
             w = p.fontMetrics().horizontalAdvance(text) + 18

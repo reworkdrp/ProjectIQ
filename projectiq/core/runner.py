@@ -28,7 +28,7 @@ def _env() -> dict:
 
 def run_blender(blender: str, blend: str | None, script: Path, script_args: list[str], timeout: int = 900,
                 on_line: Callable[[str], None] | None = None, cancel: threading.Event | None = None,
-                factory: bool = True) -> str:
+                factory: bool = True, on_start: Callable[[int], None] | None = None) -> str:
     """Run Blender headless with auto-run scripts DISABLED and factory settings (no user add-ons).
     factory=False keeps the user's own preferences (only used to add ProjectIQ's asset library to them)."""
     if not blender or not Path(blender).exists():
@@ -37,6 +37,8 @@ def run_blender(blender: str, blend: str | None, script: Path, script_args: list
            *([blend] if blend else []), "--python", str(script), "--", *script_args]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             errors="replace", creationflags=_NO_WINDOW, env=_env())
+    if on_start:
+        on_start(proc.pid)
     out_lines: list[str] = []
     start = time.time()
 

@@ -15,6 +15,7 @@ from ...core.coverage import coverage
 from ...core.inventory import inventory
 from ...core.analysis import analyse_file, analyse_resolve_live
 from .. import icons
+from ..nav import switch
 from ..state import state
 from ..theme import APP_COLORS, C, LEVEL_COLORS, SEV_COLORS, health_color
 from ..widgets import (BarList, Card, HealthRing, IconBadge, IconLabel, Pill, StackBar, StatTile, button,
@@ -306,7 +307,7 @@ class ReportView(QWidget):
                 gpu_parts = [("Textures", bd.get("textures", 0), "#7C7CF8"), ("Geometry", bd.get("geometry", 0), "#3FB8A9"),
                              ("Render buffers", bd.get("framebuffers", 0), "#E0A64B"),
                              ("Volumes", bd.get("volumes", 0), "#E2738C"), ("GPU overhead", bd.get("overhead", 0), "#4A4B55")]
-                mem_bar("GPU MEMORY (VRAM) — WHEN RENDERING ON " + (b.get("gpu") or "THE GPU").upper()
+                mem_bar("GRAPHICS CARD MEMORY (VRAM) — THIS SCENE ON YOUR " + (b.get("gpu") or "GPU").upper()
                         + ("" if b.get("device") == "GPU" else "  ·  this scene is set to render on the CPU"),
                         gpu_parts, b.get("vram_gb"), "VRAM")
             rb = b.get("ram_breakdown")
@@ -315,9 +316,31 @@ class ReportView(QWidget):
                              ("Render engine's copy", rb.get("render_copy", 0), "#5AA6E8"),
                              ("Render result", rb.get("render_result", 0), "#E0A64B"),
                              ("Blender itself", rb.get("overhead", 0), "#4A4B55")]
-                mem_bar("SYSTEM MEMORY (RAM) — WHILE RENDERING", ram_parts, b.get("ram_gb"), "RAM")
-        card.lay.addWidget(label(b.get("note", ""), "Faint", wrap=True))
+                mem_bar("PC MEMORY (RAM) — BLENDER WITH THIS SCENE, WHILE RENDERING", ram_parts, b.get("ram_gb"), "RAM")
+        if r["app"] == "blender":
+            from ...core import forecast
+            got = forecast.last(r.get("path") or "")
+            real = []
+            if got:
+                if got.get("memory_mb") and got["device"] != "CPU":
+                    real.append(f"{got['memory_mb'] / 1024:.1f} GB of VRAM")
+                if got.get("ram_mb"):
+                    real.append(f"{got['ram_mb'] / 1024:.1f} GB of RAM")
+                real.append(f"{forecast.fmt_time(got['per_frame'])} per frame")
+            card.lay.addLayout(hbox(label("Measured in your last test render: " + ", ".join(real) + "." if real else
+                                          "These are estimates from the scene. A short test render measures the real memory and "
+                                          "time.", "Faint"), None,
+                                    button("Measure for real", None, "clock", on_click=lambda: self._measure(r.get("path") or "")),
+                                    spacing=10))
+        else:
+            card.lay.addWidget(label(b.get("note", ""), "Faint", wrap=True))
         return card
+
+    def _measure(self, path: str):
+        state.navigate.emit("forecast")
+        page = getattr(self.window(), "pages", {}).get("forecast")
+        if page and path:
+            page.set_path(path)
 
     def _blender_breakdown(self, s: dict) -> QWidget:
         w = QWidget()
@@ -485,8 +508,8 @@ class AnalysePage(QWidget):
         self.worker = None
         self._token = None
         self.setAcceptDrops(True)
-        outer, body, right = page_scaffold("Analyse", "Deep technical inspection of Blender, Resolve and After "
-                                                      "Effects projects")
+        outer, body, right = page_scaffold("Analyse", "Deep technical inspection of Blender, Resolve, After Effects and "
+                                                      "Unreal projects", switch=switch("analyse"))
         self.history = QComboBox()
         self.history.setMinimumWidth(320)
         self.history.activated.connect(self._pick_history)

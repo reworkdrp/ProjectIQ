@@ -28,6 +28,8 @@ FEATURES = [
     ("bolt", "Smart Optimizer", "Every fix at once with values picked for you, proxies, batch optimising and "
                                 "before / after renders"),
     ("sparkle", "AI Enhance", "Let the AI light and grade your Blender scenes"),
+    ("clock", "Render Forecast Pro", "Times your whole animation and finds faster settings that look the same"),
+    ("film", "Deliver Pro", "Repairs glitched exports, crops to vertical following the subject, converts in batches"),
     ("disk", "Automatic Space Saver", "Weekly cache cleanup and a warning before a drive fills up"),
 ]
 

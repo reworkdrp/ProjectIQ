@@ -37,6 +37,29 @@ def render_images(d: dict) -> list[dict]:
     return imgs
 
 
+def geometry_counts(d: dict) -> dict:
+    """Triangles by what they cost. Objects that share one mesh (Alt+D copies, instances) keep ONE copy in memory,
+    however many there are; a modifier gives its object a result of its own.
+    base — each distinct mesh once; modified — results of objects with active modifiers; unique — what the render
+    engine stores; scene — every copy added up (what the Statistics overlay in Blender shows)."""
+    t = d["totals"]
+    scene = t["tris_evaluated"]
+    unique = min(t.get("tris_unique", scene), max(scene, t.get("tris_unique", 0)))
+    meshes: dict[str, int] = {}
+    modified, known = 0, False
+    for o in d.get("objects") or []:
+        if not o.get("base") or not o.get("mesh"):
+            continue
+        known = True
+        meshes[o["mesh"]] = max(meshes.get(o["mesh"], 0), o["base"].get("tris", 0))
+        if o.get("evaluated") and any(m.get("show_render", True) or m.get("show_viewport", True)
+                                      for m in o.get("modifiers") or []):
+            modified += o["evaluated"].get("tris", 0)
+    if not known or "tris_unique" not in t:                 # reports from before v1.8
+        return {"base": t.get("tris_base", scene), "modified": scene / 2, "unique": unique, "scene": scene}
+    return {"base": sum(meshes.values()), "modified": modified, "unique": unique, "scene": scene}
+
+
 def estimate_memory(d: dict) -> dict:
     """Two separate estimates, because they live in different places:
     * gpu — what a GPU render has to fit in the graphics card's own memory (VRAM);
@@ -45,9 +68,8 @@ def estimate_memory(d: dict) -> dict:
     Geometry is counted ONCE per distinct mesh (instances and linked duplicates share it on the GPU), textures only
     when a rendered material or the world actually uses them, and render buffers per tile."""
     t = d["totals"]
-    tris = t["tris_evaluated"]
-    tris_base = t.get("tris_base", tris)
-    tris_gpu = t.get("tris_unique", tris)
+    n = geometry_counts(d)
+    tris_gpu = n["unique"]
     engine = d["render"]["engine"]
     tex = sum(_image_bytes(i, True) for i in render_images(d))
     geo = tris_gpu * (BYTES_PER_TRI if engine == "CYCLES" else BYTES_PER_TRI_EEVEE) + t.get("render_instances", 0) * 160
@@ -62,7 +84,7 @@ def estimate_memory(d: dict) -> dict:
         fb = rx * ry * 16 * 3
     vol = 300 * MB if (any(m["volume"] for m in d["materials"]) or d["world"].get("volume")) else 0
     gpu = {"textures": tex, "geometry": geo, "framebuffers": fb, "volumes": vol, "overhead": GPU_OVERHEAD}
-    mesh_ram = (tris + tris_base) * RAM_BYTES_PER_TRI         # evaluated meshes + the originals under modifiers
+    mesh_ram = (n["base"] + 2 * n["modified"]) * RAM_BYTES_PER_TRI   # originals + modifier results (viewport, render)
     render_copy = geo + vol                                    # the render engine builds its own copy of the scene
     ram = {"textures": tex, "meshes": mesh_ram, "render_copy": render_copy, "render_result": rx * ry * 16 * 6,
            "overhead": RAM_OVERHEAD}
@@ -115,8 +137,9 @@ def classify_bottleneck(d: dict, mem: dict, hw: dict) -> dict:
                         f"rendering, and this PC has {ram:.0f} GB. Expect swapping and viewport stalls.")
     if primary == "balanced" and cost > 3:
         primary = "compute"
-        verdicts.append("Memory fits comfortably — render time is driven by compute: samples, light "
-                        "bounces, resolution and shading complexity.")
+        verdicts.append(("Memory is close to the limit but fits" if vram_state == "tight" else "Memory fits comfortably")
+                        + " — render time is driven by compute: samples, light bounces, resolution and shading "
+                          "complexity.")
     if primary == "balanced":
         verdicts.append("No hard limit detected. Memory fits your hardware and render cost is moderate.")
     level = ("Low" if cost < 0.6 else "Moderate" if cost < 2 else "High" if cost < 6 else "Very high")
@@ -141,11 +164,13 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
     vram = (gpu or {}).get("vram_gb") or 0
 
     # ---------------- geometry ----------------
-    tris = t["tris_evaluated"]
+    geo = geometry_counts(d)
+    tris = geo["unique"]                                     # what costs memory: copies of one mesh count once
     if tris > 20e6:
         sev = "critical" if tris > 60e6 else "warning"
         F.append(Finding("geo.total", "Geometry", sev, "Very high scene triangle count",
-                         f"The evaluated scene contains {fmt_num(tris)} triangles after modifiers.",
+                         f"The scene holds {fmt_num(tris)} different triangles after modifiers"
+                         + (f" ({fmt_num(geo['scene'])} with all copies)." if geo["scene"] > tris * 1.2 else "."),
                          "Every triangle costs memory (≈110 bytes in Cycles incl. BVH) and slows viewport "
                          "drawing, BVH builds and scene sync before each frame.",
                          "Use instancing for repeated objects, reduce subdivision render levels on distant "
@@ -474,16 +499,19 @@ def analyse(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]:
                             ["memory"], bottleneck["ram_estimate_gb"]))
     F = [f for f in F if f.id != "ok"] if any(f.severity in ("critical", "warning") for f in F) else F
     summary = [
-        {"label": "Objects", "value": fmt_num(t["objects"])},
-        {"label": "Triangles", "value": fmt_num(tris), "sub": f"base {fmt_num(t['tris_base'])}"},
+        {"label": "Objects", "value": fmt_num(t["objects"]),
+         "sub": f"{len(lights)} light{'' if len(lights) == 1 else 's'}"},
+        {"label": "Triangles", "value": fmt_num(tris),
+         "sub": f"{fmt_num(geo['scene'])} with all copies" if geo["scene"] > tris * 1.2 else ""},
         {"label": "Materials", "value": str(len(d["materials"]))},
         {"label": "Textures", "value": str(len(imgs)), "sub": fmt_bytes(tex_mem)},
-        {"label": "Lights", "value": str(len(lights))},
         {"label": "Engine", "value": "Cycles" if cycles else "EEVEE" if "EEVEE" in engine else engine.title(),
          "sub": f"{r.get('samples')} spp" if r.get("samples") else ""},
         {"label": "Resolution", "value": f"{int(r['res_x'] * pct / 100)}×{int(r['res_y'] * pct / 100)}"},
-        {"label": "Est. GPU memory", "value": f"{mem['gpu_total'] / GB:.1f} GB",
-         "sub": f"RAM about {mem['ram_total'] / GB:.1f} GB"},
+        {"label": "Graphics memory (VRAM)", "value": f"{mem['gpu_total'] / GB:.1f} GB",
+         "sub": f"needed, of your {bottleneck['vram_gb']:.0f} GB" if bottleneck.get("vram_gb") else "needed (estimate)"},
+        {"label": "PC memory (RAM)", "value": f"{mem['ram_total'] / GB:.1f} GB",
+         "sub": f"needed, of your {bottleneck['ram_gb']:.0f} GB" if bottleneck.get("ram_gb") else "needed (estimate)"},
     ]
     return F, bottleneck, summary
 

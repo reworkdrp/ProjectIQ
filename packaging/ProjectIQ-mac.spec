@@ -30,7 +30,6 @@ hiddenimports = [
     "projectiq.core.spacesaver",
     "projectiq.core.looks", "projectiq.core.looks_apply", "projectiq.core.livetask", "projectiq.core.helpers",
     "projectiq.core.localai",
-    "projectiq.ui.flow",
     "projectiq.ui.dialogs",
     "PySide6.QtSvg",
     "zstandard",

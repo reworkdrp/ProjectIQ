@@ -299,3 +299,51 @@ def test_vram_estimate_counts_instances_once_and_only_used_textures():
     assert mem["gpu"]["geometry"] < 0.1 * 1024 ** 3
     F, b, _ = rules_blender.analyse(d, HW_SMALL)
     assert b["vram_state"] == "fits" and not any(f.id in ("hw.vram", "tex.vram") for f in F)
+
+
+def test_copies_of_one_mesh_cost_memory_once():
+    """45 trees sharing one 2M mesh were reported as 19 GB of RAM and a critical triangle count (Bg 1.blend)."""
+    d = blend_data()
+    tri = 2_000_000
+    ob = lambda n, mods: {"name": n, "type": "MESH", "visible_render": True, "instancer": "NONE", "materials": [],  # noqa: E731
+                          "modifiers": mods, "mesh": "tree", "base": {"verts": tri, "faces": tri, "tris": tri},
+                          "evaluated": {"verts": tri, "faces": tri, "tris": tri}}
+    wind = [{"name": "Wind", "type": "NODES", "show_viewport": True, "show_render": True, "node_count": 5}]
+    d["objects"] = [ob(f"t{i}", []) for i in range(39)] + [ob(f"w{i}", wind) for i in range(6)]
+    d["totals"].update(tris_base=45 * tri, tris_evaluated=45 * tri, tris_unique=7 * tri, render_instances=39)
+    d["images"] = []
+    n = rules_blender.geometry_counts(d)
+    assert (n["base"], n["modified"], n["unique"], n["scene"]) == (tri, 6 * tri, 7 * tri, 45 * tri)
+    mem = rules_blender.estimate_memory(d)
+    assert mem["ram_total"] / 1024 ** 3 < 7
+    F, _b, summary = rules_blender.analyse(d, HW_SMALL)
+    assert not any(f.id == "geo.total" for f in F)
+    assert summary[1]["value"] == "14.00M" and "90.00M with all copies" in summary[1]["sub"]
+
+
+def test_forecast_maths_and_settings():
+    from projectiq.core import forecast as fc
+    res = {"frame_start": 1, "frame_end": 101, "frame_step": 1, "first": 12, "device": "GPU", "wants_gpu": True, "tests": [
+        {"frame": 1, "prep": 2, "render": 8, "seconds": 10}, {"frame": 51, "prep": 2, "render": 28, "seconds": 30},
+        {"frame": 101, "prep": 2, "render": 8, "seconds": 10}]}
+    total, n = fc.total_seconds(res)
+    assert n == 101 and abs(total - (50 * 40 + 10 + 10)) < 1             # a slow middle counts, loading once
+    s = fc.summarise(res)
+    assert s["slowest"] == 51 and any("Frame 51" in t for t in s["tips"])
+    assert fc.fmt_time(45) == "45 s" and fc.fmt_time(5400) == "1 h 30 min" and fc.fmt_time(200 * 3600) == "8 days 8 h"
+    v = fc.variants_for({"samples": 128, "adaptive_threshold": .01, "use_adaptive_sampling": True, "max_bounces": 12,
+                         "caustics_reflective": True, "caustics_refractive": True})
+    assert v[0]["set"] == {} and v[-1]["set"]["max_bounces"] == 6 and len(v) <= 9
+    assert fc.test_frames(1, 72, 6) == [1, 15, 29, 44, 58, 72] and fc.test_frames(5, 5, 6) == [5]
+
+
+def test_forecast_pro_parts_are_locked_on_free(monkeypatch):
+    from projectiq.core import forecast as fc
+
+    def no(f):
+        raise PermissionError(f)
+    monkeypatch.setattr(fc, "require", no)
+    for call in (lambda: fc.forecast("a.blend", ".", 6), lambda: fc.find_settings("a.blend", ".", {}),
+                 lambda: fc.save_copy("a.blend", {})):
+        with pytest.raises(PermissionError):
+            call()

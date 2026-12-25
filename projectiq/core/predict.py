@@ -93,8 +93,9 @@ def predict_slowdowns(report: dict) -> list[dict]:
         tris = t.get("tris_evaluated", 0)
         add("Viewport", _risk(tris, 5e6, 20e6), "Orbiting, editing and playback in the viewport",
             f"{fmt_num(tris)} triangles after modifiers.", "measured")
-        add("Scene preparation", _risk(tris, 10e6, 30e6), "'Synchronising objects' / BVH build before each render",
-            f"Acceleration structures scale with {fmt_num(tris)} triangles.", "measured")
+        uniq = min(tris, t.get("tris_unique") or tris)
+        add("Scene preparation", _risk(uniq, 10e6, 30e6), "'Synchronising objects' / BVH build before each render",
+            f"Acceleration structures scale with {fmt_num(uniq)} different triangles.", "measured")
         frames = max(1, (r.get("frame_end") or 1) - (r.get("frame_start") or 1) + 1)
         cost = b.get("cost_index") or 0
         level = b.get("cost_level", "")

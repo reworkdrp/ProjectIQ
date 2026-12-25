@@ -505,7 +505,9 @@ class StackBar(QWidget):
         self.capacity: float | None = None
         self.cap_label = ""
         self.unit = ""
-        self.setFixedHeight(height + 22)
+        self.word = "Needs about"
+        self.plain = ""                    # a text of its own instead of "Needs about X of your Y"
+        self.setFixedHeight(height + 26)
         self.h = height
 
     def setData(self, parts, capacity=None, cap_label="", unit=" GB"):
@@ -516,7 +518,7 @@ class StackBar(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         total = sum(v for _, v, _ in self.parts)
-        scale_max = max(total, self.capacity or 0) * 1.05 or 1
+        scale_max = max(total, self.capacity or 0) or 1
         w = self.width() - 2
         r = QRectF(1, 2, w, self.h)
         path = QPainterPath()
@@ -530,17 +532,19 @@ class StackBar(QWidget):
             x += ww
         p.setClipping(False)
         f = QFont(self.font())
-        f.setPixelSize(10)
+        f.setPixelSize(12)
         p.setFont(f)
-        if self.capacity:
+        if self.capacity and not self.plain:
             cx = 1 + w * self.capacity / scale_max
             p.setPen(QPen(QColor(C["text"]), 2))
             p.drawLine(QPointF(cx, 0), QPointF(cx, self.h + 4))
             p.setPen(QColor(C["text2"]))
-            p.drawText(QRectF(cx - 120, self.h + 6, 240, 14), Qt.AlignCenter,
-                       f"{self.cap_label} {self.capacity:.0f}{self.unit}")
+            p.drawText(QRectF(self.width() - 262, self.h + 6, 260, 16), Qt.AlignRight,
+                       f"Your {self.cap_label}: {self.capacity:.0f}{self.unit}")
         p.setPen(QColor(C["text3"]))
-        p.drawText(QRectF(1, self.h + 6, 200, 14), Qt.AlignLeft, f"{total:.1f}{self.unit} estimated")
+        p.setPen(QColor(C["text"]))
+        of = f" of your {self.capacity:.0f}{self.unit}" if self.capacity else ""
+        p.drawText(QRectF(1, self.h + 6, 420, 16), Qt.AlignLeft, self.plain or f"{self.word} {total:.1f}{self.unit}{of}")
 
 
 class BarList(QWidget):

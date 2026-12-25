@@ -38,7 +38,7 @@ HERO_STAGES = {"core"}      # where a 3D object appears (Command Centre); other 
 # page → stage
 STAGE_OF = {
     "dashboard": "core", "insights": "core", "activity": "core",
-    "analyse": "lens", "doctor": "lens", "versions": "lens",
+    "analyse": "lens", "forecast": "lens", "deliver": "engine", "convert": "engine", "doctor": "lens", "versions": "lens",
     "fix": "engine", "pack": "engine",
     "library": "archive", "nodes": "archive",
     "ai_analysis": "crystal", "optimizer": "crystal",

@@ -180,11 +180,11 @@ def test_main_window_has_pro_tabs_and_effects(app):
     assert w.stack.currentWidget() is w.pages["doctor"] and w.nav_buttons["ai_analysis"].isChecked()
 
 
-def test_five_free_tabs_and_every_feature_inside_them(app):
+def test_six_free_tabs_and_every_feature_inside_them(app):
     from projectiq.ui.main_window import MainWindow, NAV, NAV_PARENT
     from projectiq.ui.nav import GROUPS
     w = MainWindow()
-    assert [k for k, *_ in NAV] == ["dashboard", "analyse", "fix", "space", "library"]
+    assert [k for k, *_ in NAV] == ["dashboard", "analyse", "fix", "deliver", "space", "library"]
     sidebar = {k for k, *_ in NAV}
     for parent, items in GROUPS.items():
         for key, _label in items:

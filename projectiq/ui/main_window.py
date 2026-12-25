@@ -41,6 +41,8 @@ class MainWindow(QMainWindow):
 
         from .pages.analyse import AnalysePage
         from .pages.fix import FixPage
+        from .pages.forecast import ForecastPage
+        from .pages.deliver import CheckPage, ConvertPage
         from .pages.enhance import EnhancePage
         from .pages.spacesaver import SpaceSaverPage
         from .pages.library import LibraryPage
@@ -57,7 +59,8 @@ class MainWindow(QMainWindow):
         self.pages = {
             # free tabs
             "dashboard": CommandCentrePage(), "insights": InsightsPage(),
-            "analyse": AnalysePage(),
+            "analyse": AnalysePage(), "forecast": ForecastPage(),
+            "deliver": CheckPage(), "convert": ConvertPage(),
             "activity": ActivityPage(),
             "fix": FixPage(), "pack": PackPage(),
             "palettes": PalettesPage(), "space": SpaceSaverPage(),

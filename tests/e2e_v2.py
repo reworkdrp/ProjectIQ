@@ -317,5 +317,27 @@ for f, kind, name in ((matf, "Material", "PIQ Gold"), (gn, "GeometryNodeTree", "
     pv[kind] = {"size": list(arr.shape[:2]), "std": round(float(arr.std()), 1)}
 out["library_previews"] = pv
 
+# ---------------------------------------------------------------- Render Forecast: a real test render, and a copy
+from projectiq.core import forecast  # noqa: E402
+fb = work / "forecast.blend"
+run(f"""
+import bpy
+s = bpy.context.scene
+s.render.engine = 'CYCLES'; s.cycles.samples = 48; s.render.resolution_x, s.render.resolution_y = 1920, 1080
+s.frame_start, s.frame_end = 1, 30
+bpy.ops.wm.save_as_mainfile(filepath=r'{fb}')
+""")
+pics = work / "forecast"
+pics.mkdir(exist_ok=True)
+r = forecast.forecast(str(fb), str(pics), 3)
+assert len(r["tests"]) == 3 and r["summary"]["frames"] == 30 and r["summary"]["total"] > r["summary"]["per_frame"] > 0
+assert r["memory_mb"] and r["ram_mb"] > 100, (r["memory_mb"], r.get("ram_mb"))
+f = forecast.find_settings(str(fb), str(pics), r)
+assert len(f["variants"]) >= 4 and all(os.path.exists(v["image"]) for v in f["variants"])
+c = forecast.save_copy(str(fb), f["variants"][1])
+assert os.path.exists(c) and c != str(fb)
+out["forecast"] = {"per_frame": r["summary"]["per_frame"], "memory_mb": r["memory_mb"], "ram_mb": r["ram_mb"],
+                   "variants": [(v["name"], round(v["faster"], 2), v["diff"]) for v in f["variants"]]}
+
 print(json.dumps(out, indent=1))
 print("E2E v2 OK")
