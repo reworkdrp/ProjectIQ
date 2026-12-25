@@ -117,7 +117,7 @@ def test_broken_and_unfinished_files_say_so(tmp_path):
     e.write_bytes(b"")
     with pytest.raises(RunError, match="0 bytes"):
         K.check(str(e))
-    good = video(tmp_path / "g.mp4", [ball(i) for i in range(48)])
+    good = video(tmp_path / "g.mp4", [ball(i) for i in range(48)], extra=("-movflags", "+faststart"))
     cut = tmp_path / "cut.mp4"
     data = open(good, "rb").read()
     cut.write_bytes(data[:len(data) // 2])
