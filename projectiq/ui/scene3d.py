@@ -902,7 +902,7 @@ class FontTile(QWidget):
         super().__init__()
         self.name, self.about, self.on = name, about, on
         self.setFixedHeight(92)
-        self.setMinimumWidth(130)
+        self.setMinimumWidth(104)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(f"{name}: {about}")
 

@@ -216,6 +216,7 @@ class LibraryPage(QWidget):
         from ..fx import TitleLabel
         from ..nav import switch
         head_col = vbox(TitleLabel("Library"), label("Your assets, indexed where they live", "Muted"), spacing=4)
+        head_col.addStretch(1)
         head_col.addSpacing(6)
         head_col.addWidget(switch("library"), 0, Qt.AlignLeft)
         from ..relics import Relic

@@ -459,10 +459,9 @@ class Gyro:
 
     CAM = 8.6
 
-    def relic(self, size: QSize, scene, parts, yaw: float, pitch: float, zoom: float = 1.0, ring: float | None = None, spin: float = 0.0,
+    def relic(self, size: QSize, scene, parts, yaw: float, pitch: float, zoom: float = 1.0, now: float = 0.0,
               room=(1.0, .55, .25)) -> QImage:
-        """A section's object (relics.py), in the colour of the section's light. ring: beads round it, lit up to this share (work in
-        progress)."""
+        """A section's object (relics.py), in the colour of the section's light."""
         from .relics import matrix
         if not self.ctx.makeCurrent(self.surface):
             raise RuntimeError("the graphics card went away")
@@ -473,25 +472,12 @@ class Gyro:
             base = QMatrix4x4()
             base.rotate(math.degrees(pitch), 1, 0, 0)
             base.rotate(math.degrees(yaw), 0, 1, 0)
-            plain = base * QMatrix4x4()
             base.scale(zoom)
             items = []
             for name, steps, tint, kind, glow in scene:
                 vao, _b, n = self._part(name, parts[name])
                 items.append((vao, 0, n, matrix(base, steps), tint, kind, glow))
-            if ring is not None:
-                vao, _b, k = self._part("bead", parts["bead"])
-                n = 48
-                for i in range(n):
-                    lit = i / n < ring
-                    head = abs(i / n - ring) < 1 / n
-                    a = math.pi / 2 - i / n * TAU
-                    m = plain * QMatrix4x4()
-                    m.rotate(math.degrees(.25 * math.sin(spin * .8)), 1, 0, 0)
-                    m.translate(math.cos(a) * 1.42, math.sin(a) * 1.42, 0)
-                    m.scale(1.5 if head else 1.0 if lit else .55)
-                    items.append((vao, 0, k, m, GOLD, B.POLISHED, 1.0 if head else .8 if lit else 0.0))
-            return self._paint_scene(size, items, vp, eye, QVector3D(0, 0, 0), 0.0, 2.4 * max(1.0, zoom), room, spin)
+            return self._paint_scene(size, items, vp, eye, QVector3D(0, 0, 0), 0.0, 2.4 * max(1.0, zoom), room, now)
         finally:
             self.ctx.doneCurrent()
 

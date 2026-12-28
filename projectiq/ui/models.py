@@ -324,7 +324,8 @@ def cap() -> np.ndarray:
 def post() -> np.ndarray:
     """A turned column."""
     y = np.linspace(-.90, .90, 150)
-    r = .036 + .016 * np.exp(-(y / .10) ** 2) + .012 * np.exp(-((np.abs(y) - .30) / .035) ** 2) + .020 * np.exp(-((np.abs(y) - .82) / .05) ** 2) 
+    a = np.abs(y)                                             # slender, a collar in the middle, a foot at each end
+    r = .026 + .010 * np.exp(-(y / .30) ** 2) + .014 * np.exp(-(y / .035) ** 4) + .022 * np.clip((a - .80) / .05, 0, 1) ** 2
     m = lathe(list(zip(r, -y)), 32, 0, 70)
     m[:, 3:] *= -1
     return paint(m, None, B.POLISHED)
@@ -381,7 +382,7 @@ PARTS = {
                           around(paint(rbox(.80, .035, .045, .012, (.52, 0, 0)), None, B.BRUSHED), 7, "y")),
     "glass": bulb, "cap": cap, "post": post,
     "sand": lambda: lathe([(0, .52), (.05, .50), (.16, .36), (.32, .20), (.46, .09), (.53, .02), (.50, 0), (0, 0)], 72, 0, 50) * B._flip, "grain": lambda: G.sphere(.018, 10, 8),
-    "bar": bar, "stand": stand, "globe": globe, "bead": lambda: G.sphere(.045, 16, 12),
+    "bar": bar, "stand": stand, "globe": globe,
 }
 
 
@@ -503,20 +504,22 @@ def insights(t, b):
 
 
 def activity(t, b):
-    turn = (t % 9) / 9
-    u = max(0.0, min(1.0, (turn - .86) / .14))
-    s = [R(math.pi * (u ** 2 * (3 - 2 * u) + int(t // 9)), 0, 0, 1)]
-    k = min(1.0, turn / .84)
-    up = int(t // 9) % 2 == 0
-    sand = (.86, .58, .30)
+    turn = (t % 27) / 27                                       # it runs for about three quarters of a minute, then turns over once
+    u = max(0.0, min(1.0, (turn - .95) / .05))
+    s = [R(math.pi * (u ** 2 * (3 - 2 * u) + int(t // 27)), 0, 0, 1)]
+    k = min(1.0, turn / .93)
+    up = int(t // 27) % 2 == 0
+    sand = (.95, .80, .56)
     out = [("cap", s + [T(0, .97)], GOLD, B.POLISHED, 0), ("cap", s + [R(math.pi, 1, 0, 0), T(0, .97)], GOLD, B.POLISHED, 0)]
     out += [("post", s + [R(i * TAU / 3 + .5), T(.63)], GOLD, B.POLISHED, 0) for i in range(3)]
     hold = [R(0 if up else math.pi, 0, 0, 1)]
     out.append(("sand", s + hold + [T(0, -.86), S(max(.05, k) * .92)], sand, B.SAND, 0))
     left = max(.05, 1 - k)
     out.append(("sand", s + hold + [T(0, .07 + .50 * left), R(math.pi, 1, 0, 0), S(left * .92)], sand, B.SAND, 0))
-    if turn < .84:
-        out += [("grain", s + hold + [T(.006 * math.sin(i * 9), .10 - ((t * 1.6 + i / 14) % 1) * (.90 - .42 * k))], sand, B.SAND, 0) for i in range(14)]
+    if turn < .93:
+        fall = .82 - .42 * k                                   # a thin stream of single grains
+        out += [("grain", s + hold + [T(.010 * math.sin(i * 9.1) * (u + .2), .07 - u * u * fall, .010 * math.cos(i * 5.3) * (u + .2)), S(.36)], sand, B.SAND, 0)
+                for i in range(46) for u in [((t * 1.9 + i / 46) % 1)]]
     return out + [("glass", s, PEARL, B.GLASS, 0)]
 
 
@@ -524,8 +527,6 @@ def settings(t, b):
     return [("gearA", [R(t * .35, 0, 0, 1), S(1.2)], GOLD, B.CAST, 0), ("bezel", [R(.9, 1, 0, 0), R(t * .3), S(1.06)], STEEL, B.TURNED_Y, 0)]
 
 
-ZOOM = {"export check": 1.28, "convert": 1.42, "presets & nodes": 1.36, "versions": 1.42, "activity": 1.12, "library": 1.12, "pack & share": 1.12,
-        "smart optimizer": .95, "render forecast": 1.0, "space saver": 1.05}
 SCENES = {"analyse": analyse, "render forecast": forecast, "fix": fix, "smart optimizer": optimise, "export check": check, "convert": convert,
           "pack & share": pack, "space saver": space, "library": library, "presets & nodes": nodes, "versions": versions, "ai analysis": brain,
           "scene doctor": doctor, "colour assistant": colour, "palettes": palettes, "insights": insights, "activity": activity,

@@ -108,7 +108,7 @@ class SettingsPage(QWidget):
     def _title(self, t, sub):
         from ..fx import TitleLabel
         from ..relics import Relic
-        self.body.addLayout(hbox(vbox(TitleLabel(t), label(sub, "Muted"), spacing=4), None, Relic("Settings"), spacing=8))
+        self.body.addLayout(hbox(vbox(TitleLabel(t), label(sub, "Muted"), None, spacing=4), None, Relic("Settings"), spacing=8))
 
     # ------------------------------------------------------------------ appearance
     def _s_appearance(self):
@@ -155,7 +155,9 @@ class SettingsPage(QWidget):
                                label("Drag the button up or down to move it.", "Faint"), None, spacing=10))
         self.body.addWidget(rad)
         c.lay.addLayout(card_header("Colour palette", "Drives the gradients, the 3D liquid and the glass tints"))
-        row = hbox(spacing=10)
+        from PySide6.QtWidgets import QGridLayout
+        row = QGridLayout()                                   # two rows, so a small window fits them
+        row.setSpacing(10)
         cur = theme.accent_name(db.get_setting("appearance.accent", theme.DEFAULT_ACCENT))
         for name, cols in theme.GRADIENTS.items():
             b = QPushButton(name)
@@ -167,8 +169,7 @@ class SettingsPage(QWidget):
             b.setStyleSheet(f"QPushButton{{border:{('2px solid ' + C['text']) if name == cur else '1px solid rgba(255,255,255,0.35)'};"
                             f"border-radius:14px;padding:9px 18px;background:{grad};color:{theme.on(cols[0])};font-weight:600;}}")
             b.clicked.connect(lambda _=False, n=name: self._set_accent(n))
-            row.addWidget(b)
-        row.addStretch(1)
+            row.addWidget(b, row.count() // 4, row.count() % 4)
         c.lay.addLayout(row)
         c.lay.addWidget(label("Buttons, glass and the 3D liquid change straight away; a few icons and the logo "
                               "update the next time ProjectIQ starts.", "Faint", wrap=True))

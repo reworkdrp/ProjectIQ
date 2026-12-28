@@ -57,7 +57,7 @@ vec3 studio(vec3 d, float r, float key){                                        
   return c; }
 float ggx(float nh, float a){ float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (3.14159 * d * d); }
 float height(int k, vec3 p){                                                          // the relief of each material
-  if (k == 4) return fbm(p * 24.0); if (k == 5) return noise(p * 11.0); if (k == 10) return fbm(p * 9.0); if (k == 13) return noise(p * 75.0);
+  if (k == 4) return fbm(p * 24.0); if (k == 5) return noise(p * 11.0); if (k == 10) return fbm(p * 9.0); if (k == 13) return noise(p * 230.0);
   if (k == 6){ float h = 1.0 - abs(noise(p * 38.0) * 2.0 - 1.0); return h * .55 + fbm(p * 22.0) * .6; }
   if (k == 12) return noise(p * 60.0); return fbm(p * 4.0); }
 vec3 relief(vec3 n, int k, float amount, float e, float h){                          // slope of the relief → tilted normal
@@ -102,7 +102,7 @@ void main(){
     sky += vec3(1.0, .75, .40) * (.9 * ramp(.17, .15, length(q - vec2(.32, .22))) + .35 * exp(-6.0 * length(q - vec2(.32, .22))));
     vec3 im = y < hill2 - .15 ? c0 * .06 : y < hill - .25 ? c0 * .22 + vec3(.03, .02, .03) : sky; lit = abs(LN.z) > .9 ? im * im * 1.15 : vec3(0.0); c0 = vec3(.012); }
   else if (k == 12){ metal = 0.0; r = .46; n = relief(n, k, .0012 * fine, .004, height(k, L)); }
-  else if (k == 13){ metal = 0.0; float g = height(k, L); n = relief(n, k, .010 * fine, .003, g); r = .9; c0 *= .62 + .62 * g; }
+  else if (k == 13){ metal = 0.0; float g = height(k, L); n = relief(n, k, .0022 * fine, .001, g); r = .9; c0 *= .88 + .20 * mix(.5, g, fine); }
   else if (k == 14){ glow = 1.0; }
   else if (k == 15){ r = .030 + .02 * smudge; float d = length(L.xz), s = noise(vec3(d * 160.0, 1.0, 1.0)) - .5; n = normalize(n + normalize(m3 * vec3(L.x, 0, L.z) + 1e-5) * s * .008 * fine); }
   else if (k == 16){ metal = 0.0; coat = 1.0; r = .03; }
