@@ -134,10 +134,12 @@ vec3 scene(int id, vec2 p, vec3 c, vec3 d2){
     float sl = (-.24 * 52.0 * 26.0 * b * exp(-pow(b * 26.0, 2.0)) + .10 * 60.0 * 30.0 * (b - .055) * exp(-pow((b - .055) * 30.0, 2.0))) * 2.1; float d = abs(p.y - y) / sqrt(1.0 + sl * sl), s = mod(p.x - t * .16, 1.9) / 1.9, tail = .10 + 1.1 * pow(s, 4.0);
     for (int i = 0; i < 7; i++){ float k = float(i) - 3.0; e += mix(c, d2, abs(k) / 3.0) * line(abs(p.y - y * (1.0 + k * .16) - k * .014) / sqrt(1.0 + sl * sl), .7) * tail * .34 * step(abs(p.y + .08), .30); }
     e += mix(c, vec3(1.0), .4) * line(d, 1.3) * tail + c * .0045 / (d + .012) * tail * .55 * exp(-abs(p.y - y) * 9.0) + d2 * beam(p.y + .08, .22) * .10; vec2 q = abs(fract(p * 9.0) - .5) / 9.0; e += c * (line(.0556 - q.x, .6) + line(.0556 - q.y, .6)) * .045; }
-  else if (id == 15){                                                                   // full speed
-    vec2 q = p - vec2(.20, .03); float r = length(q), a = atan(q.y, q.x); for (int i = 0; i < 3; i++){ float n = 70.0 + float(i) * 46.0, g = a * n / 6.2832 + h1(float(i)) * 9.0, id2 = mod(floor(g), n), h = h1(id2 + float(i) * 200.0), z = abs(fract(g) - .5) * 6.2832 * r / n;
-      float s = fract(log(r + .02) * .55 - t * (.10 + .20 * h) + h * 13.0), on = pow(s, 3.0) * ramp(1.0, .96, s); e += mix(c, mix(d2, vec3(1.0), .25), step(.6, h1(id2 + 5.0))) * (line(z, .5 + 2.4 * r) + .0010 / (z + .004) * .3) * on * step(.38, h) * ramp(.03, .35, r) * 1.05; }
-    e += c * exp(-r * 6.0) * .24; stars *= .4; }
+  else if (id == 15){                                                                   // a ribbon of light, turning over
+    vec2 q = (p - vec2(.18, -.17)) * rot(-.30); float x = q.x, cy = .07 * sin(x * 2.4 + t * .07), dc = .168 * cos(x * 2.4 + t * .07), a = x * 3.1 + .7 + t * .09, W = .19 * (.75 + .25 * sin(x * 1.3 + 1.0));
+    for (int i = 0; i < 40; i++){ float u = (float(i) + .5) / 40.0 * 2.0 - 1.0, a2 = a + u * .55, v = q.y - cy - u * W * cos(a2) - .035 * sin(a2 * 2.0) * u * u, sl = dc - u * W * sin(a2) * 3.1, d = abs(v) / sqrt(1.0 + sl * sl), edge = pow(abs(u), 6.0);
+      vec3 m = mix(c, d2, .5 + .5 * sin(a2 + u * .8)); float run = pow(.5 + .5 * sin(x * 3.0 - t * .8 + u * 5.0), 4.0);
+      e += m * (line(d, .75 + edge * .8) * (.20 + .55 * run + .9 * edge) + .0007 / (d + .004) * (.25 + edge)) * (.45 + .55 * abs(sin(a2))); }
+    e *= .32 + 1.05 * ramp(-.95, .10, x); e += mix(c, d2, .5) * beam(q.y - cy, .16) * .10; deco = guides(p) * .8 + bokeh(p, 5.0); }
   else if (id == 16){                                                                   // a silk of every colour
     float x = p.x - .10, cy = .02 + .15 * sin(x * 2.3 + .4 + t * .06) + x * .20, dc = .345 * cos(x * 2.3 + .4 + t * .06) + .20, w = .045 + .21 * pow(.5 + .5 * sin(x * 1.7 - .5 + t * .04), 1.4), v = p.y - cy;
     for (int i = 0; i < 44; i++){ float h = h1(float(i) + 90.0), u = (float(i) + .5) / 44.0 * 2.0 - 1.0, cc = u * w + sin(x * (2.0 + 2.0 * h) + h * 6.28 + t * .15) * w * .14, d = abs(v - cc) / sqrt(1.0 + dc * dc);
