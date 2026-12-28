@@ -493,7 +493,7 @@ class MainWindow(QMainWindow):
             hub().stop()                  # the live feed only runs while something shows it
         if self.stack.currentWidget() is page:
             if hasattr(page, "on_show"):
-                QTimer.singleShot(0, page.on_show)     # first open, or a click on the tab you're on: refresh
+                QTimer.singleShot(0, page, page.on_show)     # first open, or a click on the tab you're on: refresh
             return
         from . import motion
         old = self.stack.currentWidget()
@@ -501,7 +501,7 @@ class MainWindow(QMainWindow):
         if not animate:
             self.stack.setCurrentWidget(page)
             if hasattr(page, "on_show"):
-                page.on_show() if now else QTimer.singleShot(0, page.on_show)
+                page.on_show() if now else QTimer.singleShot(0, page, page.on_show)
             return
         keys = list(self.pages)
         way = 1 if keys.index(key) >= keys.index(self.current_key()) else -1
@@ -512,7 +512,7 @@ class MainWindow(QMainWindow):
             try:
                 page.on_show()                     # fill it in first, so the picture that slides in is the real page
             except Exception:
-                QTimer.singleShot(0, page.on_show)
+                QTimer.singleShot(0, page, page.on_show)
         motion._lay_out_now(page)
         motion.page_transition(self.stack, snap, page, way)
         self._fit_soon()
@@ -612,7 +612,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QEvent
         if obj is getattr(self.nav_indicator, "parentWidget", lambda: None)() and e.type() in (QEvent.Resize,
                                                                                                 QEvent.LayoutRequest):
-            QTimer.singleShot(0, self.nav_indicator.resync)
+            QTimer.singleShot(0, self.nav_indicator, self.nav_indicator.resync)
         return False
 
     def _apply_effects(self):

@@ -64,6 +64,8 @@ def _setup_logging():
 
     def hook(exc_type, exc, tb):
         logging.error("Unhandled exception", exc_info=(exc_type, exc, tb))
+        if exc_type is RuntimeError and "already deleted" in str(exc):
+            return                               # a late callback for something no longer on screen: logged, nothing to tell
         msg = "".join(traceback.format_exception_only(exc_type, exc)).strip()
         try:
             QMessageBox.critical(None, "ProjectIQ", f"Something went wrong:\n\n{msg}\n\nDetails were saved to "

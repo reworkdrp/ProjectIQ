@@ -65,6 +65,14 @@ class Sparkline(QWidget):
         p.end()
 
 
+def _over(c: QColor, a: float) -> str:
+    """A touch of colour on the usual smoked glass, so figures stay readable over a bright background."""
+    from .theme import MODE
+    base, k = ((12, 12, 13), .80) if MODE == "dark" else ((255, 255, 255), .72)
+    r, g, b = (round(x * (1 - a) + y * a) for x, y in zip(base, (c.red(), c.green(), c.blue())))
+    return f"rgba({r},{g},{b},{k})"
+
+
 class MetricCard(Card):
     """Icon, title, trend line, big number and a small note — a stat card."""
 
@@ -76,8 +84,7 @@ class MetricCard(Card):
         self.setStyleSheet(
             "QFrame#MetricCard{border-radius:12px;border:1px solid " + f"rgba({c.red()},{c.green()},{c.blue()},0.22);"
             "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-            f"stop:0 rgba({c.red()},{c.green()},{c.blue()},0.16),stop:0.55 rgba({c.red()},{c.green()},{c.blue()},0.04),"
-            f"stop:1 rgba({c.red()},{c.green()},{c.blue()},0.02));}}")
+            + ",".join(f"stop:{at} {_over(c, a)}" for at, a in ((0, .16), (.55, .05), (1, .03))) + ");}")
         self.title = label(title, "H3")
         self.value = label("—", "Big")
         self.value.setStyleSheet("font-size:28px;font-weight:700;letter-spacing:-0.5px;")

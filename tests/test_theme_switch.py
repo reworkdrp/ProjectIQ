@@ -54,3 +54,26 @@ def test_theme_switch_is_instant_and_keeps_state(app):
     wins = [w for w in app.topLevelWidgets() if isinstance(w, MainWindow) and w.isVisible()]
     assert len(wins) == 1 and theme.MODE == "dark"
     wins[0].hide()
+
+
+def test_late_callbacks_after_a_switch_are_harmless(app, monkeypatch):
+    """Something queued for the old sidebar or page must not blow up once they've been replaced."""
+    import sys
+    from PySide6.QtCore import QEvent
+    from projectiq.ui import theme
+    from projectiq.ui.main_window import MainWindow
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *a: errors.append(a[1]))
+    monkeypatch.setattr(sys, "unraisablehook", lambda a: errors.append(a.exc_value))
+    theme.set_mode("dark")
+    w = MainWindow()
+    w.show()
+    app.processEvents()
+    for mode in ("light", "dark", "light", "dark"):
+        w.go("dashboard", animate=False)
+        app.sendEvent(w.nav_indicator.parentWidget(), QEvent(QEvent.LayoutRequest))
+        w.switch_theme(mode)
+        for _ in range(6):
+            app.processEvents()
+    assert theme.MODE == "dark" and not errors
+    w.hide()

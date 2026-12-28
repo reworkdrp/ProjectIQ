@@ -32,6 +32,7 @@ in vec2 pos; void main(){ gl_Position = vec4(pos, 0.0, 1.0); }"""
 
 FRAG = """#version 130
 out vec4 o; uniform vec2 res, mouse; uniform float t, mixk, light; uniform vec3 a1, a2, b1, b2; uniform int ida, idb;
+uniform sampler2D near, far; uniform float bloom; uniform int raw;                     // the glow, at two sizes; raw: only the light, to make the glow from
 float px; float asp;
 float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
 float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -158,11 +159,23 @@ void main(){
   asp = res.x / res.y; px = 1.0 / min(res.y, 1100.0); vec2 p = (gl_FragCoord.xy - .5 * res) / res.y; p.x *= 1.65 / max(asp, 1.2); asp = 1.65 * asp / max(asp, 1.2);
   vec2 q = p + mouse * .010; float k = ida == idb ? 1.0 : ramp(0.0, 1.0, mixk * 1.7 - (p.x / asp + .5) * .7); vec3 e = vec3(0.0), base = mix(a1, b1, k);
   if (k < 1.0) e += scene(ida, q + vec2(-.10, 0.0) * k, a1, a2) * (1.0 - k); if (k > 0.0) e += scene(idb, q + vec2(.12, 0.0) * (1.0 - k), b1, b2) * k;
+  if (raw == 1){ e = max(e - vec3(.05), vec3(0.0)); float m = max(e.r, max(e.g, e.b)); o = vec4(e * min(1.0, 3.0 / max(m, .001)), 1.0); return; }
+  if (bloom > 0.0){ vec2 uv = gl_FragCoord.xy / res; float quiet = 1.0 - .55 * ramp(.12, .30, p.y) * ramp(.22, -.12, p.x); vec3 g = texture(near, uv).rgb * .58 + texture(far, uv).rgb * 1.10;
+    e += g * bloom * quiet * mix(1.0, .55, light); }
   float vig = 1.0 - .55 * ramp(.35, 1.05, length(p * vec2(.95, 1.1))); vec3 c;
   if (light < .5){ c = base * (.012 + .030 * ramp(.9, 0.0, length(p - vec2(.45, 0.0)))) + vec3(.006); c += e * vig * .92; c = 1.0 - exp(-c * 1.25); }
   else { vec3 paper = mix(vec3(.962, .950, .936), vec3(1.0), .25); float g = 1.0 - exp(-max(e.r, max(e.g, e.b)) * .95); vec3 h = e / max(max(e.r, max(e.g, e.b)), .001); h = mix(h, h * h, .12);
     c = mix(paper, mix(paper, h * vec3(.88, .84, .84), .92), g * .62) - base * 0.0; c = mix(c, c * (vec3(.985) + .015 * base), 1.0); }
   o = vec4(c + (h2(gl_FragCoord.xy + fract(t)) - .5) / 200.0, 1.0); }"""
+
+
+BLUR = """#version 130
+out vec4 o; uniform sampler2D src; uniform vec2 step1, size;
+void main(){ vec2 uv = gl_FragCoord.xy / size; vec3 c = texture(src, uv).rgb * .1330; float w[7];
+  w[1] = .1258; w[2] = .1065; w[3] = .0807; w[4] = .0547; w[5] = .0332; w[6] = .0326;
+  for (int i = 1; i < 7; i++) c += (texture(src, uv + step1 * float(i)).rgb + texture(src, uv - step1 * float(i)).rgb) * w[i];
+  o = vec4(c, 1.0); }"""
+BLOOM = 1.0
 
 
 def _tone(hex_: str) -> QVector3D:
@@ -193,7 +206,16 @@ class Shader:
         p.bindAttributeLocation("pos", 0)
         if not p.link():
             raise RuntimeError(p.log()[:400])
-        self.loc = {k: p.uniformLocation(k) for k in ("res", "mouse", "t", "mixk", "light", "a1", "a2", "b1", "b2", "ida", "idb")}
+        self.loc = {k: p.uniformLocation(k) for k in ("res", "mouse", "t", "mixk", "light", "a1", "a2", "b1", "b2", "ida", "idb", "near", "far", "bloom", "raw")}
+        b = self.blur = QOpenGLShaderProgram()
+        if not (b.addShaderFromSourceCode(QOpenGLShader.Vertex, VERT) and b.addShaderFromSourceCode(QOpenGLShader.Fragment, BLUR)):
+            raise RuntimeError(b.log()[:400])
+        b.bindAttributeLocation("pos", 0)
+        if not b.link():
+            raise RuntimeError(b.log()[:400])
+        self.bloc = {k: b.uniformLocation(k) for k in ("src", "step1", "size")}
+        self.glow: list | None = None                                # small pictures the glow is made in
+        self.can_glow = True
         self.vao, self.vbo = QOpenGLVertexArrayObject(), QOpenGLBuffer()
         self.vao.create()
         self.vao.bind()
@@ -205,29 +227,82 @@ class Shader:
         p.setAttributeBuffer(0, 0x1406, 0, 2, 8)
         self.vao.release()
 
-    def draw(self, gl, w: int, h: int, t: float, a, b, k: float, mouse: QPointF, light: bool):
+    def _pictures(self, w: int, h: int) -> bool:
+        """Two small pairs of pictures: a quarter and a sixteenth of the size."""
+        from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
+        if not self.can_glow:
+            return False
+        want = [QSize(max(8, w // 4), max(8, h // 4))] * 2 + [QSize(max(8, w // 14), max(8, h // 14))] * 2
+        if self.glow is None or [f.size() for f in self.glow] != want:
+            f = QOpenGLFramebufferObjectFormat()
+            f.setInternalTextureFormat(0x881A)                       # GL_RGBA16F: light can be brighter than white
+            self.glow = [QOpenGLFramebufferObject(q, f) for q in want]
+            self.can_glow = all(x.isValid() for x in self.glow)
+        return self.can_glow
+
+    def _soften(self, gl, src: int, a, b, reach: float):
+        """src → a (sideways) → b (upwards): a soft blur."""
+        p, u, q = self.blur, self.bloc, a.size()
+        p.bind()
+        p.setUniformValue1i(u["src"], 0)
+        p.setUniformValue(u["size"], QVector2D(q.width(), q.height()))
+        gl.glViewport(0, 0, q.width(), q.height())
+        for tex, to, d in ((src, a, QVector2D(reach / q.width(), 0)), (a.texture(), b, QVector2D(0, reach / q.height()))):
+            to.bind()
+            gl.glActiveTexture(0x84C0)
+            gl.glBindTexture(0x0DE1, tex)
+            for k, v in ((0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)):      # smooth, no wrapping round
+                gl.glTexParameteri(0x0DE1, k, v)
+            p.setUniformValue(u["step1"], d)
+            gl.glDrawArrays(4, 0, 3)
+        p.release()
+
+    def _light(self, gl, w, h, t, a, b, k, mouse, light, raw: bool, bloom: float):
         gl.glViewport(0, 0, w, h)
-        gl.glDisable(0x0B71)
-        gl.glDisable(0x0BE2)
         p, u = self.prog, self.loc
         p.bind()
-        self.vao.bind()
         p.setUniformValue(u["res"], QVector2D(w, h))
         p.setUniformValue(u["mouse"], QVector2D(mouse.x(), mouse.y()))
-        for n, v in (("t", t % 3600), ("mixk", k), ("light", 1.0 if light else 0.0)):
+        for n, v in (("t", t % 3600), ("mixk", k), ("light", 1.0 if light else 0.0), ("bloom", bloom)):
             p.setUniformValue1f(u[n], float(v))
         for n, (i, c1, c2) in (("a", a), ("b", b)):
             p.setUniformValue(u[n + "1"], _tone(c1))
             p.setUniformValue(u[n + "2"], _tone(c2))
             p.setUniformValue1i(u["id" + n], i)
+        p.setUniformValue1i(u["raw"], int(raw))
+        p.setUniformValue1i(u["near"], 0)
+        p.setUniformValue1i(u["far"], 1)
         gl.glDrawArrays(4, 0, 3)
-        self.vao.release()
         p.release()
+
+    def draw(self, gl, w: int, h: int, t: float, a, b, k: float, mouse: QPointF, light: bool, target: int):
+        """target: the framebuffer the finished picture goes to."""
+        gl.glDisable(0x0B71)
+        gl.glDisable(0x0BE2)
+        self.vao.bind()
+        glow = self._pictures(w, h)
+        if glow:                                                     # the light alone, small; softened once for a tight glow, again for a wide one
+            n0, n1, f0, f1 = self.glow
+            n0.bind()
+            self._light(gl, n0.width(), n0.height(), t, a, b, k, mouse, light, True, 0.0)
+            self._soften(gl, n0.texture(), n1, n0, 1.15)
+            self._soften(gl, n0.texture(), f0, f1, 1.5)
+            gl.glBindFramebuffer(0x8D40, target)
+            for i, f in enumerate((n0, f1)):
+                gl.glActiveTexture(0x84C0 + i)
+                gl.glBindTexture(0x0DE1, f.texture())
+                for q, v in ((0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)):
+                    gl.glTexParameteri(0x0DE1, q, v)
+            gl.glActiveTexture(0x84C0)
+        self._light(gl, w, h, t, a, b, k, mouse, light, False, BLOOM if glow else 0.0)
+        self.vao.release()
 
     def free(self):
         self.vbo.destroy()
         self.vao.destroy()
         self.prog.removeAllShaders()
+        self.blur.removeAllShaders()
+        self.glow = None
 
 
 def render(pages, size: QSize, t: float = 20.0, light: bool = False, mixk: float = 1.0, start=None) -> list[QImage]:
@@ -247,7 +322,7 @@ def render(pages, size: QSize, t: float = 20.0, light: bool = False, mixk: float
         sh, fbo, out = Shader(), QOpenGLFramebufferObject(size), []
         for pg in pages:
             fbo.bind()
-            sh.draw(gl, size.width(), size.height(), t, look(start or pg), look(pg), mixk, QPointF(0, 0), light)
+            sh.draw(gl, size.width(), size.height(), t, look(start or pg), look(pg), mixk, QPointF(0, 0), light, fbo.handle())
             out.append(fbo.toImage().convertToFormat(QImage.Format_RGB32))
             fbo.release()
         sh.free()
@@ -368,7 +443,8 @@ def _live(st: _State):
             if self.sh is None:
                 return
             d = self.devicePixelRatioF()
-            self.sh.draw(self.gl, round(self.width() * d), round(self.height() * d), time.monotonic() - _T0, st.a, st.b, st.k, st.mouse, MODE == "light")
+            self.sh.draw(self.gl, round(self.width() * d), round(self.height() * d), time.monotonic() - _T0, st.a, st.b, st.k, st.mouse, MODE == "light",
+                         self.defaultFramebufferObject())
             if self.first:
                 self.first = False
                 self.gl.glFinish()
