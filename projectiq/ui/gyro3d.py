@@ -315,7 +315,6 @@ class Gyro:
                 self.prog.setAttributeBuffer(i, 0x1406, 12 * i, n, 40)     # GL_FLOAT
             self.vao.release()
             self.fbo = None
-            self.extra: dict = {}
         finally:
             self.ctx.doneCurrent()
 
@@ -353,25 +352,6 @@ class Gyro:
         gl.glDisable(0x0BE2)                                      # GL_BLEND
         gl.glClearColor(0, 0, 0, 0)
         gl.glClear(0x4000 | 0x0100)
-
-    def _part(self, name: str, make):
-        """A section object's shape, sent to the graphics card the first time it's needed."""
-        from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLVertexArrayObject
-        if name not in self.extra:
-            data = B.full(make())
-            vao, vbo = QOpenGLVertexArrayObject(), QOpenGLBuffer()
-            vao.create()
-            vao.bind()
-            vbo.create()
-            vbo.bind()
-            raw = data.tobytes()
-            vbo.allocate(raw, len(raw))
-            for i, n in ((0, 3), (1, 3), (2, 4)):
-                self.prog.enableAttributeArray(i)
-                self.prog.setAttributeBuffer(i, 0x1406, 12 * i, n, 40)
-            vao.release()
-            self.extra[name] = (vao, vbo, len(data))
-        return self.extra[name]
 
     def _target(self, name: str, size: QSize):
         """A picture of distances (one float per pixel)."""
@@ -457,37 +437,9 @@ class Gyro:
         self.fbo.release()
         return im
 
-    CAM = 8.6
-
-    def relic(self, size: QSize, scene, parts, yaw: float, pitch: float, zoom: float = 1.0, now: float = 0.0,
-              room=(1.0, .55, .25)) -> QImage:
-        """A section's object (relics.py), in the colour of the section's light."""
-        from .relics import matrix
-        if not self.ctx.makeCurrent(self.surface):
-            raise RuntimeError("the graphics card went away")
-        try:
-            eye, vp = QVector3D(0, 0, self.CAM), QMatrix4x4()
-            vp.perspective(29, size.width() / size.height(), .1, 40)
-            vp.lookAt(eye, QVector3D(0, 0, 0), QVector3D(0, 1, 0))
-            base = QMatrix4x4()
-            base.rotate(math.degrees(pitch), 1, 0, 0)
-            base.rotate(math.degrees(yaw), 0, 1, 0)
-            base.scale(zoom)
-            items = []
-            for name, steps, tint, kind, glow in scene:
-                vao, _b, n = self._part(name, parts[name])
-                items.append((vao, 0, n, matrix(base, steps), tint, kind, glow))
-            return self._paint_scene(size, items, vp, eye, QVector3D(0, 0, 0), 0.0, 2.4 * max(1.0, zoom), room, now)
-        finally:
-            self.ctx.doneCurrent()
-
     def close(self):
         if self.ctx is not None and self.ctx.makeCurrent(self.surface):
             self.fbo = self.shade = self.seen = None
-            for a, b, _n in self.extra.values():
-                b.destroy()
-                a.destroy()
-            self.extra = {}
             self.vbo.destroy()
             self.vao.destroy()
             self.prog.removeAllShaders()

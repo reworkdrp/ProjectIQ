@@ -377,8 +377,6 @@ class MainWindow(QMainWindow):
             return
         btn = self.nav_buttons[NAV_PARENT.get(key, key)]
         btn.setChecked(True)
-        if key == "dashboard":
-            self.centralWidget().actor.play(None)
         self.centralWidget().set_scene(key)           # each part of the app has its own moving light
         self._move_indicator(btn, animate)
         from .perf import hub
@@ -406,10 +404,7 @@ class MainWindow(QMainWindow):
                 page.on_show()                     # fill it in first, so the picture that slides in is the real page
             except Exception:
                 QTimer.singleShot(0, page.on_show)
-        from .relics import Relic
         motion._lay_out_now(page)
-        for r in page.findChildren(Relic):
-            r.place()                              # the section's object is there from the start
         self.centralWidget().freeze(motion._Swap.DURATION + 60)   # background holds still while pages swap
         motion.page_transition(self.stack, snap, page)
 

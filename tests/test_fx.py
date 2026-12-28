@@ -199,55 +199,19 @@ def test_live_3d_is_not_tried_again_after_a_driver_crash(app, fresh_db):
     assert Gyro.make() is None
 
 
-def test_every_section_has_its_own_object(app, fresh_db):
-    """Each page's scene uses known shapes at any moment, and shapes are well formed (no holes from bad normals)."""
-    from projectiq.ui import pbr as B, relics as L
-    from projectiq.ui.nav import GROUPS, NAV
+def test_only_the_home_page_has_a_3d_object(app, fresh_db):
+    """The other pages keep their space for the work."""
     from projectiq.ui.main_window import MainWindow
-    for name, make in L.PARTS.items():
+    w = MainWindow()
+    assert w.findChildren(S3.HomeStage) and not hasattr(w.centralWidget(), "actor")
+
+
+def test_the_home_sculptures_are_well_formed():
+    from projectiq.ui import gyro3d, pbr as B
+    for make in (gyro3d.gem, gyro3d.clips, gyro3d.keys, gyro3d.island):
         m = B.full(make())
-        assert m.shape[1] == 10 and set(np.unique(m[:, 9])) <= set(range(-1, 17)) and len(m) % 3 == 0 and np.isfinite(m).all(), name
-        n = np.linalg.norm(m[:, 3:6], axis=1)
-        assert n.min() > .3 and np.abs(m[:, :3]).max() < 3, name
-    for title, scene in L.SCENES.items():
-        for t in np.linspace(0, 20, 60):
-            assert all(p[0] in L.PARTS for p in scene(float(t), .5)), title
-    w = MainWindow()
-    pages = {k for k, *_ in NAV} | {k for g in GROUPS.values() for k, _ in g}
-    for k in sorted(pages - {"dashboard"}) + ["settings"]:
-        found = w.pages[k].findChildren(L.Relic)
-        assert found and found[0].scene is not None, k
-
-
-def test_relic_spins_bursts_and_hides_without_3d(app, fresh_db, monkeypatch):
-    from projectiq.ui import gyro3d, relics as L
-    from projectiq.ui.main_window import MainWindow
-    w = MainWindow()
-    w.resize(1300, 800)
-    w.show()
-    w.go("fix", animate=False)
-    spin(app, .3)
-    r, a = w.pages["fix"].findChildren(L.Relic)[0], w.centralWidget().actor
-    if gyro3d.shared() is None:
-        assert not r.isVisible() and a.im is None                      # no driver: the page is just as it was
-        return
-    assert a.title == "fix"
-    monkeypatch.setattr(gyro3d.shared(), "slow", True)                   # no graphics card: one still picture per section
-    a.play("library")
-    assert not a.im.isNull() and not a.advance(.05)
-    a.play("fix")
-    monkeypatch.setattr(gyro3d.shared(), "slow", False)
-    a.scale, a.still = 1.0, False
-    QTest.mouseClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(140, 70))
-    assert a.burst > .8
-    QTest.mousePress(r, Qt.LeftButton, Qt.NoModifier, QPoint(100, 70))
-    QTest.mouseMove(r, QPoint(160, 70))
-    QTest.mouseRelease(r, Qt.LeftButton, Qt.NoModifier, QPoint(160, 70))
-    assert abs(a.turn) > .3 and not a.held
-    a.play("convert")                                                   # the next one is there straight away
-    assert a.title == "convert" and not a.im.isNull()
-    a.play(None)
-    assert a.im is None and not a.advance(.05)
+        assert m.shape[1] == 10 and set(np.unique(m[:, 9])) <= set(range(-1, 17)) and len(m) % 3 == 0 and np.isfinite(m).all()
+        assert np.linalg.norm(m[:, 3:6], axis=1).min() > .3 and np.abs(m[:, :3]).max() < 3
 
 
 def test_only_quiet_cards_lean(app):

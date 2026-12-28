@@ -834,13 +834,9 @@ def page_scaffold(title: str, subtitle: str, right: QWidget | None = None,
     rb.setSpacing(8)
     if right:
         rb.addWidget(right)
-    from .relics import SCENES, Relic
     side = QVBoxLayout()
     side.setSpacing(2)
     side.addStretch(1)
-    if title.lower() in SCENES:                              # the section's 3D object, above the page's buttons
-        outer.relic = Relic(title)
-        side.addWidget(outer.relic, 0, Qt.AlignRight)
     side.addWidget(right_box, 0, Qt.AlignRight)
     hl.addLayout(side)
     ol.addWidget(head)

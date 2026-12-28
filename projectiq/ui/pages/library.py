@@ -219,8 +219,6 @@ class LibraryPage(QWidget):
         head_col.addStretch(1)
         head_col.addSpacing(6)
         head_col.addWidget(switch("library"), 0, Qt.AlignLeft)
-        from ..relics import Relic
-        self.relic = Relic("Library")
         head = hbox(head_col, None, spacing=8)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search names, paths and tags…")
@@ -232,7 +230,7 @@ class LibraryPage(QWidget):
         self.sort.addItems(["Newest", "Name", "Largest"])
         self.sort.currentIndexChanged.connect(self.reload)
         side = vbox(spacing=2)
-        side.addWidget(self.relic, 0, Qt.AlignRight)
+        side.addStretch(1)
         side.addLayout(hbox(self.search, self.sort, spacing=8))
         head.addLayout(side)
         cl.addLayout(head)

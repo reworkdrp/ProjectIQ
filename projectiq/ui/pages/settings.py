@@ -107,8 +107,7 @@ class SettingsPage(QWidget):
 
     def _title(self, t, sub):
         from ..fx import TitleLabel
-        from ..relics import Relic
-        self.body.addLayout(hbox(vbox(TitleLabel(t), label(sub, "Muted"), None, spacing=4), None, Relic("Settings"), spacing=8))
+        self.body.addLayout(vbox(TitleLabel(t), label(sub, "Muted"), spacing=4))
 
     # ------------------------------------------------------------------ appearance
     def _s_appearance(self):
