@@ -8,8 +8,8 @@ import time
 
 from PySide6.QtCore import (QRect, QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPointF,
                             QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation)
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QRegion, QTransform
-from PySide6.QtWidgets import QAbstractButton, QGraphicsEffect, QGraphicsOpacityEffect, QLabel, QPushButton, QSizePolicy, QWidget
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QRegion
+from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect, QLabel, QPushButton, QSizePolicy, QWidget
 
 from .theme import C, M
 
@@ -566,13 +566,14 @@ def _ease_out(t: float, k: float = 3.0) -> float:
 
 class _Swap(QWidget):
     """A page switch, played on two still pictures (cheap to move and fade, so it stays smooth at full frame
-    rate): the old page drifts up and fades out while the new one arrives: its panels swing up into place in depth, one
-    after another. The real page is shown again the moment it ends."""
+    rate): the old page slips away, the new one's heading comes in from the side you're heading for and its panels rise
+    into place one after another. The real page is shown again the moment it ends."""
 
-    DURATION = 380
+    DURATION = 460
 
-    def __init__(self, host: QWidget, old_pm, new_pm, page: QWidget):
+    def __init__(self, host: QWidget, old_pm, new_pm, page: QWidget, way: int = 1):
         super().__init__(host)
+        self.way = way                         # 1: further down the sidebar, -1: back up
         self.old_pm, self.new_pm, self.page = old_pm, new_pm, page
         self.t = 0.0
         full = QRect(QPoint(0, 0), page.size())
@@ -614,38 +615,33 @@ class _Swap(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         t = self.t
-        if self.old_pm is not None and t < 0.5:                     # out: first half, quick
-            u = _ease_out(t / 0.5, 2.0)
+        if self.old_pm is not None and t < 0.36:                    # out: quick, a little the other way
+            u = _ease_out(t / 0.36, 2.0)
             p.setOpacity(1.0 - u)
-            p.drawPixmap(QPointF(0, -10 * u), self.old_pm)
-        u = max(0.0, (t - 0.06) / 0.94)                             # in: the page itself, then its panels in depth
+            p.drawPixmap(QPointF(0, -18 * u * self.way), self.old_pm)
+        u = max(0.0, (t - 0.12) / 0.88)
         if u > 0:
             rest = QRegion(self.rect())
             for r in self.cards:
                 rest -= QRegion(r)
+            e = _ease_out(u * 1.5, 3.0)
             p.save()
+            p.translate(0, round(26 * (1 - e) * self.way))
             p.setClipRegion(rest)
-            p.setOpacity(_ease_out(u * 1.6, 3.0))
+            p.setOpacity(e)
             p.drawPixmap(0, 0, self.new_pm)
             p.restore()
             d = self.new_pm.devicePixelRatio()
             for i, r in enumerate(self.cards):
-                a = max(0.0, min(1.0, (u - i * .065) / .60))
+                a = max(0.0, min(1.0, (u - i * .055) / .58))
                 if a <= 0:
                     continue
-                e = _ease_out(a, 3.2)
-                tr = QTransform()
-                tr.translate(r.center().x(), r.top() + 46 * (1 - e))
-                if e < .999:
-                    tr.rotate(-34 * (1 - e), Qt.XAxis, 1400)
-                    s = .94 + .06 * e
-                    tr.scale(s, s)
-                p.save()
-                p.setTransform(tr, True)
-                p.setOpacity(min(1.0, e * 1.25))
-                p.drawPixmap(QRectF(-r.width() / 2, 0, r.width(), r.height()), self.new_pm,
+                e = _ease_out(a, 3.6)
+                k = .97 + .03 * e
+                w, h = r.width() * k, r.height() * k
+                p.setOpacity(min(1.0, a * 2.2))
+                p.drawPixmap(QRectF(r.center().x() - w / 2, r.y() + (r.height() - h) / 2 + 52 * (1 - e) * self.way, w, h), self.new_pm,
                              QRectF(r.x() * d, r.y() * d, r.width() * d, r.height() * d))
-                p.restore()
         p.end()
 
 
@@ -661,9 +657,22 @@ def _lay_out_now(page: QWidget) -> None:
         QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         if not new:
             break
+    fit_scroll(page)
 
 
-def page_transition(stack, old_snapshot, new: QWidget) -> None:
+def fit_scroll(page: QWidget) -> None:
+    """A scrolling page takes the height its content needs, also when some of it arrived a moment after the page was shown (Qt
+    can miss that and squeeze the rows together)."""
+    from PySide6.QtWidgets import QScrollArea
+    for a in page.findChildren(QScrollArea):
+        w = a.widget()
+        if a.widgetResizable() and w is not None and w.layout() is not None and a.isVisible():
+            need = max(a.viewport().height(), w.minimumSizeHint().height())
+            if w.height() < need:
+                w.resize(a.viewport().width(), need)
+
+
+def page_transition(stack, old_snapshot, new: QWidget, way: int = 1) -> None:
     """Switch pages with a short, smooth cross-move (see _Swap). Call after the new page is current."""
     global SWITCHING, _SWAP
     if not motion_enabled():
@@ -682,7 +691,7 @@ def page_transition(stack, old_snapshot, new: QWidget) -> None:
     eff.setOpacity(0.0)
     new.setGraphicsEffect(eff)
     SWITCHING = True
-    _SWAP = _Swap(stack, old_snapshot if old_snapshot is not None and not old_snapshot.isNull() else None, pm, new)
+    _SWAP = _Swap(stack, old_snapshot if old_snapshot is not None and not old_snapshot.isNull() else None, pm, new, way)
 
 
 def _stop_rise(page) -> None:
@@ -718,71 +727,6 @@ def _end_page_fade(page, eff):
         pass
 
 
-# ================================================================ hover light sweep
-class _Sheen(QWidget):
-    def __init__(self, host: QWidget, radius: float):
-        super().__init__(host)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.setGeometry(host.rect())
-        self.radius = radius
-        self.x = -0.4
-        a = QVariantAnimation(self)
-        a.setDuration(760)
-        a.setStartValue(-0.4)
-        a.setEndValue(1.4)
-        a.setEasingCurve(QEasingCurve.InOutSine)
-        a.valueChanged.connect(self._step)
-        a.finished.connect(self.deleteLater)
-        self.anim = a
-        self.show()
-        a.start()
-
-    def _step(self, v):
-        self.x = float(v)
-        self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()), self.radius, self.radius)
-        p.setClipPath(path)
-        w, h = self.width(), self.height()
-        cx = self.x * (w + h)
-        g = QLinearGradient(QPointF(cx - h * 0.6, 0), QPointF(cx + h * 0.2, h))
-        g.setColorAt(0.0, QColor(255, 255, 255, 0))
-        g.setColorAt(0.45, QColor(255, 255, 255, 0))
-        g.setColorAt(0.5, QColor(255, 255, 255, 120))
-        g.setColorAt(0.56, QColor(255, 255, 255, 0))
-        g.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.fillRect(self.rect(), g)
-
-
-class SheenFilter(QObject):
-    """App-wide: a glint of light sweeps across clickable glass cards and primary buttons on hover."""
-
-    def eventFilter(self, obj, e):
-        if e.type() == QEvent.Enter and motion_enabled():
-            try:
-                name = obj.objectName() if isinstance(obj, QWidget) else ""
-                clickable_card = name == "Card" and obj.property("hover") == "true"
-                primary = isinstance(obj, QPushButton) and name == "Primary" and obj.isEnabled()
-                if (clickable_card or primary) and not getattr(obj, "_sheen_busy", False):
-                    obj._sheen_busy = True
-                    s = _Sheen(obj, 14 if clickable_card else obj.height() / 2)
-                    s.destroyed.connect(lambda *_a, o=obj: _clear_busy(o))
-            except Exception:
-                pass
-        return False
-
-
-def _clear_busy(o):
-    try:
-        o._sheen_busy = False
-    except RuntimeError:  # the widget itself is gone
-        pass
-
-
 def _end_enter(w):
     try:
         w._entering = False
@@ -792,71 +736,76 @@ def _end_enter(w):
 
 
 class AppEventHub(QObject):
-    """The only app-wide event filter: one cheap type check per event, then hands button presses to the ripples
-    and hover entries to the light sweeps."""
+    """The only app-wide event filter: one cheap type check per event, then hands button presses to the ripples."""
 
-    def __init__(self, parent, ripple=None, sheen=None):
+    def __init__(self, parent, ripple=None):
         super().__init__(parent)
-        self.ripple, self.sheen = ripple, sheen
+        self.ripple = ripple
         self._press = QEvent.MouseButtonPress
-        self._enter = QEvent.Enter
 
     def eventFilter(self, obj, e):
-        et = e.type()
-        if et == self._press:
-            if self.ripple is not None:
-                self.ripple.eventFilter(obj, e)
-        elif et == self._enter and self.sheen is not None:
-            self.sheen.eventFilter(obj, e)
+        if e.type() == self._press and self.ripple is not None:
+            self.ripple.eventFilter(obj, e)
         return False
 
 
-# ================================================================ cards that lean towards the pointer
-class Tilt(QGraphicsEffect):
-    """A clickable card turns a few degrees in depth, away under the pointer, like a tile balanced on its centre."""
+# ================================================================ a new look, spreading from where it was chosen
+class Reveal(QWidget):
+    """Covers the window with a picture of how it was; play() lets the new look grow out of a point in a widening circle. Only
+    two still pictures are drawn, so it's smooth whatever is underneath."""
+    DURATION = 520
 
-    def __init__(self, card: QWidget):
-        super().__init__(card)
-        self.card = card
-        self.rx = self.ry = self.k = 0.0
-        self.tx = self.ty = self.tk = 0.0
+    def __init__(self, win: QWidget, at: QPointF | None = None):
+        self.old = win.grab()
+        super().__init__(win)
+        self.new = None
+        self.at = at if at is not None else QPointF(win.width() / 2, win.height() / 2)
+        self.t = 0.0
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.setGeometry(win.rect())
+        self.show()
+        self.raise_()
+        self.repaint()                                     # up before the slow part starts
 
-    def aim(self, pos: QPointF | None):
-        if pos is None:
-            self.tx = self.ty = self.tk = 0.0
+    def play(self, new):
+        self.new = new
+        if not motion_enabled():
+            self.deleteLater()
+            self.hide()
             return
-        w, h = max(1, self.card.width()), max(1, self.card.height())
-        self.ty = (pos.x() / w - .5) * 2 * min(13.0, 3600 / w)
-        self.tx = -(pos.y() / h - .5) * 2 * min(13.0, 1900 / h)
-        self.tk = 1.0
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(self.DURATION)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self._end)
+        self.anim.start()
 
-    def step(self) -> bool:
-        """True while it's still moving or leaning."""
-        for a, b in (("rx", "tx"), ("ry", "ty"), ("k", "tk")):
-            v = getattr(self, a)
-            setattr(self, a, v + (getattr(self, b) - v) * .20)
+    def _step(self, v):
+        self.t = float(v)
         self.update()
-        return self.tk > 0 or abs(self.rx) + abs(self.ry) + self.k > .03
 
-    def boundingRectFor(self, r):
-        return r.adjusted(-14, -14, 14, 14)
+    def _end(self):
+        self.hide()
+        self.deleteLater()
 
-    def draw(self, p):
-        off = QPoint()
-        pm = self.sourcePixmap(Qt.LogicalCoordinates, off, QGraphicsEffect.PadToEffectiveBoundingRect)
-        if pm.isNull():
-            self.drawSource(p)
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self.old)
+        if self.new is None or self.t <= 0:
             return
-        c = QPointF(self.card.width() / 2, self.card.height() / 2)
-        tr = QTransform()
-        tr.translate(c.x(), c.y())
-        tr.rotate(self.ry, Qt.YAxis, 700)
-        tr.rotate(self.rx, Qt.XAxis, 700)
-        s = 1 + .018 * self.k
-        tr.scale(s, s)
-        tr.translate(-c.x(), -c.y())
+        far = max(math.hypot(self.at.x() - x, self.at.y() - y) for x in (0, self.width()) for y in (0, self.height()))
+        r = far * self.t
+        path = QPainterPath()
+        path.addEllipse(self.at, r, r)
+        p.setRenderHint(QPainter.Antialiasing)
         p.save()
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.setTransform(tr, True)
-        p.drawPixmap(off, pm)
+        p.setClipPath(path)
+        p.drawPixmap(0, 0, self.new)
         p.restore()
+        c = QColor(_palette()[0])
+        c.setAlphaF(.55 * (1 - self.t))
+        p.setPen(QPen(c, 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(self.at, r, r)

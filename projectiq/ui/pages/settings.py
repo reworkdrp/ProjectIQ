@@ -153,7 +153,7 @@ class SettingsPage(QWidget):
         rad.lay.addLayout(hbox(button("Try it", None, "radial", on_click=self._try_radial),
                                label("Drag the button up or down to move it.", "Faint"), None, spacing=10))
         self.body.addWidget(rad)
-        c.lay.addLayout(card_header("Colour palette", "Drives the gradients, the 3D liquid and the glass tints"))
+        c.lay.addLayout(card_header("Colour palette", "Buttons, charts, headings and the home page's light"))
         from PySide6.QtWidgets import QGridLayout
         row = QGridLayout()                                   # two rows, so a small window fits them
         row.setSpacing(10)
@@ -170,20 +170,12 @@ class SettingsPage(QWidget):
             b.clicked.connect(lambda _=False, n=name: self._set_accent(n))
             row.addWidget(b, row.count() // 4, row.count() % 4)
         c.lay.addLayout(row)
-        c.lay.addWidget(label("Buttons, glass and the 3D liquid change straight away; a few icons and the logo "
-                              "update the next time ProjectIQ starts.", "Faint", wrap=True))
+        c.lay.addWidget(label("Everything changes straight away; the logo "
+                              "follows the next time ProjectIQ starts.", "Faint", wrap=True))
         self.body.addWidget(c)
-        c3 = Card(padding=20)
-        c3.lay.addLayout(card_header("3D & liquid glass", "Rendered on your CPU; turn off on slower PCs or to save "
-                                                         "battery"))
-        fx = QCheckBox("3D liquid effects (Dashboard, Pro pages)")
-        fx.setChecked(db.get_setting("appearance.effects_3d", True))
-        fx.toggled.connect(lambda v: (db.set_setting("appearance.effects_3d", v), state.settings_changed.emit()))
-        c3.lay.addWidget(fx)
-        self.body.addWidget(c3)
         cf = Card(padding=20)
         cf.lay.addLayout(card_header("Heading font", "Used for titles and big numbers"))
-        from ..scene3d import FontTile
+        from ..stage import FontTile
         row = hbox(spacing=10)
         for name, (_k, about) in theme.DISPLAY_FONTS.items():
             t = FontTile(name, about, name == theme.DISPLAY)
@@ -197,10 +189,10 @@ class SettingsPage(QWidget):
         anim.setChecked(db.get_setting("appearance.animations", True))
         anim.toggled.connect(lambda v: (db.set_setting("appearance.animations", v), state.settings_changed.emit()))
         c2.lay.addWidget(anim)
-        trail = QCheckBox("Gold ribbon behind the cursor")
-        trail.setChecked(db.get_setting("appearance.cursor_trail", True))
-        trail.toggled.connect(lambda v: (db.set_setting("appearance.cursor_trail", v), state.settings_changed.emit()))
-        c2.lay.addWidget(trail)
+        live = QCheckBox("Moving background, drawn by the graphics card (applies when ProjectIQ starts)")
+        live.setChecked(db.get_setting("appearance.live_background", True))
+        live.toggled.connect(lambda v: db.set_setting("appearance.live_background", v))
+        c2.lay.addWidget(live)
         start = QComboBox()
         start.addItems(["Dashboard", "Analyse", "Library", "Insights"])
         start.setCurrentText(db.get_setting("appearance.start_page", "Dashboard"))
@@ -221,11 +213,9 @@ class SettingsPage(QWidget):
         """New heading face: the window is built again in it, on the same page, like switching light and dark."""
         if name == theme.DISPLAY:
             return
-        get_db().set_setting("appearance.heading_font", name)
+        get_db().set_setting("appearance.heading_face", name)
         theme.set_display(name)
-        from ..app import rebuild_window
-        win = self.window()
-        QTimer.singleShot(0, lambda: rebuild_window(win, theme.MODE))
+        self.window().restyle()
 
     def _set_mode(self, key: str):
         win = self.window()
@@ -239,13 +229,9 @@ class SettingsPage(QWidget):
     def _set_accent(self, name):
         get_db().set_setting("appearance.accent", name)
         theme.set_accent(name)
-        from ..app import apply_style
-        apply_style(QApplication.instance())
-        icons.pixmap.cache_clear()
         win = self.window()
-        if hasattr(win, "pages"):            # rebuild in place so every icon and chart picks up the accent now
-            from ..app import rebuild_window
-            rebuild_window(win, theme.MODE)
+        if hasattr(win, "restyle"):          # every icon and chart picks up the colours now
+            win.restyle()
             state.toast.emit(f"Accent set to {name}.", "good")
             return
         state.settings_changed.emit()

@@ -365,12 +365,12 @@ class ReportView(QWidget):
         groups = sorted(by.values(), key=lambda g: -g["tris"])
         heavy = groups[:12]
         c1 = Card()
-        c1.lay.addLayout(card_header("Heaviest objects", "What takes the most memory: taller is heavier"))
+        c1.lay.addLayout(card_header("Heaviest objects", "What takes the most memory. Click one for details"))
         if heavy:
-            from ..scene3d import Towers
+            from ..stage import Bars
             total = max(1, sum(g["tris"] for g in groups))
             info = label("", "Muted", wrap=True)
-            tw = Towers([(g["name"], g["tris"], fmt_num(g["tris"])) for g in heavy])
+            tw = Bars([(g["name"], g["tris"], fmt_num(g["tris"])) for g in heavy])
 
             def tell(i):
                 g = heavy[i]
@@ -571,13 +571,11 @@ class AnalysePage(QWidget):
         pc = Card(padding=28, spacing=14)
         self.p_title = label("Analysing…", "H2")
         self.p_file = label("", "Mono")
-        from ..liquid import LiquidHero
         from ..motion import LiquidProgress
         self.p_bar = LiquidProgress(height=16)
         self.p_bar.setRange(0, 100)
         self.p_stage = label("", "Muted")
-        scan = LiquidHero(height=130, blobs=4, seed=3)
-        pc.add(scan, hbox(IconBadge("analyse", C["accent"], 40, 21), vbox(self.p_title, self.p_file, spacing=2), None,
+        pc.add(hbox(IconBadge("analyse", C["accent"], 40, 21), vbox(self.p_title, self.p_file, spacing=2), None,
                           button("Cancel", on_click=self.cancel), spacing=14), self.p_bar, self.p_stage)
         pp.setLayout(vbox(pc, None))
         self.stack.addWidget(pp)

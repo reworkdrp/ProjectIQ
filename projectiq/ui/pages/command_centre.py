@@ -76,7 +76,7 @@ class CommandCentrePage(QWidget):
         v.addWidget(outer)
         self.body = body
 
-        from ..scene3d import FlowMap, HomeStage
+        from ..stage import FlowMap, HomeStage
         self.stage = HomeStage([
             ("analyse", "Find what", "slows it", "Open a Blender, Resolve, After Effects or Unreal project and see every problem in "
              "plain words.", "Analyse a project"),
@@ -209,6 +209,7 @@ class CommandCentrePage(QWidget):
         self._work()
         self._health()
         self._flow()
+        self.stage.show_projects(self.stage.app)
         self._apps()
         self._next_steps()
         if hub().last is not None:
@@ -263,7 +264,7 @@ class CommandCentrePage(QWidget):
             return
         h = list(hub().monitor.history)
         open_apps = len(s.apps)
-        self.stage.running = {a["app"] for a in s.apps}
+        self.stage.set_running({a["app"] for a in s.apps})
         self.cpu.set(pct(s.cpu), f"{open_apps} creative app{'s' if open_apps != 1 else ''} open", [x.cpu for x in h])
         ram_sub = (f"of {fmt_gb(s.ram_total)}" + (" · shared with the GPU" if self.mac else "")) if s.ram_total else ""
         self.ram.set(fmt_gb(s.ram_used), ram_sub, [x.ram_used for x in h])

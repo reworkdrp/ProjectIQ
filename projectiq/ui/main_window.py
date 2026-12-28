@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
                                QScrollArea, QWidget, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout)
@@ -19,10 +20,41 @@ from .widgets import Toast, label, IconBadge
 from .nav import NAV, NAV_PARENT, PRO_NAV  # noqa: E402  (6 free tabs, 4 Pro tabs, sub-pages)
 
 
+class Pages(Mapping):
+    """The pages by name, each made the first time it's asked for."""
+
+    def __init__(self, stack, makers: dict):
+        self.stack, self.makers, self.made = stack, makers, {}
+
+    def __getitem__(self, key):
+        if key not in self.made:
+            page = self.makers[key]()
+            self.made[key] = page
+            self.stack.addWidget(page)
+        return self.made[key]
+
+    def __iter__(self):
+        return iter(self.makers)
+
+    def __len__(self):
+        return len(self.makers)
+
+    def __contains__(self, key):
+        return key in self.makers
+
+    def waiting(self) -> list[str]:
+        return [k for k in self.makers if k not in self.made]
+
+
+def _theme_mode() -> str:
+    from . import theme
+    return theme.MODE
+
+
 class MainWindow(QMainWindow):
     on_progress = None                         # set while the opening screen is up
 
-    def __init__(self, app_icon: QIcon | None = None, takeover: "MainWindow | None" = None):
+    def __init__(self, app_icon: QIcon | None = None):
         super().__init__()
         self._icon = app_icon
         self.setWindowTitle("ProjectIQ")
@@ -30,59 +62,16 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(app_icon)
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
-        from .cinema import CinemaBackdrop
-        root = CinemaBackdrop()
+        from .sky import Backdrop
+        root = Backdrop()
         self.setCentralWidget(root)
         lay = QHBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-
-        lay.addWidget(self._sidebar())
-        self.stack = QStackedWidget()
-        lay.addWidget(self.stack, 1)
-
-        from .pages.analyse import AnalysePage
-        from .pages.fix import FixPage
-        from .pages.forecast import ForecastPage
-        from .pages.deliver import CheckPage, ConvertPage
-        from .pages.enhance import EnhancePage
-        from .pages.spacesaver import SpaceSaverPage
-        from .pages.library import LibraryPage
-        from .pages.insights import InsightsPage
-        from .pages.settings import SettingsPage
-        from .pages.ai_analysis import AIAnalysisPage
-        from .pages.activity import ActivityPage
-        from .pages.nodes import NodesPage
-        from .pages.colour import ColourPage
-        from .pages.command_centre import CommandCentrePage
-        from .pages.pack import PackPage
-        from .pages.palettes import PalettesPage
-        from .pages.versions import VersionsPage
-        made = [0]
-
-        def mk(page, *a):
-            """Build a page and tell the opening screen how far along it is."""
-            w = page(*a)
-            made[0] += 1
-            if type(self).on_progress:
-                type(self).on_progress(made[0] / 19)
-            return w
-        self.pages = {
-            # free tabs
-            "dashboard": mk(CommandCentrePage), "insights": mk(InsightsPage),
-            "analyse": mk(AnalysePage), "forecast": mk(ForecastPage),
-            "deliver": mk(CheckPage), "convert": mk(ConvertPage),
-            "activity": mk(ActivityPage),
-            "fix": mk(FixPage), "pack": mk(PackPage),
-            "palettes": mk(PalettesPage), "space": mk(SpaceSaverPage),
-            "library": mk(LibraryPage), "nodes": mk(NodesPage), "versions": mk(VersionsPage),
-            # Pro tabs
-            "ai_analysis": mk(AIAnalysisPage), "doctor": mk(EnhancePage, "doctor"), "optimizer": mk(FixPage, "optimizer"),
-            "colour": mk(ColourPage),
-            "settings": mk(SettingsPage),
-        }
-        for p in self.pages.values():
-            self.stack.addWidget(p)
+        self._restyling, self._retired = False, []
+        self._quiet = QTimer(self)
+        self._quiet.timeout.connect(self._make_next)
+        self._fill()
 
         state.navigate.connect(self.go)
         # bound methods only on the global signals: when the window is rebuilt (theme switch) the old one's
@@ -98,12 +87,9 @@ class MainWindow(QMainWindow):
 
         from .motion import RippleFilter
         self._ripples = RippleFilter(self)
-        from .motion import AppEventHub, SheenFilter
-        self._sheens = SheenFilter(self)
-        self._hub = AppEventHub(self, self._ripples, self._sheens)
+        from .motion import AppEventHub
+        self._hub = AppEventHub(self, self._ripples)
         QApplication.instance().installEventFilter(self._hub)
-        from .fx import PointerFX
-        self.pointer = PointerFX(self)
         self._apply_effects()
 
         self._quitting = False
@@ -116,18 +102,10 @@ class MainWindow(QMainWindow):
             self.tray.show()
             QApplication.instance().setQuitOnLastWindowClosed(False)
 
-        # live project timers and statistic pop-ups (a rebuilt window keeps the running timers)
+        # live project timers and statistic pop-ups
         from .notify import ActivityMonitor, NotificationStack
         self.popups = NotificationStack(root)
-        if takeover is not None:
-            self.activity = takeover.activity
-            try:
-                self.activity.notice.disconnect(takeover._on_notice)
-            except (RuntimeError, TypeError):
-                pass
-            self.activity.setParent(self)
-        else:
-            self.activity = ActivityMonitor(self)
+        self.activity = ActivityMonitor(self)
         self.activity.notice.connect(self._on_notice)
         state.activity_changed.connect(self._update_bell)
         # radial toolbar over Blender / Resolve / After Effects (not during automated tests)
@@ -147,11 +125,10 @@ class MainWindow(QMainWindow):
         self._resolve_watch.setInterval(1500)
         self._resolve_watch.timeout.connect(self._check_resolve_sent)
         self._resolve_watch.start()
-        if takeover is None and not os.environ.get("PROJECTIQ_TEST"):
+        if not os.environ.get("PROJECTIQ_TEST"):
             QTimer.singleShot(4000, self._install_helpers)
-        if takeover is None:
-            state.settings_changed.connect(self.activity.apply_settings)
-            QApplication.instance().aboutToQuit.connect(self.activity.stop)
+        state.settings_changed.connect(self.activity.apply_settings)
+        QApplication.instance().aboutToQuit.connect(self.activity.stop)
         self._update_bell()
 
         for i, (key, *_r) in enumerate(NAV):
@@ -161,6 +138,136 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self.go("settings"))
         QShortcut(QKeySequence("Ctrl+O"), self, activated=lambda: (self.go("analyse"), self.pages["analyse"].browse()))
         self.go("dashboard", animate=False)
+
+    # ------------------------------------------------------------------ content
+    def _fill(self, all_pages: bool = True):
+        """The sidebar and the pages, in the current colours. all_pages=False: each page is made when it's first needed (or in
+        a quiet moment), so the window is ready at once."""
+        lay = self.centralWidget().layout()
+        self.side = self._sidebar()
+        lay.addWidget(self.side)
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+        from .pages.analyse import AnalysePage
+        from .pages.fix import FixPage
+        from .pages.forecast import ForecastPage
+        from .pages.deliver import CheckPage, ConvertPage
+        from .pages.enhance import EnhancePage
+        from .pages.spacesaver import SpaceSaverPage
+        from .pages.library import LibraryPage
+        from .pages.insights import InsightsPage
+        from .pages.settings import SettingsPage
+        from .pages.ai_analysis import AIAnalysisPage
+        from .pages.activity import ActivityPage
+        from .pages.nodes import NodesPage
+        from .pages.colour import ColourPage
+        from .pages.command_centre import CommandCentrePage
+        from .pages.pack import PackPage
+        from .pages.palettes import PalettesPage
+        from .pages.versions import VersionsPage
+        self.pages = Pages(self.stack, {
+            # free tabs
+            "dashboard": CommandCentrePage, "insights": InsightsPage, "analyse": AnalysePage, "forecast": ForecastPage,
+            "deliver": CheckPage, "convert": ConvertPage, "activity": ActivityPage, "fix": FixPage, "pack": PackPage,
+            "palettes": PalettesPage, "space": SpaceSaverPage, "library": LibraryPage, "nodes": NodesPage, "versions": VersionsPage,
+            # Pro tabs
+            "ai_analysis": AIAnalysisPage, "doctor": lambda: EnhancePage("doctor"), "optimizer": lambda: FixPage("optimizer"),
+            "colour": ColourPage, "settings": SettingsPage,
+        })
+        if all_pages:
+            for i, k in enumerate(self.pages):
+                self.pages[k]
+                if type(self).on_progress:                   # tells the opening screen how far along it is
+                    type(self).on_progress((i + 1) / len(self.pages))
+
+    def restyle(self, mode: str | None = None):
+        """New colours, light/dark or heading face, at once and in the same window: a picture of the old look stays up while the
+        current page is made again underneath, then the new look spreads out from where it was chosen. The other pages follow
+        in quiet moments. Called a moment later than the click, because the clicked button is one of the things replaced."""
+        if self._restyling:
+            return
+        self._restyling = True
+        at = QPointF(self.mapFromGlobal(QCursor.pos()))
+        QTimer.singleShot(0, lambda: self._restyle(mode or _theme_mode(), at))
+
+    def _restyle(self, mode: str, at: QPointF):
+        from PySide6.QtGui import QPixmapCache
+        from . import motion, theme as _theme
+        from .app import apply_style
+        from .widgets import busy
+        key = self.current_key()
+        seen = self.isVisible() and not self.isMinimized()
+        if motion._SWAP is not None:
+            motion._SWAP.finish()
+        cover = motion.Reveal(self, at if self.rect().contains(at.toPoint()) else None) if seen else None
+        self._quiet.stop()
+        old = QWidget()
+        for w in (self.side, self.stack):
+            w.hide()
+            self.centralWidget().layout().removeWidget(w)
+            w.setParent(old)
+        self.nav_group.deleteLater()
+        self.nav_indicator = None
+        if busy():                                           # a task still reports to the old page: let it finish first
+            self._retired.append(old)
+            QTimer.singleShot(2000, self._retire)
+        else:
+            import shiboken6
+            shiboken6.delete(old)
+        _theme.set_mode(mode)
+        icons.pixmap.cache_clear()
+        QPixmapCache.clear()
+        apply_style(QApplication.instance())
+        motion.SWITCHING = True                              # headings come in with the page, already complete
+        self._fill(all_pages=False)
+        self.centralWidget().invalidate()
+        self.go(key, animate=False, now=True)
+        self._update_plan()
+        self._update_bell()
+        self._restyling = False
+        if cover is not None:
+            self.side.show()
+            self.stack.show()
+            self.centralWidget().layout().activate()
+            motion._lay_out_now(self.centralWidget())
+            cover.hide()
+            new = self.grab()
+            cover.show()
+            cover.play(new)
+        motion.SWITCHING = False
+        self._quiet.start(900)
+        self._fit_soon()
+
+    def _fit(self):
+        from . import motion
+        page = self.stack.currentWidget()
+        if page is not None:
+            motion.fit_scroll(page)
+
+    def _fit_soon(self):
+        for ms in (0, 60, 200, 480, 1000):
+            QTimer.singleShot(ms, self._fit)
+
+    def _retire(self):
+        from .widgets import busy
+        if busy():
+            QTimer.singleShot(2000, self._retire)
+            return
+        for w in self._retired:
+            w.deleteLater()
+        self._retired = []
+
+    def _make_next(self):
+        """One more page, while nothing is moving and no button is held."""
+        from . import motion
+        if motion.SWITCHING or QApplication.mouseButtons() != Qt.NoButton or QApplication.activePopupWidget() is not None:
+            return
+        left = self.pages.waiting()
+        if not left:
+            self._quiet.stop()
+            return
+        self.pages[left[0]]
+        self._quiet.setInterval(220)
 
     # ------------------------------------------------------------------ sidebar
     def _sidebar(self) -> QFrame:
@@ -371,13 +478,13 @@ class MainWindow(QMainWindow):
         if get_db().get_setting("notifications.toasts", True):
             Toast(self.centralWidget(), text, kind)
 
-    def go(self, key: str, animate: bool = True):
+    def go(self, key: str, animate: bool = True, now: bool = False):
         page = self.pages.get(key)
         if page is None:
             return
         btn = self.nav_buttons[NAV_PARENT.get(key, key)]
         btn.setChecked(True)
-        self.centralWidget().set_scene(key)           # each part of the app has its own moving light
+        self.centralWidget().set_scene(key)           # each section has its own background
         self._move_indicator(btn, animate)
         from .perf import hub
         if key == "dashboard":
@@ -394,8 +501,10 @@ class MainWindow(QMainWindow):
         if not animate:
             self.stack.setCurrentWidget(page)
             if hasattr(page, "on_show"):
-                QTimer.singleShot(0, page.on_show)
+                page.on_show() if now else QTimer.singleShot(0, page.on_show)
             return
+        keys = list(self.pages)
+        way = 1 if keys.index(key) >= keys.index(self.current_key()) else -1
         snap = old.grab()
         motion.SWITCHING = True
         self.stack.setCurrentWidget(page)
@@ -405,8 +514,8 @@ class MainWindow(QMainWindow):
             except Exception:
                 QTimer.singleShot(0, page.on_show)
         motion._lay_out_now(page)
-        self.centralWidget().freeze(motion._Swap.DURATION + 60)   # background holds still while pages swap
-        motion.page_transition(self.stack, snap, page)
+        motion.page_transition(self.stack, snap, page, way)
+        self._fit_soon()
 
     # ------------------------------------------------------------------ radial toolbar
     def _setup_radial(self):
@@ -469,19 +578,18 @@ class MainWindow(QMainWindow):
 
     def current_key(self) -> str:
         cur = self.stack.currentWidget()
-        return next((k for k, p in self.pages.items() if p is cur), "dashboard")
+        return next((k for k, p in self.pages.made.items() if p is cur), "dashboard")
 
     def switch_theme(self, choice: str) -> bool:
-        """Light / dark / system, applied instantly: the window is rebuilt in place in the new look, on the same
-        page, at the same size — no restart. Timers keep running; a task in progress finishes in the background."""
+        """Light / dark / system, applied at once, in the same window and on the same page. Timers keep running; a task
+        in progress finishes in the background."""
         from . import theme as _theme
         choice = _theme.choice_name(choice)
         db = get_db()
         db.set_setting("appearance.mode", choice)
         if _theme.resolve(choice) == _theme.MODE:
             return False
-        from .app import rebuild_window
-        rebuild_window(self, _theme.resolve(choice))
+        self.restyle(_theme.resolve(choice))
         return True
 
     def _install_helpers(self):
@@ -509,13 +617,8 @@ class MainWindow(QMainWindow):
 
     def _apply_effects(self):
         db = get_db()
-        fx = db.get_setting("appearance.effects_3d", True)
-        from .liquid import LiquidHero
-        for hero in self.findChildren(LiquidHero):
-            hero.set_animated(bool(fx) and bool(db.get_setting("appearance.animations", True)))
         self.centralWidget().set_animated(bool(db.get_setting("appearance.animations", True)))
         self.centralWidget().invalidate()
-        self.pointer.apply()
 
     def _notify(self, title: str, body: str):
         if self.tray and get_db().get_setting("notifications.enabled", True) and not self.isActiveWindow():

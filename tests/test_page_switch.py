@@ -46,7 +46,6 @@ def test_switch_plays_then_shows_the_real_page(win, monkeypatch):
     _wait(motion._Swap.DURATION + 250)
     assert not motion.SWITCHING and not _swaps(win)
     assert win.stack.currentWidget() is page and page.isVisible() and page.graphicsEffect() is None
-    assert win.centralWidget()._frozen is None or time.monotonic() >= win.centralWidget()._frozen_until
 
 
 def test_quick_clicks_end_on_the_last_page(win, monkeypatch):

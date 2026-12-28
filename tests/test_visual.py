@@ -63,22 +63,9 @@ def test_glass_is_clear_and_refracts(app):
 
 
 def test_logo_and_hero_render(app):
-    from projectiq.ui.liquid import LiquidHero, logo_image
+    from projectiq.ui.liquid import logo_image
     logo = logo_image(64)
     assert logo.width() == 64 and logo.pixelColor(26, 26).alpha() == 255
-    h = LiquidHero(height=120)
-    h.resize(400, 120)
-    h.show()
-    app.processEvents()
-    h._frame()
-    shot = h.grab().toImage()
-    assert h.img and not shot.isNull()
-    nodes, wires = h._layout(400, 120)
-    assert len(nodes) >= 3 and wires                                  # a little node graph, wired up
-    for _, rect, _rows in nodes:
-        assert 0 <= rect.left() and rect.right() <= 400 and 0 <= rect.top() and rect.bottom() <= 120
-    h.set_animated(False)
-    assert not h.timer.isActive()
 
 
 def _seed_reports():
@@ -229,25 +216,3 @@ def test_backdrop_and_logo(app):
     logo = logo_image(128)
     assert logo.pixelColor(64, 64).alpha() == 255          # inside the tile
     assert logo.pixelColor(1, 1).alpha() < 40              # rounded corner stays transparent
-
-
-def test_hero_rests_when_idle_and_wakes_on_hover(app):
-    import time as _t
-    from PySide6.QtCore import QEvent, QPointF
-    from PySide6.QtGui import QEnterEvent
-    from projectiq.ui.liquid import LiquidHero
-    h = LiquidHero(height=120)
-    h.AWAKE_SECONDS = 0.25
-    h.resize(400, 120)
-    h.show()
-    app.processEvents()
-    assert h.timer.isActive()
-    end = _t.time() + 1.5
-    while _t.time() < end and h.timer.isActive():
-        app.processEvents()
-        _t.sleep(0.02)
-    assert not h.timer.isActive()                    # resting: no CPU while nobody is looking at it
-    h.enterEvent(QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
-    assert h.timer.isActive()                        # hovering brings it back to life
-    assert QEvent.Enter
-    h.close()

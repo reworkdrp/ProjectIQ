@@ -35,15 +35,13 @@ def _splash_pixmap(fallback) -> QPixmap:
 
 
 def apply_font(app) -> None:
-    """Manrope (bundled) for all text; falls back to the system face if it can't be loaded."""
+    """Geist (bundled) for all text; falls back to the system face if it can't be loaded."""
     theme.load_fonts()
     fam = theme.FONT if theme.FONT in QFontDatabase.families() else (
         theme.FONT_FALLBACK if theme.FONT_FALLBACK in QFontDatabase.families() else app.font().family())
     theme.FONT = fam
     f = QFont(fam)
     f.setPointSize(10)
-    if fam == "Manrope":
-        f.setWeight(QFont.Medium)            # a touch above Regular: crisp on dark glass
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
 
@@ -171,48 +169,6 @@ def _listen(win, state) -> object:
     return server
 
 
-def rebuild_window(old, mode: str):
-    """Switch light/dark instantly inside the running app: restyle, build a fresh window in the new colours on the
-    same page and geometry, hand over the single-instance channel and the project timers, then retire the old
-    window (straight away, or once a task it is running has finished)."""
-    from .main_window import MainWindow
-    from .state import state
-    from .widgets import busy
-    app = QApplication.instance()
-    page = old.current_key()
-    geo, maxed, visible = old.geometry(), old.isMaximized(), old.isVisible()
-    theme.set_mode(mode)
-    QPixmapCache.clear()
-    apply_style(app)
-    if getattr(old, "radial", None) is not None:
-        old.radial.stop()
-    if old.tray:
-        old.tray.hide()
-    server = getattr(old, "_instance_server", None)
-    new = MainWindow(getattr(old, "_icon", None), takeover=old)
-    new.setGeometry(geo)
-    new.go(page if page in new.pages else "dashboard", animate=False)
-    if server is not None:
-        server.close()
-        server.deleteLater()
-        new._instance_server = _listen(new, state)
-    old._quitting = True                      # its close must not quit the app or go to the tray
-    old.hide()
-    if visible:
-        new.showMaximized() if maxed else new.show()
-        new.raise_()
-        new.activateWindow()
-
-    def retire():
-        if busy():
-            QTimer.singleShot(2000, retire)
-            return
-        old.deleteLater()
-    retire()
-    state.settings_changed.emit()
-    return new
-
-
 def restart_app(win, page: str | None = None) -> bool:
     """Reopen ProjectIQ (used to switch light/dark): the new window comes back on the same page, without the
     splash screen. The running copy lets go of its single-instance channel first so the new one starts fresh."""
@@ -248,6 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     from . import platform_text
     platform_text.install()                  # Mac words (Cmd, Finder, this Mac…) everywhere on a Mac
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    from PySide6.QtGui import QSurfaceFormat
+    sf = QSurfaceFormat.defaultFormat()
+    sf.setSwapInterval(0)                    # the background never makes the rest of the app wait for the screen
+    QSurfaceFormat.setDefaultFormat(sf)
     app = QApplication(argv)
     app.setApplicationName("ProjectIQ")
     app.setOrganizationName("ProjectIQ")

@@ -1,4 +1,4 @@
-"""Pointer light, ribbon, headings, liquid lens and the interactive 3D: they draw, respond and go to sleep."""
+"""Headings, the comparing lens, the home page's pieces and the charts: they draw and respond."""
 import time
 
 import numpy as np
@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from projectiq.ui import fx, scene3d as S3
+from projectiq.ui import fx, stage as S
 
 
 @pytest.fixture
@@ -39,45 +39,26 @@ def pixels(w):
 ITEMS = [(f"object {i}", 1000 // (i + 1), f"{1000 // (i + 1)}") for i in range(9)]
 
 
-@pytest.mark.parametrize("make", [lambda: S3.Towers(ITEMS), lambda: S3.Ring([(*i, "#E0A64B") for i in ITEMS], ("1 GB", "in all"))])
-def test_3d_turns_selects_and_sleeps(app, make):
-    w = make()
-    w.resize(620, 330)
-    w.show()
-    spin(app, 1.8)
-    assert not w._t.isActive()                                   # nothing moves: no work at all
-    first = pixels(w)
-    assert first.std() > 5 and len(w._shapes) == 9
-    got = []
-    w.picked.connect(got.append)
-    i, path = w._shapes[-1]                                      # the front-most is fully visible
-    at = next(QPoint(x, y) for y in range(0, 330, 3) for x in range(0, 620, 3) if w.at(QPointF(x, y)) == i)
-    QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, at)
-    assert got == [i] and w.sel == i
-    yaw = w.yaw
-    QTest.mousePress(w, Qt.LeftButton, Qt.NoModifier, QPoint(300, 200))
-    for x in range(300, 420, 10):
-        QTest.mouseMove(w, QPoint(x, 205))
-    QTest.mouseRelease(w, Qt.LeftButton, Qt.NoModifier, QPoint(420, 205))
-    assert abs(w.yaw - yaw) > .5 and got == [i]                   # a drag turns, it doesn't select
-    spin(app, 2.5)
-    assert not w._t.isActive() and np.abs(pixels(w) - first).mean() > 1
+def test_bars_and_donut_pick_what_is_clicked(app):
+    b = S.Bars(ITEMS)
+    d = S.Donut([(*i, "#E0A64B") for i in ITEMS], ("1 GB", "in all"))
+    for w, at in ((b, QPoint(200, S.Bars.ROW * 3 + 10)), (d, None)):
+        w.resize(620, w.height())
+        w.show()
+        spin(app, .9)
+        assert pixels(w).std() > 5
+        got = []
+        w.picked.connect(got.append)
+        if at is None:
+            c, r = d._geo()
+            at = QPoint(int(c.x() + 6), int(c.y() - r + 14))
+        QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, at)
+        assert got == [3 if w is b else 0] and w.sel == got[0]
+    assert d.at(d._geo()[0]) == -1                                 # the hole isn't a part
 
 
-def test_nearer_towers_hide_farther_ones(app):
-    w = S3.Towers(ITEMS)
-    w.resize(620, 330)
-    w.grab()
-    d = {i: float(w.project(np.array([[p.boundingRect().center().x() * 0, 0, 0]]))[1][0]) for i, p in w._shapes}
-    assert len(d) == 9
-    pts, dist = w.project(np.array([[0, 0, 2.0], [0, 0, -2.0]]))
-    w.yaw = 0
-    pts, dist = w.project(np.array([[0, 0, 2.0], [0, 0, -2.0]]))
-    assert dist[0] < dist[1] and pts[0][1] > pts[1][1]           # towards you = nearer and lower on the screen
-
-
-def test_empty_and_single_scenes_do_not_break(app):
-    for w in (S3.Towers([]), S3.Ring([]), S3.Towers(ITEMS[:1]), S3.Ring([("a", 5, "5", "#fff")]), S3.FlowMap()):
+def test_empty_and_single_charts_do_not_break(app):
+    for w in (S.Bars([]), S.Donut([]), S.Bars(ITEMS[:1]), S.Donut([("a", 5, "5", "#fff")]), S.FlowMap()):
         w.resize(400, 300)
         w.grab()
 
@@ -95,36 +76,13 @@ def test_liquid_lens_follows_and_settles():
     assert abs(x.mean() / 96 - .8) < .04 and abs(y.mean() / 54 - .3) < .05 and a[50, 5] == 0
 
 
-def test_window_light_ribbon_and_settings(app, fresh_db):
+def test_the_opening_screen_fills_once(app, fresh_db):
     from projectiq.ui.main_window import MainWindow
-    from projectiq.ui.widgets import Card
     seen = []
     MainWindow.on_progress = seen.append
-    w = MainWindow()
+    MainWindow()
     MainWindow.on_progress = None
-    assert seen == sorted(seen) and abs(seen[-1] - 1) < 1e-6      # the opening screen fills exactly once
-    w.resize(1200, 800)
-    w.show()
-    w.go("deliver", animate=False)
-    card = w.pages["deliver"].findChildren(Card)[0]
-    w.pointer.timer.stop()
-    w.centralWidget().set_animated(False)                         # so only the light changes between the pictures
-    spin(app, .6)
-    before = pixels(card)
-    w.pointer._light(card, (QPointF(200, 50), 1.0))
-    assert (pixels(card) - before)[40:60, 190:210].mean() > 8
-    w.pointer.card = card
-    w.pointer._leave()
-    assert card._glow is None
-    for k in range(12):
-        w.pointer.ribbon.feed(QPointF(300 + k * 30, 600), 10 + k * .016, .016)
-    assert w.pointer.ribbon.busy
-    fresh_db.set_setting("appearance.cursor_trail", False)
-    w._apply_effects()
-    assert not w.pointer.ribbon.isVisible() and not w.pointer.ribbon.pts
-    fresh_db.set_setting("appearance.animations", False)
-    w._apply_effects()
-    assert not w.pointer.timer.isActive()
+    assert seen == sorted(seen) and abs(seen[-1] - 1) < 1e-6
 
 
 def test_compare_view_liquid_mode(app):
@@ -149,25 +107,18 @@ def test_compare_view_liquid_mode(app):
     assert v.mode == "line"
 
 
-def test_home_stage_spins_changes_line_and_opens(app):
+def test_headline_takes_turns_and_opens(app):
     lines = [(f"page{i}", "Know the", "render time", "Text", "Open") for i in range(4)]
-    w = S3.HomeStage(lines)
-    w.resize(1100, 456)
+    w = S.Headline(lines)
+    w.resize(560, 320)
     w.show()
     app.processEvents()
-    f, turn = w.frame(), w.turn
-    QTest.mousePress(w, Qt.LeftButton, Qt.NoModifier, QPoint(640, 40))
-    for x in range(640, 840, 20):
-        QTest.mouseMove(w, QPoint(x, 40))
-    QTest.mouseRelease(w, Qt.LeftButton, Qt.NoModifier, QPoint(840, 40))
-    assert w.turn > turn and w._tv > 0 and w._v > 0                              # spins on after the drag
     QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, w._dash(2).center().toPoint())
     assert w.k == 2
     got = []
     w.opened.connect(got.append)
     QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, w._button().center().toPoint())
-    assert got == ["page2"]
-    assert pixels(w).std() > 10
+    assert got == ["page2"] and pixels(w).std() > 10
 
 
 def test_flow_map_shows_where_the_latest_project_stands(app, fresh_db):
@@ -177,87 +128,29 @@ def test_flow_map_shows_where_the_latest_project_stands(app, fresh_db):
     assert [n[0] for n in page.flow.nodes] == ["analyse", "fix", "forecast", "colour", "deliver"] and not page.flow.nodes[0][4]
 
 
-def test_live_3d_draws_or_steps_aside(app, fresh_db):
-    """With a graphics driver: rings, glowing heart and four sculptures. Without one: None, never an error."""
-    from PySide6.QtCore import QSize
-    from projectiq.ui.gyro3d import Gyro
-    g = Gyro.make()
-    assert fresh_db.get_setting("gyro3d.trying", False) is False
-    if g is None:
-        pytest.skip("no OpenGL here")
-    im, spots = g.render(QSize(700, 456), 4, 0, 0, 0)
-    assert im.pixelColor(350, 228).red() > 200 and im.pixelColor(2, 2).alpha() == 0
-    assert len(spots) == 4 and all(0 < p.x() < 700 and 0 < p.y() < 456 for p, _r, _z in spots)
-    im2, _ = g.render(QSize(700, 456), 4, 1.0, 0, 0)
-    assert im2 != im
-    g.close()
-
-
-def test_live_3d_is_not_tried_again_after_a_driver_crash(app, fresh_db):
-    from projectiq.ui.gyro3d import Gyro
-    fresh_db.set_setting("gyro3d.trying", True)                       # what a crash leaves behind
-    assert Gyro.make() is None
-
-
-def test_only_the_home_page_has_a_3d_object(app, fresh_db):
-    """The other pages keep their space for the work."""
-    from projectiq.ui.main_window import MainWindow
-    w = MainWindow()
-    assert w.findChildren(S3.HomeStage) and not hasattr(w.centralWidget(), "actor")
-
-
-def test_the_home_sculptures_are_well_formed():
-    from projectiq.ui import gyro3d, pbr as B
-    for make in (gyro3d.gem, gyro3d.clips, gyro3d.keys, gyro3d.island):
-        m = B.full(make())
-        assert m.shape[1] == 10 and set(np.unique(m[:, 9])) <= set(range(-1, 17)) and len(m) % 3 == 0 and np.isfinite(m).all()
-        assert np.linalg.norm(m[:, 3:6], axis=1).min() > .3 and np.abs(m[:, :3]).max() < 3
-
-
-def test_only_quiet_cards_lean(app):
-    from PySide6.QtWidgets import QLineEdit
-    from projectiq.ui.fx import PointerFX
-    from projectiq.ui.motion import Tilt
-    from projectiq.ui.widgets import Card
-    tile, form = Card(), Card()
-    form.lay.addWidget(QLineEdit())
-    for c in (tile, form):
-        c.resize(300, 120)
-    assert PointerFX._leans(tile) and not PointerFX._leans(form)
-    t = Tilt(tile)
-    tile.setGraphicsEffect(t)
-    t.aim(QPointF(0, 0))
-    for _ in range(40):
-        t.step()
-    assert t.ry < -5 and t.rx > 5 and not tile.grab().isNull()
-    t.aim(None)
-    assert not [1 for _ in range(60) if t.step()][50:]
-
-
-def test_cleared_parts_leave_the_ring(app):
-    r = S3.Ring([("a", 5.0, "5 GB", "#ff8800"), ("b", 3.0, "3 GB", "#8888ff")], ("8 GB", "in caches"))
-    r.resize(400, 260)
-    r.show()
-    assert not r.burst([7])
-    if r.burst([0]):
-        for back in (.1, .5, 1.2):
-            r._boom -= back
-            r.grab()
-        assert r._boom is None
-
-
-def test_home_stage_lists_an_apps_projects(app, fresh_db, tmp_path):
-    f = tmp_path / "film.blend"
-    f.write_text("x")
-    for i, p in enumerate((str(f), str(tmp_path / "gone.blend"))):
-        fresh_db.execute("INSERT INTO projects(name,app,path,added_at,last_health) VALUES(?,?,?,?,?)", (f"p{i}", "blender", p, i, 80))
-    w = S3.HomeStage([(f"page{i}", "Know the", "render time", "Text", "Open") for i in range(4)])
-    w.resize(1100, 456)
-    w.show_projects(0)
-    assert [r[0] for r in w._rows] == ["p0"] and w.focus == 0           # files that are gone aren't offered
+def test_home_stage_lists_projects(app, fresh_db, tmp_path):
+    a, b = tmp_path / "film.blend", tmp_path / "cut.drp"
+    a.write_text("x")
+    b.write_text("x")
+    for i, (p, kind) in enumerate(((str(a), "blender"), (str(tmp_path / "gone.blend"), "blender"), (str(b), "resolve"))):
+        fresh_db.execute("INSERT INTO projects(name,app,path,added_at,last_health) VALUES(?,?,?,?,?)", (f"p{i}", kind, p, i, 80))
+    w = S.HomeStage([(f"page{i}", "Know the", "render time", "Text", "Open") for i in range(4)])
+    w.resize(1100, 340)
+    w.show()
+    assert [r["name"] for r in w.items] == ["p2", "p0"]                  # newest first; files that are gone aren't offered
+    QTest.mouseClick(w.tabs["blender"], Qt.LeftButton)
+    app.processEvents()
+    assert [r["name"] for r in w.items] == ["p0"]
     got = []
     w.chosen.connect(got.append)
-    QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, w._row_rect(0).center().toPoint())
-    assert got == [str(f)]
-    w.show_line(1)
-    assert w.focus == -1 and w._row_at(w._row_rect(0).center()) == -1
+    row = next(r for r in w.findChildren(S.ProjectRow) if r.name == "p0" and not r.isHidden())
+    QTest.mouseClick(row, Qt.LeftButton)
+    assert got == [str(a)]
+    w.set_running({"resolve"})
+    assert w.tabs["resolve"].text().endswith("•") and not w.tabs["blender"].text().endswith("•")
+
+
+def test_no_3d_is_left():
+    from pathlib import Path
+    ui = Path(fx.__file__).parent
+    assert not [f for f in ("scene3d.py", "gyro3d.py", "pbr.py", "cinema.py") if (ui / f).exists()] and not (ui / "assets" / "heroes").exists()

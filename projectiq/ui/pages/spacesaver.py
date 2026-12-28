@@ -177,19 +177,8 @@ class SpaceSaverPage(QWidget):
         def done(res):
             self._busy = False
             gone = set(res["cleaned"])
-            ring = getattr(self, "ring", None)
-            try:
-                left = {i["id"] for i in self.result["items"]} - gone
-                hit = [k for k, i in enumerate(getattr(self, "_ring_ids", [])) if i in gone]
-                if len(ring.items) > len(self._ring_ids) and not (left - set(self._ring_ids)):
-                    hit.append(len(self._ring_ids))               # the "more" part went too
-                show = ring.burst(hit)
-            except (AttributeError, RuntimeError):
-                show = False
-            self.result["items"] = [i for i in self.result["items"] if i["id"] not in gone]
-            self.result["safe_bytes"] = sum(i["size"] for i in self.result["items"] if i["safe"])
             self.selected -= gone
-            QTimer.singleShot(1150, self._render) if show else self._render()
+            self._render()
             text = f"Freed {fmt_bytes(res['freed'])}"
             if res["skipped"]:
                 text += f" · {len(res['skipped'])} skipped"
@@ -248,12 +237,11 @@ class SpaceSaverPage(QWidget):
         row.setSpacing(24)
         row.addLayout(left, 1)
         host.addLayout(row)
-        if n:                                                  # what's taking the space, as a ring to turn
+        if n:                                                  # what's taking the space, as a ring
             from ..fx import warm
-            from ..scene3d import Ring
+            from ..stage import Donut
             items = sorted(res["items"], key=lambda i: -i["size"])
             lt, mid, dp = warm()
-            self._ring_ids = [i["id"] for i in items[:7]]
             top = [(i["title"], i["size"], fmt_bytes(i["size"])) for i in items[:7]]
             rest = sum(i["size"] for i in items[7:])
             if rest:
@@ -261,7 +249,7 @@ class SpaceSaverPage(QWidget):
             k = max(1, len(top) - 1)
             cols = [QColor(int(lt.red() + (dp.red() - lt.red()) * i / k), int(lt.green() + (dp.green() - lt.green()) * i / k),
                            int(lt.blue() + (dp.blue() - lt.blue()) * i / k)).name() for i in range(len(top))]
-            self.ring = Ring([(*t, c) for t, c in zip(top, cols)], (fmt_bytes(sum(i["size"] for i in items)), "in caches"), 300)
+            self.ring = Donut([(*t, c) for t, c in zip(top, cols)], (fmt_bytes(sum(i["size"] for i in items)), "in caches"), 270)
             self.ring.setMinimumWidth(360)
             row.addWidget(self.ring, 1)
         num = label(big)

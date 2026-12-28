@@ -24,7 +24,7 @@ MODES = {
               "surface3": "#E9EBF0", "border": "#E2E4EA", "border2": "#D3D6DE", "text": "#16171D",
               "text2": "#525563", "text3": "#8A8D9A", "critical": "#E5484D", "warning": "#D98614",
               "info": "#2F80ED", "good": "#18A566", "high": "#E8693A"},
-        "M": {"glass": "rgba(255,255,255,0.58)", "glass_hover": "rgba(255,255,255,0.78)",
+        "M": {"glass": "rgba(255,255,255,0.66)", "glass_hover": "rgba(255,255,255,0.78)",
               "inset": "rgba(255,255,255,0.50)", "inset_edge": "rgba(22,24,40,0.07)",
               "edge": "rgba(22,24,40,0.085)", "edge_top": "rgba(255,255,255,0.98)",
               "sidebar": "rgba(255,255,255,0.42)", "hover": "rgba(255,255,255,0.65)",
@@ -40,7 +40,7 @@ MODES = {
               "surface3": "#1E2225", "border": "#1C2022", "border2": "#2A3033", "text": "#FBF6EE",
               "text2": "#DAD3C8", "text3": "#ABA396", "critical": "#FF5A68", "warning": "#FFB547",
               "info": "#5AB8FF", "good": "#9BE15D", "high": "#FF8A5B"},
-        "M": {"glass": "rgba(9,8,7,0.72)", "glass_hover": "rgba(16,14,12,0.78)",
+        "M": {"glass": "rgba(11,11,12,0.76)", "glass_hover": "rgba(20,19,19,0.86)",
               "inset": "rgba(255,255,255,0.025)", "inset_edge": "rgba(255,255,255,0.07)",
               "edge": "rgba(255,255,255,0.085)", "edge_top": "rgba(255,255,255,0.14)",
               "sidebar": "rgba(6,6,6,0.84)", "hover": "rgba(255,255,255,0.05)",
@@ -124,45 +124,52 @@ FONT = "Segoe UI Variable Text" if sys.platform == "win32" else ".AppleSystemUIF
 FONT_FALLBACK = "Segoe UI"
 MONO = "Cascadia Mono" if sys.platform == "win32" else "SF Mono" if sys.platform == "darwin" else "JetBrains Mono"
 MONO_STACK = f'"{MONO}", "Cascadia Code", Consolas, Menlo, "JetBrains Mono", monospace'
-# heading faces, all bundled (OFL) and upright: family → (scale against Space Grotesk, what it's like)
-DISPLAY_FONTS = {"Space Grotesk": (1.0, "Clean and technical"), "Syne": (1.0, "Wide and artistic"), "Unbounded": (.80, "Bold and rounded"),
-                 "Outfit": (1.05, "Simple and soft")}
-DISPLAY = "Space Grotesk"
+# heading faces, all bundled (OFL) and upright: family → (scale against Geist, what it's like)
+DISPLAY_FONTS = {"Geist": (1.0, "Clean and precise"), "Italiana": (1.14, "Elegant, thin and tall"), "Space Grotesk": (1.0, "Technical"),
+                 "Outfit": (1.05, "Simple and round")}
+DISPLAY = "Geist"
 
 
 FONT_SCALE = 1.0      # every text size is multiplied by this
 
 
 def load_fonts() -> None:
-    """Register the bundled faces: Manrope for all text and the heading faces. Call once, after QApplication exists, before
+    """Register the bundled faces: Geist for all text, Geist Mono for small labels, and the heading faces. Call once, after QApplication exists, before
     the stylesheet."""
     global FONT, FONT_FALLBACK, MONO, MONO_STACK
     from pathlib import Path
     from PySide6.QtGui import QFontDatabase
     for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(f))
-    if "Manrope" in QFontDatabase.families():
-        FONT = FONT_FALLBACK = MONO = "Manrope"
-        MONO_STACK = '"Manrope", sans-serif'
+    if "Geist" in QFontDatabase.families():
+        FONT = FONT_FALLBACK = "Geist"
+    if "Geist Mono" in QFontDatabase.families():
+        MONO, MONO_STACK = "Geist Mono", '"Geist Mono", monospace'
     try:
         from ..core.db import get_db
-        set_display(get_db().get_setting("appearance.heading_font", "Space Grotesk"))
+        set_display(get_db().get_setting("appearance.heading_face", "Geist"))
     except Exception:                                      # noqa: BLE001
-        set_display("Space Grotesk")
+        set_display("Geist")
 
 
 def set_display(name: str) -> None:
     """The heading face (Settings › Appearance)."""
     global DISPLAY
     from PySide6.QtGui import QFontDatabase
-    DISPLAY = name if name in DISPLAY_FONTS else "Space Grotesk"
+    DISPLAY = name if name in DISPLAY_FONTS else "Geist"
     if DISPLAY not in QFontDatabase.families():
         DISPLAY = FONT
 
 
 def display_px(px: float) -> int:
-    """A heading size, evened out between the faces (Unbounded draws much wider)."""
+    """A heading size, evened out between the faces (some draw smaller)."""
     return round(px * DISPLAY_FONTS.get(DISPLAY, (1.0, ""))[0])
+
+
+def display_weight(w: int, face: str | None = None):
+    """A heading weight the face really has: Italiana comes in one, and a made-up bold looks smeared."""
+    from PySide6.QtGui import QFont
+    return QFont.Weight(400 if (face or DISPLAY) == "Italiana" else w)
 
 
 def _scale_css(css: str) -> str:
@@ -178,9 +185,9 @@ def title_html(text: str) -> str:
     import html
     words = text.split(" ")
     head, last = " ".join(words[:-1]), words[-1]
-    face = f"font-family:'{DISPLAY}'; font-weight:300;"
+    face = f"font-family:'{DISPLAY}'; font-weight:{int(display_weight(500))};"
     return (f'<span style="{face}">' + html.escape(head) + (" " if head else "") +
-            f'<span style="font-weight:600;">{html.escape(last)}</span></span>')
+            f'<span style="font-weight:{int(display_weight(600))};">{html.escape(last)}</span></span>')
 
 
 def on(color: str) -> str:
@@ -248,6 +255,8 @@ def _stylesheet() -> str:
     from .fx import warm
     lt, _mid, _dp = warm(a)
     deep = _deepen(a, 0.90)
+    w6 = int(display_weight(600))
+    tight = -1.4 if w6 > 400 else 0
     return f"""
 * {{ font-family: "{FONT}", "{FONT_FALLBACK}", sans-serif; color: {C['text']}; outline: 0; }}
 QMainWindow, QWidget#Root {{ background: {C['bg']}; }}
@@ -257,7 +266,7 @@ QToolTip {{ background: {m['popup']}; color: {C['text']}; border: 1px solid {C['
 
 /* ---------- sidebar: floating glass ---------- */
 QFrame#Sidebar {{ background: {m['sidebar']}; border-right: 1px solid {m['edge']}; }}
-QLabel#Brand {{ font-family: "{DISPLAY}"; font-size: {display_px(18)}px; font-weight: 600; letter-spacing: 0.2px; }}
+QLabel#Brand {{ font-family: "{DISPLAY}"; font-size: {display_px(18)}px; font-weight: {w6}; letter-spacing: 0.2px; }}
 QLabel#BrandSub {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.3px; }}
 QPushButton#NavButton {{ text-align: left; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent;
     background: transparent; color: {C['text2']}; font-size: 13px; font-weight: 500; }}
@@ -273,21 +282,21 @@ QLabel#ProTag {{ color: {on_accent}; font-size: 9px; font-weight: 800; letter-sp
 QLabel#Eyebrow {{ font-size: 10px; font-weight: 700; color: {C['accent']}; letter-spacing: 3.2px; padding: 0; }}
 
 /* ---------- typography ---------- */
-QLabel#H1 {{ font-family: "{DISPLAY}"; font-size: {display_px(28)}px; font-weight: 600; letter-spacing: 0px; }}
-QLabel#PageTitle {{ font-family: "{DISPLAY}"; font-size: {display_px(46)}px; font-weight: 300; letter-spacing: -1px; }}
+QLabel#H1 {{ font-family: "{DISPLAY}"; font-size: {display_px(28)}px; font-weight: {w6}; letter-spacing: 0px; }}
+QLabel#PageTitle {{ font-family: "{DISPLAY}"; font-size: {display_px(46)}px; font-weight: {w6}; letter-spacing: {tight}px; }}
 QLabel#Display {{ font-size: 38px; font-weight: 600; letter-spacing: -1.2px; }}
-QLabel#H2 {{ font-family: "{DISPLAY}"; font-size: {display_px(18)}px; font-weight: 600; }}
+QLabel#H2 {{ font-family: "{DISPLAY}"; font-size: {display_px(18)}px; font-weight: {w6}; }}
 QLabel#H3 {{ font-size: 13px; font-weight: 600; }}
 QLabel#Muted {{ color: {C['text2']}; }}
 QLabel#Faint {{ color: {C['text3']}; font-size: 12px; }}
 QLabel#Mono {{ font-family: {MONO_STACK}; color: {C['text2']}; font-size: 12px; }}
-QLabel#StatValue {{ font-family: "{DISPLAY}"; font-size: {display_px(29)}px; font-weight: 500; letter-spacing: 0px; }}
+QLabel#StatValue {{ font-family: "{DISPLAY}"; font-size: {display_px(29)}px; font-weight: {w6}; letter-spacing: 0px; }}
 QLabel#StatLabel {{ color: {C['text3']}; font-size: 10px; font-family: {MONO_STACK}; letter-spacing: 0.8px; }}
 
 /* ---------- surfaces: liquid glass ---------- */
 QFrame#Card {{ background: {m['glass']}; border: 1px solid {m['edge']}; border-top-color: {m['edge_top']};
     border-radius: 16px; }}
-QFrame#Card[hover="true"]:hover {{ background: {m['glass_hover']}; }}
+QFrame#Card[hover="true"]:hover {{ background: {m['glass_hover']}; border-color: {rgba(a, 0.45)}; }}
 QFrame#Inset {{ background: {m['inset']}; border: 1px solid {m['inset_edge']}; border-top-color: {m['edge_top']};
     border-radius: 9px; }}
 QFrame#Divider {{ background: {m['edge']}; max-height: 1px; min-height: 1px; }}

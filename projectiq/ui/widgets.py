@@ -155,7 +155,7 @@ def clear_layout(layout):
 
 
 class Card(QFrame):
-    """A glass panel: the stage behind it shows through, blurred (frosted), under a dark tint."""
+    """A panel of smoked glass over the background."""
 
     def __init__(self, parent=None, padding: int = 18, spacing: int = 12, hover: bool = False):
         super().__init__(parent)
@@ -170,44 +170,6 @@ class Card(QFrame):
         for w in ws:
             _add(self.lay, w)
         return self
-
-    def paintEvent(self, e):
-        bd = _stage(self)
-        if bd is not None and bd.frost is not None:
-            from PySide6.QtCore import QPoint
-            from PySide6.QtGui import QPainterPath
-            fs = bd.frost_scale
-            tl = self.mapTo(bd, QPoint(0, 0))
-            p = QPainter(self)
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
-            p.setClipPath(path)
-            p.setOpacity(0.55)
-            p.drawImage(QRectF(self.rect()), bd.frost, QRectF(tl.x() / fs, tl.y() / fs, self.width() / fs,
-                                                              self.height() / fs))
-            p.setOpacity(1.0)
-            p.fillRect(self.rect(), QColor(0, 0, 0, 150))        # keep text readable over bright light
-            p.end()
-        super().paintEvent(e)
-        glow = getattr(self, "_glow", None)                      # the light under the pointer (fx.PointerFX)
-        if glow is not None:
-            from .fx import paint_glow
-            p = QPainter(self)
-            paint_glow(p, QRectF(self.rect()), glow)
-            p.end()
-
-
-def _stage(w: QWidget):
-    """The window's cinematic backdrop, if this widget is in a window that has one (and it's dark)."""
-    from .theme import MODE
-    if MODE != "dark":
-        return None
-    win = w.window()
-    cw = getattr(win, "centralWidget", None)
-    bd = cw() if callable(cw) else None
-    return bd if bd is not None and hasattr(bd, "frost_scale") else None
 
 
 class ClickCard(Card):
@@ -898,14 +860,10 @@ class ProLockedCard(Card):
 
     def __init__(self, title: str, pitch: str, bullets: list[str], on_unlock):
         super().__init__(padding=0)
-        from .liquid import LiquidHero
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
-        hero = LiquidHero(height=300, blobs=5, seed=len(title))
-        hero.setMinimumWidth(320)
-        row.addWidget(hero, 5)
-        col = vbox(spacing=12, margins=(8, 34, 34, 34))
+        col = vbox(spacing=12, margins=(34, 34, 34, 34))
         col.addLayout(hbox(IconLabel("crown", C["accent2"], 18), label("Included in ProjectIQ Pro", "StatLabel"),
                            None, spacing=8))
         col.addWidget(label(title, "H1"))
