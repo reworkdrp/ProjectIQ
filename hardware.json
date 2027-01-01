@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "hardware": {
+    "os": "Windows 2025Server",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "cpu_cores": 2,
+    "cpu_threads": 4,
+    "ram_gb": 16.0,
+    "ram_available_gb": 12.9,
+    "gpus": [],
+    "storage": [
+      {
+        "mount": "C:\\",
+        "fs": "NTFS",
+        "total_gb": 149.9,
+        "free_gb": 26.2,
+        "media_type": "Unspecified",
+        "bus": "SAS"
+      },
+      {
+        "mount": "D:\\",
+        "fs": "NTFS",
+        "total_gb": 150.0,
+        "free_gb": 146.6,
+        "media_type": "Unspecified",
+        "bus": "SAS"
+      }
+    ],
+    "fingerprint": "58a1c62184196d75"
+  }
+}

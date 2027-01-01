@@ -1,0 +1,109 @@
+{
+  "ok": true,
+  "before_health": 40,
+  "after_health": 78,
+  "output": "C:\\Users\\runneradmin\\Documents\\ProjectIQ Optimised\\heavy_scene\\2027-01-01 065408\\heavy_scene_optimised.blend",
+  "changes": [
+    {
+      "action": "cap_subdivision",
+      "target": "Hero \u203a Subdivision",
+      "before": "viewport 3, render 5",
+      "after": "viewport 2, render 3"
+    },
+    {
+      "action": "downscale_texture",
+      "target": "huge_8k.png",
+      "before": "8192\u00d78192",
+      "after": "4096\u00d74096",
+      "note": "Saved as a new file; the original texture is untouched."
+    },
+    {
+      "action": "instance_duplicate",
+      "target": "Icosphere.002",
+      "before": "separate identical mesh",
+      "after": "shares Icosphere.001"
+    },
+    {
+      "action": "instance_duplicate",
+      "target": "Icosphere.003",
+      "before": "separate identical mesh",
+      "after": "shares Icosphere.001"
+    },
+    {
+      "action": "instance_duplicate",
+      "target": "Icosphere.004",
+      "before": "separate identical mesh",
+      "after": "shares Icosphere.001"
+    },
+    {
+      "action": "instance_duplicate",
+      "target": "Icosphere.005",
+      "before": "separate identical mesh",
+      "after": "shares Icosphere.001"
+    },
+    {
+      "action": "instance_duplicate",
+      "target": "Icosphere.006",
+      "before": "separate identical mesh",
+      "after": "shares Icosphere.001"
+    },
+    {
+      "action": "render_setting",
+      "target": "samples",
+      "before": "4096",
+      "after": "512"
+    },
+    {
+      "action": "render_setting",
+      "target": "adaptive sampling",
+      "before": "False",
+      "after": "True"
+    },
+    {
+      "action": "render_setting",
+      "target": "denoising",
+      "before": "False",
+      "after": "True"
+    },
+    {
+      "action": "render_setting",
+      "target": "max bounces",
+      "before": "32",
+      "after": "12"
+    },
+    {
+      "action": "volume_step_rate",
+      "target": "Cycles",
+      "before": "1.0",
+      "after": "2.0"
+    },
+    {
+      "action": "render_setting",
+      "target": "caustics",
+      "before": "on",
+      "after": "off"
+    }
+  ],
+  "visual": {
+    "similarity": 0.9999,
+    "changed_pixels": 0.0
+  },
+  "look_check": {
+    "status": "passed",
+    "removed": [],
+    "note": ""
+  },
+  "fixes_applied": [
+    "cap_subdivision",
+    "downscale_textures",
+    "link_duplicates",
+    "viewport_subdiv",
+    "render_settings",
+    "render_settings",
+    "volume_step",
+    "render_settings"
+  ],
+  "seconds": 53.3,
+  "before_png": "C:\\Users\\runneradmin\\Documents\\ProjectIQ Optimised\\heavy_scene\\2027-01-01 065408\\before.png",
+  "after_png": "C:\\Users\\runneradmin\\Documents\\ProjectIQ Optimised\\heavy_scene\\2027-01-01 065408\\after.png"
+}

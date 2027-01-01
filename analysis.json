@@ -1,0 +1,181 @@
+{
+  "ok": true,
+  "report_id": 2,
+  "health": 40,
+  "counts": {
+    "critical": 1,
+    "warning": 7,
+    "info": 6
+  },
+  "levels": {
+    "critical": 1,
+    "high": 2,
+    "medium": 5,
+    "low": 5,
+    "info": 1
+  },
+  "finding_levels": {
+    "dep.missing": "critical",
+    "geo.subsurf_rd": "high",
+    "tex.oversized": "high",
+    "geo.duplicates": "medium",
+    "geo.subsurf_vp": "medium",
+    "render.samples": "medium",
+    "render.bounces": "medium",
+    "mat.volume": "medium",
+    "bl.deep_unused": "low",
+    "render.denoise": "low",
+    "render.volbounce": "low",
+    "render.caustics": "low",
+    "render.persist": "low",
+    "sec.scripts": "info"
+  },
+  "finding_ids": [
+    "dep.missing",
+    "geo.subsurf_rd",
+    "tex.oversized",
+    "geo.duplicates",
+    "geo.subsurf_vp",
+    "render.samples",
+    "render.bounces",
+    "mat.volume",
+    "bl.deep_unused",
+    "render.denoise",
+    "render.volbounce",
+    "render.caustics",
+    "render.persist",
+    "sec.scripts"
+  ],
+  "bottleneck": "compute",
+  "summary": [
+    {
+      "label": "Objects",
+      "value": "15",
+      "sub": "3 lights"
+    },
+    {
+      "label": "Triangles",
+      "value": "1.01M",
+      "sub": ""
+    },
+    {
+      "label": "Materials",
+      "value": "4"
+    },
+    {
+      "label": "Textures",
+      "value": "1",
+      "sub": "256.0 MB"
+    },
+    {
+      "label": "Engine",
+      "value": "Cycles",
+      "sub": "4096 spp"
+    },
+    {
+      "label": "Resolution",
+      "value": "640\u00d7360"
+    },
+    {
+      "label": "Graphics memory (VRAM)",
+      "value": "1.2 GB",
+      "sub": "needed (estimate)"
+    },
+    {
+      "label": "PC memory (RAM)",
+      "value": "2.2 GB",
+      "sub": "needed, of your 16 GB"
+    }
+  ],
+  "coverage": {
+    "method": "Opened read-only by Blender 5.3.1 in a background process with automatic script execution disabled.",
+    "inspected": [
+      "Objects, mesh data-blocks and their visibility",
+      "Triangle and vertex counts after modifiers (evaluated by Blender)",
+      "Modifier stacks: subdivision levels, Geometry Nodes, arrays and particle systems",
+      "Render-time instances (collections, particles and Geometry Nodes)",
+      "Duplicate meshes (exact geometry fingerprint)",
+      "Every node in every material, world, light, compositor, Geometry Nodes tree and node group, with its settings and connections",
+      "Volume, transmission and displacement use",
+      "Image textures: resolution, channels, bit depth and file size",
+      "Lights, power and shadow settings",
+      "World settings",
+      "Render engine, samples, denoising, light bounces and output resolution",
+      "Cameras",
+      "External files (images, libraries, caches, sounds, VDBs) and whether they exist on this PC",
+      "Embedded text blocks (listed, never executed)"
+    ],
+    "estimated": [
+      "Render memory (textures, geometry and acceleration structures, frame buffers, volumes)",
+      "Texture memory uses uncompressed sizes; actual GPU use can be lower if Blender compresses textures",
+      "Render/playback cost level and the bottleneck assessment"
+    ],
+    "unavailable": [
+      "Actual render time and peak GPU memory: ProjectIQ does not render a full frame during analysis",
+      "Contents of linked library files: only their paths are checked",
+      "Simulation and cache contents: only their file paths are checked"
+    ]
+  },
+  "inventory": {
+    "objects": 15,
+    "modifiers": 1,
+    "materials": 4,
+    "textures": 2,
+    "lights": 3,
+    "render": 35,
+    "dependencies": 2
+  },
+  "totals": {
+    "objects": 15,
+    "meshes": 10,
+    "tris_base": 3232,
+    "tris_evaluated": 65240,
+    "verts_evaluated": 32808,
+    "materials": 4,
+    "images": 4,
+    "node_groups": 0,
+    "collections": 1,
+    "instanced_meshes": 0,
+    "instances": 0,
+    "tris_unique": 1009880,
+    "render_instances": 0
+  },
+  "world": {
+    "name": "World",
+    "volume": false,
+    "hdri": null,
+    "strength": 1.0,
+    "hdri_res": null,
+    "nodes": 2
+  },
+  "materials": [
+    {
+      "name": "Fog",
+      "nodes": 2,
+      "images": [],
+      "groups": 0
+    },
+    {
+      "name": "HeroMat",
+      "nodes": 3,
+      "images": [
+        "huge_8k.png"
+      ],
+      "groups": 0
+    },
+    {
+      "name": "Material",
+      "nodes": 2,
+      "images": [],
+      "groups": 0
+    },
+    {
+      "name": "MissingMat",
+      "nodes": 3,
+      "images": [
+        "missing_tex"
+      ],
+      "groups": 0
+    }
+  ]
+}
