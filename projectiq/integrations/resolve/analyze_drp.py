@@ -141,7 +141,7 @@ def analyse_live() -> dict | None:
     crash in Resolve's library can't take ProjectIQ down."""
     from . import live
     try:
-        return live.ask("analyse")
+        return live.ask("analyse", timeout=600)
     except RuntimeError:
         return None
 
@@ -152,6 +152,7 @@ def analyse_live_here() -> dict | None:
         # Resolve's own DaVinciResolveScript.py uses the "imp" module, which Python 3.12+ no longer has, so the
         # scripting library is loaded directly (live.connect) on every Python version
         from .live import connect
+        from .nodes import Reader
         resolve = connect(retry_after=0)
         if not resolve:
             return None
@@ -164,6 +165,8 @@ def analyse_live_here() -> dict | None:
                "timeline_detail": [], "clips": [], "fusion": [], "proxies_linked": 0}
         codecs, res = Counter(), Counter()
         seen_media = {}
+        deep = Reader(resolve, proj)
+        out["color_nodes"] = 0
         for i in range(1, proj.GetTimelineCount() + 1):
             tl = proj.GetTimelineByIndex(i)
             vt = tl.GetTrackCount("video")
@@ -182,8 +185,11 @@ def analyse_live_here() -> dict | None:
                     nf = item.GetFusionCompCount() or 0
                     out["fusion_comps"] += nf
                     td["fusion_comps"] += nf
-                    nodes = _safe(lambda: item.GetNumNodes()) or 0
-                    if nodes > 1:
+                    mpi = _safe(lambda: item.GetMediaPoolItem())
+                    props = (_safe(lambda: mpi.GetClipProperty()) if mpi else None) or {}
+                    nodes = deep.clip(tl.GetName(), t, item, _safe(lambda: item.GetName()), props)
+                    out["color_nodes"] += nodes
+                    if deep.graded:
                         td["graded_clips"] += 1
                     td["max_nodes"] = max(td["max_nodes"], nodes)
                     clip = {"timeline": tl.GetName(), "track": t, "name": _safe(lambda: item.GetName()),
@@ -198,9 +204,7 @@ def analyse_live_here() -> dict | None:
                             pass
                         out["fusion"].append({"timeline": tl.GetName(), "clip": clip["name"], "index": k,
                                               "tools": dict(tools), "tool_count": sum(tools.values())})
-                    mpi = item.GetMediaPoolItem()
                     if mpi:
-                        props = mpi.GetClipProperty() or {}
                         codecs[props.get("Video Codec", "?")] += 1
                         res[props.get("Resolution", "?")] += 1
                         fp = props.get("File Path")
@@ -221,11 +225,15 @@ def analyse_live_here() -> dict | None:
                 n = len(tl.GetItemListInTrack("audio", t) or [])
                 out["audio_clips"] += n
                 td["audio_clips"] += n
+            td["transitions"] = deep.timeline(tl, tl.GetName())
             out["timeline_detail"].append(td)
         out["missing_media"] = list(dict.fromkeys(out["missing_media"]))
         out["codecs"], out["resolutions"] = dict(codecs), dict(res)
         out["video_files"] = len(set(out["media_files"]))
         out["pool_files"] = _pool_files(proj)
+        if len(deep.no_export) < proj.GetTimelineCount():
+            out["transitions"] = deep.transitions
+        out["deep"] = deep.finish()
         return out
     except Exception:
         return None

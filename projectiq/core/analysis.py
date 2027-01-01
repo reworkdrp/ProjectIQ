@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import rules_blender, rules_unreal, rules_video
+from . import deep, rules_blender, rules_unreal, rules_video
 from .apps import app_for_file, detect_apps
 from .db import get_db
 from .coverage import coverage
@@ -38,9 +38,26 @@ def hardware(refresh: bool = False) -> tuple[dict, int]:
     return _hw_cache, hw_id
 
 
-def analyse_file(path: str, progress: Progress | None = None,
-                 cancel: threading.Event | None = None) -> tuple[int, int, dict]:
-    """Returns (project_id, report_id, report)."""
+def _insights(app: str, found: dict | None) -> list:
+    try:
+        return deep.insights(app, found) if found else []
+    except Exception:                       # a node in an unexpected shape must not cost the report
+        return []
+
+
+def _keep_deep(report: dict, path: str, found: dict | None) -> None:
+    """Every node, layer and effect goes into the project's own file; the report keeps the counts."""
+    if found:
+        try:
+            report["deep"] = deep.save(path, found)
+        except OSError:
+            pass
+
+
+def analyse_file(path: str, progress: Progress | None = None, cancel: threading.Event | None = None,
+                 nodes: bool = False) -> tuple[int, int, dict]:
+    """Returns (project_id, report_id, report). nodes: for Unreal, also read every node (takes minutes, because the
+    engine has to open the assets); the other apps' nodes and layers are always read."""
     p = progress or (lambda *_: None)
     path = str(Path(path).resolve())
     if not Path(path).exists():
@@ -65,6 +82,7 @@ def analyse_file(path: str, progress: Progress | None = None,
         res = blender_json(exe, path, integration_script("blender", "analyze_blend.py"),
                            on_line=on_line, cancel=cancel)
         data = res["data"]
+        found = data.pop("deep", None)
         p(85, "Evaluating geometry, shading and render settings")
         findings, bottleneck, summary = rules_blender.analyse(data, hw)
         enh = rules_blender.enhance(data)
@@ -72,6 +90,7 @@ def analyse_file(path: str, progress: Progress | None = None,
         from ..integrations.resolve import analyze_drp
         p(20, "Reading Resolve project archive")
         data = analyze_drp.analyse_drp(path)
+        found = None
         p(70, "Evaluating media, effects and caching")
         findings, bottleneck, summary = rules_video.analyse_resolve(data, hw)
         enh = rules_video.enhance_resolve(data)
@@ -82,13 +101,20 @@ def analyse_file(path: str, progress: Progress | None = None,
             data = analyze_uproject.analyse(path)
         except ValueError as e:
             raise RunError(str(e)) from e
-        p(75, "Evaluating rendering settings, caches and content")
+        if nodes:
+            from ..integrations.unreal import graphs
+            found = graphs.read(path, p, cancel)
+        else:
+            found = deep.load(path)             # from an earlier "Read every node"
+        data["deep_read"] = bool(found)
+        p(88 if nodes else 75, "Evaluating rendering settings, caches and content")
         findings, bottleneck, summary = rules_unreal.analyse(data, hw)
         enh = rules_unreal.enhance(data)
     else:
         from ..integrations.aftereffects import analyze_aep
         p(20, "Reading After Effects project structure")
         data = analyze_aep.analyse(path)
+        found = data.pop("deep", None)
         if path.lower().endswith(".json") and data.get("file") and os.path.exists(str(data["file"])):
             path = str(Path(data["file"]).resolve())   # an export from After Effects: file it under the project
         p(70, "Evaluating compositions, effects and footage")
@@ -98,8 +124,13 @@ def analyse_file(path: str, progress: Progress | None = None,
     if cancel is not None and cancel.is_set():
         raise RunError("Cancelled.")
     p(92, "Saving report")
+    findings += _insights(app, found)
     report = build_report(app, path, data, findings, hw, bottleneck, summary, enh)
     report["coverage"] = coverage(app, data)
+    if app == "unreal" and not nodes and found:
+        report["deep"] = {"groups": deep.count(found), "notes": found.get("notes") or [], "at": found.get("at")}
+    else:
+        _keep_deep(report, path, found)
     pid = db.upsert_project(path, app)
     rid = db.save_report(pid, report, hardware_id=hw_id)
     p(100, "Done")
@@ -193,11 +224,15 @@ def analyse_resolve_live(progress: Progress | None = None, cancel: threading.Eve
     data = resolve_project_data(progress, cancel, wait)
     data.pop("pool_files", None)                           # only Pack & share needs these
     data.pop("drp", None)
+    found = data.pop("deep", None)
+    data["deep_read"] = bool(found)
     hw, hw_id = hardware()
     findings, bottleneck, summary = rules_video.analyse_resolve(data, hw)
+    findings += _insights("resolve", found)
     report = build_report("resolve", f"resolve://{data['file']}", data, findings, hw, bottleneck, summary,
                           rules_video.enhance_resolve(data))
     report["coverage"] = coverage("resolve", data)
+    _keep_deep(report, f"resolve://{data['file']}", found)
     db = get_db()
     pid = db.upsert_project(f"resolve://{data['file']}", "resolve")
     rid = db.save_report(pid, report, hardware_id=hw_id)

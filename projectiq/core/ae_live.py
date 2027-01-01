@@ -55,7 +55,7 @@ def build_script(out_json: str) -> str:
     return f'var PIQ_OUT = "{out}";\nvar PIQ_SILENT = true;\n' + body
 
 
-def export_open_project(timeout: float = 90.0, cancel=None) -> str:
+def export_open_project(timeout: float = 600.0, cancel=None) -> str:
     """Returns the path of the JSON written by After Effects for its open project."""
     info = detect_apps().get("aftereffects") or {}
     exe = info.get("path")
@@ -69,7 +69,8 @@ def export_open_project(timeout: float = 90.0, cancel=None) -> str:
     script.write_text(build_script(str(out_json)), encoding="utf-8")
     run_script(exe, script)
     t0 = time.time()
-    while time.time() - t0 < timeout:
+    started = Path(str(out_json) + ".started")      # the script writes this first: big projects then take a while
+    while time.time() - t0 < (timeout if started.exists() else 90):
         if cancel is not None and cancel.is_set():
             raise RunError("Cancelled.")
         if out_json.exists() and out_json.stat().st_size > 0:

@@ -184,13 +184,23 @@ def analyse_export_json(path: str) -> dict:
                        "edges": j.get("edges", []),
                        "render_queue": j.get("render_queue", []),
                        "footage_detail": j.get("footage_detail", [])[:1500],
-                       "ae_version": j.get("aeVersion")})
+                       "ae_version": j.get("aeVersion"), "deep": j.get("deep")})
+
+
+def _with_layers(d: dict, path: str) -> dict:
+    """Adds every layer and effect read from the saved file (never loses the report over it)."""
+    from .aep_layers import read
+    try:
+        d["deep"] = read(path)
+    except Exception as exc:
+        d["deep"] = {"trees": [], "notes": [f"The layers couldn't be read from this file ({exc})."]}
+    return d
 
 
 def analyse(path: str) -> dict:
     ext = Path(path).suffix.lower()
     if ext == ".aepx":
-        return analyse_aepx(path)
+        return _with_layers(analyse_aepx(path), path)
     if ext == ".json":
         return analyse_export_json(path)
     # a fresh ProjectIQ export next to the project holds far more detail than the binary file
@@ -200,4 +210,4 @@ def analyse(path: str) -> dict:
         d["file"] = path
         d["file_size"] = os.path.getsize(path)
         return d
-    return analyse_aep(path)
+    return _with_layers(analyse_aep(path), path)

@@ -109,7 +109,7 @@ def analyse_resolve(d: dict, hw: dict) -> tuple[list[Finding], dict, list[dict]]
     clips = max(1, d.get("video_clips", 0))
     if nodes / clips > 12:
         F.append(Finding("rv.nodes", "Grading", "info", "Deep node trees",
-                         f"About {nodes / clips:.0f} colour nodes per clip on average.",
+                         f"{'' if d.get('source') == 'live' else 'About '}{nodes / clips:.0f} colour nodes per clip on average.",
                          "Every node is evaluated per frame; deep trees reduce real-time playback.",
                          "Consolidate correction nodes and use shared nodes or group grades.", ["playback"], nodes))
     comp = d.get("compound_clips", 0) + d.get("nested_timelines", 0)
@@ -183,9 +183,11 @@ def enhance_resolve(d: dict) -> list[Finding]:
     def add(i, cat, title, detail, why, rec, sev="info"):
         E.append(Finding(i, cat, sev, title, detail, why, rec, ["quality"], workspace="enhance"))
 
-    if d.get("color_nodes", 0) == 0 and d.get("video_clips", 0) > 0:
+    live = d.get("source") == "live"
+    graded = sum(t.get("graded_clips", 0) for t in d.get("timeline_detail") or []) if live else d.get("color_nodes", 0)
+    if not graded and d.get("video_clips", 0) > 0 and not (live and not d.get("color_nodes")):
         add("rv.e.grade", "Colour", "Footage appears ungraded",
-            "No colour-correction nodes were found.",
+            "No clip has a grade yet." if live else "No colour-correction nodes were found.",
             "Log or flat camera profiles look washed out without a conversion and balance.",
             "Start with a Color Space Transform to your delivery space, then balance exposure and white "
             "balance per shot before creative looks.", "warning")

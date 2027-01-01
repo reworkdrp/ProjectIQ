@@ -91,7 +91,7 @@ def resolve_timeline(d: dict, live: bool) -> dict:
                                   "deliberately."))
     totals = (f"{d.get('timelines', 0)} timelines · {d.get('video_tracks', 0)} video tracks · "
               f"{d.get('video_clips', 0)} video clips · {d.get('audio_clips', 0)} audio clips · "
-              f"{d.get('transitions', 0) if not live else '—'} transitions · {d.get('fusion_comps', 0)} Fusion comps")
+              f"{d.get('transitions', '—' if live else 0)} transitions · {d.get('fusion_comps', 0)} Fusion comps")
     if not live:
         extra = []
         if d.get("speed_changes"):

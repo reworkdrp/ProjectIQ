@@ -482,10 +482,165 @@ def analyse():
     return data
 
 
+# ------------------------------------------------------------------ every node
+MAX_NODES = 60000
+_BASE_PROPS = None
+
+
+def _val(v):
+    """A setting as short text or a number; None when it has no readable value."""
+    if v is None or isinstance(v, (bool, int)):
+        return v
+    if isinstance(v, float):
+        return float(f"{v:.5g}")
+    if isinstance(v, str):
+        return v if len(v) <= 300 else v[:297] + "..."
+    if isinstance(v, (set, frozenset)):
+        return ", ".join(sorted(str(x) for x in v))
+    if isinstance(v, bpy.types.ColorRamp):
+        return f"{len(v.elements)} stops (" + ", ".join(
+            f"{e.position:.2g}: " + "/".join(f"{c:.2g}" for c in e.color) for e in list(v.elements)[:12]) + ")"
+    if isinstance(v, bpy.types.CurveMapping):
+        return "curves with " + ", ".join(str(len(c.points)) for c in v.curves) + " points"
+    if isinstance(v, bpy.types.ID):
+        return v.name
+    if isinstance(v, bpy.types.bpy_struct):
+        return getattr(v, "name", None) or None
+    try:
+        vals = list(v)
+    except TypeError:
+        return None
+    if len(vals) > 16 or not all(isinstance(x, (int, float, bool)) for x in vals):
+        return None
+    return ", ".join(f"{x:.4g}" for x in vals)
+
+
+def _reaching(tree):
+    """Pointers of the nodes that feed an output, a viewer or a file of this tree. None: it has no output at all."""
+    ends = [n for n in tree.nodes if (not n.outputs and n.inputs) or any(
+        k in n.bl_idname for k in ("Output", "Viewer", "Composite")) and "Input" not in n.bl_idname]
+    ends = [n for n in ends if "Simulation" not in n.bl_idname and "Repeat" not in n.bl_idname
+            and "Foreach" not in n.bl_idname and "Closure" not in n.bl_idname]
+    if not ends:
+        return None
+    feeds, pairs = {}, {}
+    for l in tree.links:
+        if not l.is_muted and l.is_valid:
+            feeds.setdefault(l.to_node.as_pointer(), []).append(l.from_node)
+    for n in tree.nodes:                        # simulation, repeat and for-each zones: the start belongs to the end
+        out = getattr(n, "paired_output_node", None)
+        if out is not None:
+            pairs.setdefault(out.as_pointer(), []).append(n)
+    seen, stack = set(), list(ends)
+    while stack:
+        n = stack.pop()
+        k = n.as_pointer()
+        if k in seen:
+            continue
+        seen.add(k)
+        stack += feeds.get(k, []) + pairs.get(k, [])
+    return seen
+
+
+def _node(n, reach):
+    global _BASE_PROPS
+    if _BASE_PROPS is None:
+        _BASE_PROPS = {p.identifier for p in bpy.types.Node.bl_rna.properties}
+    title = n.label or n.name
+    d = {"name": title, "type": getattr(n, "bl_label", "") or n.bl_idname}
+    flags, props = [], []
+    if n.label and n.label != n.name:
+        props.append(["Node name", n.name])
+    if n.mute:
+        d["off"] = True
+    plain = n.bl_idname in ("NodeFrame", "NodeReroute")
+    if not plain and reach is not None and n.as_pointer() not in reach:
+        d["unused"] = True
+    if n.parent is not None:
+        props.append(["Frame", n.parent.label or n.parent.name])
+    if "node_tree" in n.bl_rna.properties and n.node_tree is None:
+        flags.append("group missing")
+    if "image" in n.bl_rna.properties and n.bl_idname.startswith("ShaderNodeTex") and n.image is None:
+        flags.append("no image")
+    for p in n.bl_rna.properties:
+        if p.identifier in _BASE_PROPS or p.type == "COLLECTION" or p.is_hidden:
+            continue
+        v = _safe(lambda: _val(getattr(n, p.identifier)))
+        if v is not None and v != "":
+            props.append([p.name or p.identifier, v])
+    links = []
+    for s in n.inputs:
+        if not s.enabled or getattr(s, "is_unavailable", False):
+            continue
+        if s.is_linked:
+            for l in s.links:
+                links.append(f"{s.name or 'Input'} \u2190 {l.from_node.label or l.from_node.name} \u00b7 "
+                             f"{l.from_socket.name or 'Output'}" + (" (muted link)" if l.is_muted else ""))
+        elif hasattr(s, "default_value"):
+            v = _safe(lambda: _val(s.default_value))
+            if v is not None and v != "":
+                props.append([s.name, v])
+    for s in n.outputs:
+        if s.is_linked and s.enabled:
+            to = [l.to_node.label or l.to_node.name for l in s.links]
+            links.append(f"{s.name or 'Output'} \u2192 " + ", ".join(to[:8]) + (" \u2026" if len(to) > 8 else ""))
+        elif n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "CompositorNodeRGB", "CompositorNodeValue"):
+            v = _safe(lambda: _val(s.default_value))
+            if v is not None:
+                props.append([s.name, v])
+    if flags:
+        d["flags"] = flags
+    if props:
+        d["props"] = props
+    if links:
+        d["links"] = links
+    return d
+
+
+def deep_nodes():
+    """Every node in every material, world, light, compositor and node group (each group once)."""
+    found = [("Materials", m, m.node_tree) for m in bpy.data.materials if m.node_tree]
+    found += [("Worlds", w, w.node_tree) for w in bpy.data.worlds if w.node_tree]
+    found += [("Lights", li, li.node_tree) for li in bpy.data.lights if li.node_tree]
+    for sc in bpy.data.scenes:
+        t = getattr(sc, "compositing_node_group", None) or getattr(sc, "node_tree", None)
+        if t is not None:
+            found.append(("Compositor", sc, t))
+    found += [("Textures", t, t.node_tree) for t in bpy.data.textures if t.node_tree]
+    found += [("Line styles", t, t.node_tree) for t in bpy.data.linestyles if t.node_tree]
+    used = {t.as_pointer() for _g, _o, t in found}
+    for g in bpy.data.node_groups:
+        if g.as_pointer() not in used:
+            found.append(("Geometry Nodes" if g.bl_idname == "GeometryNodeTree" else "Node groups", g, g))
+    trees, notes, total, left = [], [], 0, 0
+    for group, owner, tree in found:
+        if total >= MAX_NODES:
+            left += 1
+            continue
+        reach = _safe(lambda: _reaching(tree))
+        items = []
+        for n in tree.nodes:
+            it = _safe(lambda: _node(n, reach))
+            items.append(it or {"name": n.name, "type": n.bl_idname, "flags": ["settings couldn't be read"]})
+        total += len(items)
+        t = {"group": group, "name": owner.name, "items": items}
+        if group == "Materials" and not owner.users:
+            t["sub"] = "not used by any object"
+        trees.append(t)
+    if left:
+        notes.append(f"This file has more than {MAX_NODES:,} nodes: {left} node trees after that weren't listed.")
+    return {"trees": trees, "notes": notes}
+
+
 def main():
     out = _out_path()
     try:
-        result = {"ok": True, "data": analyse()}
+        data = analyse()
+        try:
+            data["deep"] = deep_nodes()
+        except Exception as exc:                # never lose the report over the node list
+            data["deep"] = {"trees": [], "notes": [f"The node list couldn't be read ({exc})."]}
+        result = {"ok": True, "data": data}
     except Exception as exc:  # report the error instead of crashing
         result = {"ok": False, "error": str(exc), "trace": traceback.format_exc()}
     with open(out, "w", encoding="utf-8") as fh:

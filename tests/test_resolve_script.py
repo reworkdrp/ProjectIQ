@@ -106,3 +106,28 @@ def test_install_writes_the_script_with_projectiqs_folder(tmp_path, monkeypatch)
     assert dst == tmp_path / "Fusion" / "Scripts" / "Utility" / "Send to ProjectIQ.lua"
     text = dst.read_text(encoding="utf-8")
     assert "__PIQ_OUT__" not in text and str(analysis.resolve_sent_file()) in text
+
+
+def test_script_sends_every_node_and_transition(tmp_path):
+    clip = tmp_path / "A001.mov"
+    clip.write_bytes(b"x")
+    text = integration_script("resolve", helpers.RESOLVE_SCRIPT).read_text(encoding="utf-8")
+    extra = r'''
+local gr = {GetNumNodes=function(s) return 2 end, GetNodeLabel=function(s, i) return i == 2 and "Look" or "" end,
+  GetLUT=function(s, i) return i == 2 and "Film.cube" or "" end, GetNodeCacheMode=function(s, i) return i - 2 end,
+  GetToolsInNode=function(s, i) return i == 2 and {"Noise Reduction", "OFX: Glow"} or nil end}
+resolve.EXPORT_FCP_7_XML, resolve.EXPORT_NONE = 3, 0
+local tl = resolve:GetProjectManager():GetCurrentProject():GetTimelineByIndex(1)
+tl.Export = function(s, path) local f = io.open(path, "wb")
+  f:write("<transitionitem><start>10</start><end>34</end><effect><name>A &amp; B</name></effect></transitionitem>") f:close() return true end
+local get = tl.GetItemListInTrack
+tl.GetItemListInTrack = function(s, k, t) local l = get(s, k, t)
+  for _, x in ipairs(l) do x.GetNodeGraph = function() return gr end end return l end
+'''
+    d = json.loads(_run(tmp_path, clip, extra + text).read_text(encoding="utf-8"))
+    assert d["color_nodes"] == 6 and d["transitions"] == 1 and d["timeline_detail"][0]["graded_clips"] == 3
+    clips = [t for t in d["deep"]["trees"] if t["group"] == "Clips"]
+    assert clips[0]["items"][1] == {"name": "2. Look", "type": "Colour node", "props": [
+        ["LUT", "Film.cube"], ["Tools", "Noise Reduction, OFX: Glow"], ["Node cache", "Off"]]}
+    tr = next(t for t in d["deep"]["trees"] if t["group"] == "Transitions")["items"][0]
+    assert tr["name"] == "A & B" and ["Length in frames", 24] in tr["props"]

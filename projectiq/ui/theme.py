@@ -375,6 +375,7 @@ QHeaderView::section {{ background: transparent; color: {C['text3']}; border: no
     border-bottom: 1px solid {m['edge']}; padding: 7px 4px; font-size: 10px; font-family: {MONO_STACK};
     letter-spacing: 0.6px; }}
 QListView::item:selected {{ background: {rgba(a, 0.16)}; border-radius: 10px; }}
+QTreeWidget::item:selected {{ background: {rgba(a, 0.16)}; }}
 QTabWidget::pane {{ border: none; }}
 QTabBar::tab {{ background: transparent; color: {C['text2']}; padding: 8px 14px; border: none;
     border-bottom: 2px solid transparent; font-weight: 500; }}

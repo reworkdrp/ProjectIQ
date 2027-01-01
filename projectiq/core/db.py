@@ -229,7 +229,11 @@ class Database:
         )
 
     def remove_project(self, project_id: int) -> None:
+        row = self.one("SELECT path FROM projects WHERE id=?", (project_id,))
         self.execute("DELETE FROM projects WHERE id=?", (project_id,))
+        if row:
+            from . import deep
+            deep.remove(row["path"])
 
     # ---- reports ---------------------------------------------------------
     def save_report(self, project_id: int, report: dict, kind: str = "analysis",

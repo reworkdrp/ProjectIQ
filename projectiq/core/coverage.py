@@ -17,7 +17,9 @@ def blender_coverage(d: dict) -> dict:
         "Triangle and vertex counts after modifiers (evaluated by Blender)",
         "Modifier stacks: subdivision levels, Geometry Nodes, arrays and particle systems",
         "Duplicate meshes (exact geometry fingerprint)",
-        "Materials, shader node counts and volume, transmission and displacement use",
+        "Every node in every material, world, light, compositor, Geometry Nodes tree and node group, with its "
+        "settings and connections",
+        "Volume, transmission and displacement use",
         "Image textures: resolution, channels, bit depth and file size",
         "Lights, power and shadow settings",
         "World settings" + (" and HDRI" if (d.get("world") or {}).get("hdri") else ""),
@@ -50,12 +52,18 @@ def resolve_coverage(d: dict) -> dict:
         return {
             "method": "Read from the running DaVinci Resolve through its scripting API.",
             "inspected": ["Timelines and video and audio tracks", "Clips on every track",
-                          "Fusion compositions per clip", "Source codec and resolution of each clip (media pool)",
+                          "Every colour node on every clip: its label, LUT, cache mode and the tools in it, "
+                          "OpenFX and noise reduction included (Resolve 19 and later)",
+                          "Every Fusion node with its settings and connections",
+                          "Transitions, from Resolve's own timeline export",
+                          "Linked proxies, clip caches and the project's proxy, optimised media and render cache "
+                          "settings", "Source codec and resolution of each clip (media pool)",
                           "Media file paths and whether they exist on this PC"],
             "estimated": ["Media decode cost and the bottleneck assessment"],
-            "unavailable": ["Grading node trees, OpenFX and transitions: the scripting API does not expose "
-                            "them per clip, so they are not counted for live projects",
-                            "Whether proxies, optimised media and render cache are present"],
+            "unavailable": ["Whether a colour node is switched on/off, and the positions of its wheels and curves: "
+                            "Resolve has no command that gives these to other programs",
+                            "Which clips already have optimised media or rendered cache files: Resolve only gives "
+                            "the settings"],
         }
     inspected = ["Media file paths in the project and whether each exists on this PC",
                  "Source resolution and codec information where the project file stores it"]
@@ -70,7 +78,7 @@ def resolve_coverage(d: dict) -> dict:
         "Codec and resolution of clips whose metadata is not stored in the export (Resolve reads it from the "
         "media itself)",
         "Whether proxy, optimised media and render cache files exist on disk",
-        "Node-by-node grading settings",
+        "Each colour and Fusion node: open the project in Resolve and analyse it there to see them",
     ]
     return {"method": "Exported .drp archive read as XML without running Resolve. Nothing in it is executed.",
             "inspected": inspected, "estimated": estimated, "unavailable": unavailable}
@@ -82,14 +90,17 @@ def ae_coverage(d: dict) -> dict:
         return {
             "method": "Exact data written by ProjectIQ_Export.jsx inside After Effects.",
             "inspected": ["Compositions with size, frame rate, duration, layer count and motion blur",
-                          "Layers and precompositions", "Effects by match name", "Enabled expressions",
+                          "Every layer: switches, blend mode, track matte, parent, timing, keyframes and "
+                          "expressions", "Every effect with all its settings, and whether it's switched on",
+                          "Precompositions",
                           "Footage paths and whether they exist on this PC", "Project bit depth"],
             "estimated": ["RAM preview capacity", "Relative effect cost and the bottleneck assessment"],
             "unavailable": ["Render queue and output module settings", "Disk cache settings"],
         }
     sizes = any(c.get("width") for c in d.get("compositions") or [])
     inspected = ["Compositions" + (" with frame size and frame rate" if sizes else ""),
-                 "Layers", "Effects by match name", "Footage paths and whether they exist on this PC"]
+                 "Every layer: type, switches, parent, timing, keyframes and expressions",
+                 "Every effect with its settings, and whether it's switched on", "Footage paths and whether they exist on this PC"]
     if d.get("bit_depth"):
         inspected.append("Project bit depth")
     estimated = ["Expressions are counted from expression text found in the file",
@@ -97,7 +108,8 @@ def ae_coverage(d: dict) -> dict:
     if src == "aep" and sizes:
         estimated.insert(0, "Composition sizes and frame rates are read from the binary project at known offsets "
                             "and can be missing or wrong in some After Effects versions")
-    unavailable = ["Motion blur and precomposition nesting per composition",
+    unavailable = ["Blend modes and track mattes: open the project in After Effects and read it there",
+                   "Motion blur and precomposition nesting per composition",
                    "Render queue, output module and disk cache settings"]
     if not d.get("bit_depth"):
         unavailable.append("Project bit depth")
@@ -117,10 +129,16 @@ def unreal_coverage(d: dict) -> dict:
                           "Content: asset and map counts, sizes per folder, very large assets, raw source files",
                           "Level Sequences and Movie Render Queue presets (from asset headers)",
                           "Regenerable caches: DerivedDataCache, Intermediate, Saved",
-                          "Problems the editor wrote to its latest log (memory, streaming pool, missing assets)"],
+                          "Problems the editor wrote to its latest log (memory, streaming pool, missing assets)"]
+            + (["Every node in every material, material function, Blueprint and Niagara asset, with its settings and "
+                "connections"] if d.get("deep_read") else []),
             "estimated": ["Which asset class a .uasset is, read from its header names",
                           "The bottleneck assessment"],
-            "unavailable": ["Per-level actor and triangle counts: these need the editor running",
+            "unavailable": ([] if d.get("deep_read") else ["Material, Blueprint and Niagara nodes: use “Read every "
+                                                          "node” below, which opens the project in Unreal in the "
+                                                          "background"]) +
+                           ["Level Blueprints: Unreal doesn't let scripts export them",
+                            "Per-level actor and triangle counts: these need the editor running",
                             "Settings changed only in the editor session and not yet saved to Config"]}
 
 

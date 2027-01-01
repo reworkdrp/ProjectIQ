@@ -113,6 +113,7 @@ def resolve_luts_only(chosen: list[dict]) -> list[dict]:
 
 def resolve_timelines_here(chosen: list[dict]) -> list[dict]:
     """Runs in the Resolve helper process (live.ask)."""
+    from ..integrations.resolve.nodes import graph_of
     from ..integrations.resolve import live
     from .nodelib import resolve_lut_dir
     r = live.connect(retry_after=0)
@@ -146,7 +147,8 @@ def resolve_timelines_here(chosen: list[dict]) -> list[dict]:
             for item in new.GetItemListInTrack("video", t) or []:
                 n += 1
                 try:
-                    if item.SetLUT(1, target):
+                    g = graph_of(item)           # Resolve 19 moved SetLUT from the clip to its node graph
+                    if g is not None and g.SetLUT(1, target):
                         done += 1
                 except Exception:
                     pass

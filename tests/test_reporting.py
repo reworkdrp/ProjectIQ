@@ -113,7 +113,7 @@ def test_coverage_is_honest():
     assert any("instances" in x for x in cov["inspected"])
     assert any("Render memory" in x for x in cov["estimated"])
     live = coverage("resolve", {"source": "live"})
-    assert any("Grading" in x for x in live["unavailable"])
+    assert any("colour node" in x for x in live["unavailable"]) and any("colour node" in x for x in live["inspected"])
     aep = coverage("aftereffects", {"source": "aep", "compositions": [{"name": "A", "width": 1920}]})
     assert "ProjectIQ_Export.jsx" in aep["method"]
     assert any("offsets" in x for x in aep["estimated"])

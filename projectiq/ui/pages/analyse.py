@@ -224,6 +224,7 @@ class ReportView(QWidget):
         if r["app"] in ("resolve", "aftereffects"):
             from ..inspector_view import InspectorPanel
             self.v.addWidget(InspectorPanel(r))
+        self._add_nodes(r)
         if secs:
             self.v.addWidget(InventoryCard(secs))
 
@@ -261,6 +262,30 @@ class ReportView(QWidget):
         self.v.addStretch(1)
         from ..motion import stagger_in
         stagger_in([self.v.itemAt(i).widget() for i in range(self.v.count()) if self.v.itemAt(i).widget()][:8])
+
+    def _add_nodes(self, r: dict):
+        """Every node, layer and effect of the project."""
+        from ..deep_view import DeepBrowser
+        app, path, kw = r["app"], r["path"], {}
+        page = getattr(self.window(), "pages", {}).get("analyse") if self.show_actions else None
+        src = (r.get("stats") or {}).get("source")
+        if app == "unreal" and page:
+            kw = {"on_read": lambda: page.start(path, nodes=True),
+                  "read_text": "Read again" if r.get("deep") else "Read every node",
+                  "hint": "" if r.get("deep") else
+                  "Only Unreal can open its assets, so ProjectIQ starts it in the background to read them. That takes a "
+                  "few minutes. Close the project in the Unreal Editor first. Nothing in it is changed."}
+        elif app == "resolve" and src == "drp":
+            kw = {"hint": "An exported .drp file doesn't hold the nodes in a readable form. Open the project in DaVinci "
+                          "Resolve and analyse it from there to see every node."}
+        elif app == "aftereffects" and src != "jsx" and page:
+            kw = {"on_read": page.start_ae_live, "read_text": "Read from After Effects"}
+        if not r.get("deep") and not kw:
+            kw = {"hint": "Analyse this project again to see them."}
+        self.nodes = DeepBrowser(app, **kw)
+        self.v.addWidget(self.nodes)
+        if r.get("deep"):
+            self.nodes.load(path)
 
     def _filter(self, sev: str):
         self._sev = sev
@@ -664,7 +689,7 @@ class AnalysePage(QWidget):
             self.stack.setCurrentIndex(2)
 
     # ------------------------------------------------------------------ running
-    def start(self, path: str):
+    def start(self, path: str, nodes: bool = False):
         if path.startswith("resolve://"):
             return self.start_live()
         if self.worker is not None:
@@ -674,7 +699,10 @@ class AnalysePage(QWidget):
         self.p_bar.setValue(0)
         self.p_stage.setText("Starting…")
         self.stack.setCurrentIndex(1)
-        self.worker = self._run(analyse_file, path)
+        if nodes:
+            self.worker = self._run(lambda progress, cancel: analyse_file(path, progress, cancel, nodes=True))
+        else:
+            self.worker = self._run(analyse_file, path)
 
     def start_live(self):
         if self.worker is not None:
