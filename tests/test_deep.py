@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -107,6 +108,10 @@ json.dump({{"ok": True, "left": 2, "failed": ["/Game/Bad"], "assets": [
     open(os.path.join(p["out"], "result.json"), "w"))
 """)
     fake.chmod(0o755)
+    if sys.platform == "win32":                  # Windows can't start a .py directly
+        cmd = tmp_path / "ue.cmd"
+        cmd.write_text(f'@"{sys.executable}" "{fake}" %*\n')
+        fake = cmd
     monkeypatch.setattr("projectiq.core.apps.unreal_cmd", lambda _p=None: str(fake))
     d = graphs.read(str(tmp_path / "My.uproject"))
     assert len(d["trees"][0]["items"]) == 4 and "1 assets" in d["notes"][0] and "2 assets" in d["notes"][1]
